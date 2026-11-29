@@ -20,6 +20,32 @@ The main layout is an agent and a terminal. This agent is special because it kno
 
 From there, I can open a new tab and get a similar layout but for a specific task. One tab = one task. The agent is the main entry point into the work for that task, but I have access to a terminal to verify its work.
 
+## Rationale
+
+Secondary requirements beyond malleability.
+
+### Why a TUI and not a GUI?
+
+I did consider a web-based GUI, since that's one of the most malleable and user-friendly surfaces available, but TUIs are an alluring ideal due to their portability. I was impressed by Zellij because it brings a lot of user-friendly features typically found in GUIs, like contextual hints and intuitive mouse controls. **Can a TUI be used by anyone?** Let's find out!
+
+It's still worth exploring a GUI, but right now, a TUI may be enough at least to iterate on initially.
+
+### Why local agents and not remote agents?
+
+While remote agents aren't _unsupported_, the focus of this workspace is local agents. I think the friction and constraints of using local agents is a good kind of friction because, as humans, we pay a big price for context switching.
+
+In my experience, I found less fulfillment in my work as a software engineer when I managed more than 2-3 agents simultaneously. I lost intellectual control, opportunities for deep work, and chances to enter the flow state. It is not my goal to design a system where humans have to _actively_ steer **more** agents untethered from a computer (e.g. remote session sharing on a phone).
+
+However, there is more to explore in the area of _passive_ steering. If that can be done well, I will add it to this workspace.
+
+### Self-contained & disposable
+
+To keep this portable, I want the workspace to be self-contained and not conflict with system configuration. This makes it easy to try and throw away.
+
+### Workarounds, not perfection
+
+Friction won't be totally removed, but there should at least be a workaround. Keybindings not working with your terminal or OS? Change them in Zellij. There should be a knob or lever to adjust most settings to avoid blockers.
+
 ## Bundled Tools
 
 ### Why [Pi](https://pi.dev/)?
@@ -45,25 +71,3 @@ See the [Pi extension inventory](../pi/README.md#extensions) for the current ext
 I'm still evaluating Zellij for the general surface, but compared to other environments or terminal multiplexers, Zellij gets a lot right. I especially like the discoverable UX it provides in combination with advanced capabilities. It has a [very gentle slope from user to creator](https://www.inkandswitch.com/essay/malleable-software/#a-gentle-slope-from-user-to-creator). Combined with its programmatic controls, it acts as a great collaborative surface for humans and agents.
 
 I do want to note that Zellij does fall short on an important malleable principle: modifying in the context of use. A separate toolchain is required to compile Zellij plugins, and it's not possible to apply them to existing sessions. This breaks the flow and lengthens the feedback loop of contextual, iterative modification, and it could lead to the replacement of Zellij with a surface that's more malleable.
-
-## Rationale
-
-Secondary requirements beyond malleability.
-
-### Why a TUI and not a GUI?
-
-I did consider a web-based GUI, since that's one of the most malleable and user-friendly surfaces available, but TUIs are an alluring ideal due to their portability. I was impressed by Zellij because it brings a lot of user-friendly features typically found in GUIs, like contextual hints and intuitive mouse controls. **Can a TUI be used by anyone?** Let's find out!
-
-It's still worth exploring a GUI, but right now, a TUI may be enough at least to iterate on initially.
-
-### Why local agents and not remote agents?
-
-While remote agents aren't _unsupported_, the focus of this workspace is local agents. I think the friction and constraints of using local agents is a good kind of friction because, as humans, we pay a big price for context switching.
-
-In my experience, I found less joy and more stress in the development process when I managed more than 2-3 agents simultaneously. I lost intellectual control, opportunities for deep work, and chances to enter the flow state. It is not my goal to design a system where humans have to _actively_ steer **more** agents untethered from a computer (e.g. remote session sharing on a phone).
-
-However, there is more to explore in the area of _passive_ steering. If that can be done well, I will add it to this workspace.
-
-### Self-contained
-
-To keep this portable, I want the workspace to be self-contained and conflict with system configuration.

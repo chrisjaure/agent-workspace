@@ -11,3 +11,7 @@ After using it for a couple days, I found the current pi permission plugin to be
 ## 3: Default `git diff` pager doesn't work with `bench diff` -- 2026-11-28
 
 `git diff` exits when the diff is small, so opening it in a Zellij pane just closes right away because it uses `--close-on-exit`. Perhaps I should not rely on the configured `git diff` pager. The workspace pager also does not travel to other directories because it's locally configured. Need to find a way to set a sensible, self-contained default that can be overridden easily by the user.
+
+## 4: Visualize customizations on a gentle slope of malleability -- 2026-11-29
+
+Try to the different types of customizations that can be achieved with this workspace in a similar ways as [A gentle slope from user to creator](https://www.inkandswitch.com/essay/malleable-software/#a-gentle-slope-from-user-to-creator).

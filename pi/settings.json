@@ -40,9 +40,6 @@
     "opencode-go/minimax-m3",
     "opencode-go/qwen4-max"
   ],
-  "defaultTools": [
-    "+codemode"
-  ],
   "editorPaddingX": 1,
   "terminal": {
     "showTerminalProgress": true

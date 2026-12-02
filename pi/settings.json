@@ -17,7 +17,7 @@
   "observational-memory": {
     "model": {
       "provider": "opencode-go",
-      "id": "beam-free",
+      "id": "beam-contributor",
       "thinking": "low"
     }
   },
@@ -30,10 +30,8 @@
   "enabledModels": [
     "google/gemini-flash-lite-latest",
     "opencode-go/gpt-6-luna",
-    "opencode-go/beam-free",
     "opencode-go/muse-spark-1.3-contributor",
     "opencode-go/kimi-k3.1-pro",
-    "opencode-go/hy4-flash-free",
     "opencode-go/hy4",
     "opencode-go/deepseek-v4.1-flash",
     "opencode-go/gemini-4-argon",

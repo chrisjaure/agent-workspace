@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "parallel-mcp-custom": {
+      "url": "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch,web_decisions"
+    }
+  }
+}

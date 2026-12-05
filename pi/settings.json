@@ -34,9 +34,10 @@
     "opencode-go/kimi-k3.1-pro",
     "opencode-go/hy4",
     "opencode-go/deepseek-v4.1-flash",
-    "opencode-go/gemini-4-argon",
     "opencode-go/minimax-m3",
-    "opencode-go/qwen4-max"
+    "opencode-go/qwen4-max",
+    "opencode-go/hy4-flash",
+    "opencode-go/glm-5.4"
   ],
   "editorPaddingX": 1,
   "terminal": {

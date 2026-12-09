@@ -31,7 +31,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust` and `mise install`, then start the workspace with `./agent-workspace`. To use tools you installed yourself, put them on `PATH` and run `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [portability guide](./docs/guides/portability.md).
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust` and `mise install`, then start the workspace with `./agent-workspace`. To use tools you installed yourself, put them on `PATH` and run `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [tool resolution guide](./docs/guides/tool-resolution.md).
 
 ## Workspace map
 

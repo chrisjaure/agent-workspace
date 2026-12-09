@@ -9,6 +9,8 @@ Consider the [malleable software principles](https://malleable.systems/mission/)
 6. Modifying a system should happen in the context of use, rather than through some separate development toolchain and skill set.
 7. Computing should be a thoughtfully crafted, fun, and empowering experience.
 
+When adding workspace functionality, prefer composable primitives over fixed, single-use components. If two entry points need the same behavior (root resolution, surface creation, selection, command metadata), extract a shared primitive with a narrow, documented contract instead of duplicating it. Put sourced libraries in `bin/lib/` and standalone primitives in `bin/`, and migrate existing consumers in the same change.
+
 # Repository guidance
 
 - Avoid needless coupling to specific tools. Prefer standard interfaces and user configuration (for example, use `$EDITOR` rather than hard-coding an editor).

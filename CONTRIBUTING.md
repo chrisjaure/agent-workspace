@@ -39,3 +39,13 @@ To enable the included commit-message template in this clone, run:
 ```sh
 git config --local commit.template "$PWD/.gitmessage"
 ```
+
+## Tests
+
+Run the workspace checks before opening a pull request:
+
+```sh
+sh tests/check.sh
+```
+
+`tests/check.sh` runs shellcheck over the workspace scripts and then the portability regression suite (`tests/portability.sh`). Run the suite alone while iterating.

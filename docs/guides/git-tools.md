@@ -31,6 +31,17 @@ git config --global pager.diff 'delta --tui'
 
 A global pager setting does not make this clone's theme include or Chameleon selection global; configure those globally too if you want them in other repositories. Restore any previous global pager value to undo the change.
 
+## `bench diff` rendering
+
+`bench diff` does not inherit this repository's `pager.diff`; it renders the diff itself. It uses `BENCH_PAGER` when set, otherwise Delta when available, otherwise `less -R -+F`.
+
+```sh
+BENCH_PAGER=cat bench diff
+BENCH_PAGER='delta --paging=never' bench diff
+```
+
+`BENCH_PAGER` is a full command string and a trusted shell fragment, like `$EDITOR`. A failing pager is reported; Git's status is returned when it succeeds.
+
 ## Malleability scorecard
 
 | Customization | Where/how | Takes effect | Reload/restart? |
@@ -39,3 +50,4 @@ A global pager setting does not make this clone's theme include or Chameleon sel
 | Try Delta TUI for one diff | One-off Git pager override above, or the workspace command reference in [`README.md`](../../README.md#commands). | That invocation only; no persistent change for the one-off form. | No |
 | Use Delta TUI across repositories | User-global `pager.diff` setting above; add theme settings globally too if desired. | `git diff` in repositories for your user. | No; restore previous global values to undo. |
 | Change the active theme | Press `T` in Delta TUI. | Current TUI session. | No |
+| Choose the `bench diff` renderer | `BENCH_PAGER='...'` for one invocation | That `bench diff` call | No |

@@ -41,30 +41,11 @@ There is no silent fallback between providers. A working `PATH` setup is not use
 
 ## Environment of running panes
 
-Provider and pager settings are read from the environment of the process that runs the command. Changing them outside a running Zellij session does not change panes that already started. Set them before launching, or export them in the pane.
-
-Inside a workspace-launched session, `WORKSPACE_MISE_ACTIVE` records the workspace root and the `PATH` produced by activation. Matching values skip activation to prevent a re-exec loop; if a new shell or project changes `PATH`, the guard no longer matches and the provider activates again. Do not set it yourself.
-
-## Other knobs
-
-| Setting | Purpose |
-|---|---|
-| `BENCH_PAGER` | Full command string used to render `bench diff` output, for example `BENCH_PAGER=cat` or `BENCH_PAGER='delta --paging=never'`. Trusted shell fragment. A failing pager is reported; Git's status is returned when it succeeds. |
-| `WORKSPACE_SURFACE` | Surface for `workspace-open`. Only `zellij` is implemented; anything else exits 2. |
-| `WORKSPACE_MISE_ACTIVE` | Internal re-exec guard. Do not set it yourself. |
+Provider settings are read from the environment of the process that runs the command. Changing them outside a running Zellij session does not change panes that already started. Set them before launching, or export them in the pane.
 
 ## Trust and limits
 
-- Configured command strings (`BENCH_PAGER`, and later the picker) are trusted shell fragments, like `$EDITOR`. File names and selections are passed as arguments, not interpolated.
 - Root discovery supports paths with spaces and directory symlinks. A symlinked script file is not followed; invoke the real path.
-- The provider code is in [`bin/lib/workspace-env.sh`](../../bin/lib/workspace-env.sh). The surface is [`bin/workspace-open`](../../bin/workspace-open).
-
-Run the regression suite with:
-
-```sh
-sh tests/portability.sh
-sh tests/check.sh
-```
 
 ## Malleability scorecard
 
@@ -72,7 +53,5 @@ sh tests/check.sh
 |---|---|---|---|
 | Use pinned mise tools | Default, or `WORKSPACE_PROVIDER=mise` | Next workspace invocation | New process; existing panes keep their environment |
 | Use your own tools | Install them on `PATH`, set `WORKSPACE_PROVIDER=path` | Next workspace invocation | New process |
-| Change the diff renderer | `BENCH_PAGER='...'` for one invocation | That `bench diff` call | No |
-| Change the surface | `WORKSPACE_SURFACE=zellij` (only supported value) | Next `workspace-open` call | No |
 | Declare a command requirement | Header comment in the command file | Next `bench` dispatch | No |
 | Diagnose resolution | `bench doctor [command]` | Immediately | No |

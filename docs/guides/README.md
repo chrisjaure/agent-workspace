@@ -5,6 +5,7 @@ These task-oriented guides show users how to adapt the workspace: where a settin
 ## Guides
 
 - [Add a `bench` command](./bench-commands.md)
+- [Change how workspace tools are resolved](./portability.md)
 - [Git diff review](./git-tools.md)
 - [Change Pi agent permissions](./pi-permissions.md)
 - [Customize Pi with skills](./pi-skills.md)

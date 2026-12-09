@@ -4,10 +4,11 @@ This workspace combines a pinned CLI toolchain, Pi agent configuration, workspac
 
 ## Components
 
-- **Workspace launcher and toolchain** — `agent-workspace` uses `mise exec` when mise is available and all tools pinned in `mise.toml` are installed; otherwise it starts Zellij using commands on the existing `PATH`. It sets the workspace environment variables used by Pi and Zellij.
+- **Workspace launcher and toolchain**: `agent-workspace` resolves the workspace root and a tool provider. `WORKSPACE_PROVIDER=mise` (the default) activates the pinned environment with `mise exec`; `WORKSPACE_PROVIDER=path` uses commands already on `PATH`. There is no silent fallback between providers. The launcher exports the workspace environment used by Pi, Zellij, and the workspace commands.
+- **Workspace primitives**: `bin/lib/workspace-env.sh` centralizes root discovery, provider resolution, and guarded activation. `bin/lib/bench-meta.sh` parses command header metadata. `bin/workspace-open` owns floating-pane creation and pane lifetime.
 - **Agent command and Pi agent home** — the Zellij layouts call `bin/workspace-agent`, which runs the command in `AGENT` (default `pi`). `AGENT` may include whitespace-separated arguments but is not evaluated as shell syntax. When using Pi, `PI_CODING_AGENT_DIR` points it to `pi/`, which remains the same even when Pi's working directory changes. Other agents can use their own configuration. See [`pi/README.md`](../pi/README.md) for Pi-specific details.
 - **Zellij configuration** — `zellij/` contains the session configuration, layouts, and project-directory picker. `ZELLIJ_CONFIG_DIR` points Zellij here. See [`zellij/README.md`](../zellij/README.md) for layout details.
-- **Workspace commands** — `bin/` contains repo-level CLI commands. The launcher adds `bin/` to `PATH` for Zellij panes. The `bench` dispatcher runs executable command files from `bin/bench-commands/`; file editing and Git diff review are opened in floating panes, with diff rendering delegated to Git's configured pager. See [`README.md`](../README.md#commands) for the command reference.
+- **Workspace commands**: `bin/` contains repo-level CLI commands. The launcher adds `bin/` to `PATH` for Zellij panes. The `bench` dispatcher runs executable command files from `bin/bench-commands/`, honoring their header requirements; file editing and Git diff review open in floating panes through `workspace-open`, and `bench diff` renders with its own pager instead of inheriting Git's. See [`README.md`](../README.md#commands) for the command reference.
 
 ## How a session starts
 

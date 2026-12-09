@@ -1,0 +1,76 @@
+#!/bin/sh
+# Open a command in the workspace surface (a floating Zellij pane).
+#
+# Usage: workspace-open [--close-on-exit] -- COMMAND [ARGUMENT...]
+#
+# WORKSPACE_SURFACE selects the surface. Only zellij is implemented.
+# The pane stays open by default so short output remains readable; pass
+# --close-on-exit for interactive commands that end when the user quits.
+set -eu
+
+usage() {
+    printf 'Usage: workspace-open [--close-on-exit] -- COMMAND [ARGUMENT...]\n' >&2
+}
+
+close_on_exit=false
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --close-on-exit)
+            close_on_exit=true
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'workspace-open: unknown option: %s\n' "$1" >&2
+            usage
+            exit 2
+            ;;
+    esac
+done
+
+if [ "$#" -eq 0 ]; then
+    usage
+    exit 2
+fi
+
+surface=${WORKSPACE_SURFACE:-zellij}
+case $surface in
+    zellij) ;;
+    *)
+        printf 'workspace-open: unsupported WORKSPACE_SURFACE: %s (supported: zellij)\n' \
+            "$surface" >&2
+        exit 2
+        ;;
+esac
+
+if [ -z "${ZELLIJ-}" ]; then
+    printf 'workspace-open: not inside a Zellij session (WORKSPACE_SURFACE=zellij)\n' >&2
+    exit 1
+fi
+
+if ! command -v zellij >/dev/null 2>&1; then
+    printf 'workspace-open: zellij command not found\n' >&2
+    exit 127
+fi
+
+if [ "$close_on_exit" = true ]; then
+    exec zellij action new-pane \
+        --floating \
+        --close-on-exit \
+        --width '80%' \
+        --height '80%' \
+        -- "$@"
+fi
+
+exec zellij action new-pane \
+    --floating \
+    --width '80%' \
+    --height '80%' \
+    -- "$@"

@@ -135,13 +135,14 @@ expected=$(printf 'pwd=/tmp\narg=<a b>\narg=<c*d>')
 grep -F -q -- "--cd $repo_root" "$mise_log" || fail "activation not anchored: $(cat "$mise_log")"
 ok "mise activation preserves the caller context"
 
-# The activation guard is keyed to the workspace root and does not loop.
+# The activation guard records the activated PATH and does not loop.
 : >"$mise_log"
 out=$(
     cd /tmp || exit 1
     unset AGENT_WORKSPACE_DIR
     # shellcheck disable=SC2016
-    env PATH="$tmp/bin:$PATH" WORKSPACE_PROVIDER=mise WORKSPACE_MISE_ACTIVE="$repo_root" \
+    env PATH="$tmp/bin:$PATH" WORKSPACE_PROVIDER=mise \
+        WORKSPACE_MISE_ACTIVE="$repo_root:$tmp/bin:$PATH" \
         MISE_LOG="$mise_log" \
         sh -c '. "$1"; workspace_activate "$2" "$3"; printf "continued\n"' \
         sh "$lib" "$repo_root" "$tmp/bin/probe"
@@ -149,6 +150,22 @@ out=$(
 [ "$out" = continued ] || fail "guarded activation output: $out"
 [ ! -s "$mise_log" ] || fail "guard re-entered mise"
 ok "activation guard"
+
+# A stale or coarse guard (for example the old root-only value) must not
+# suppress activation after a shell changes PATH.
+: >"$mise_log"
+out=$(
+    cd /tmp || exit 1
+    unset AGENT_WORKSPACE_DIR
+    # shellcheck disable=SC2016
+    env PATH="$tmp/bin:$PATH" WORKSPACE_PROVIDER=mise WORKSPACE_MISE_ACTIVE="$repo_root" \
+        MISE_LOG="$mise_log" \
+        sh -c '. "$1"; workspace_activate "$2" "$3"' \
+        sh "$lib" "$repo_root" "$tmp/bin/probe"
+)
+[ "$out" = 'pwd=/tmp' ] || fail "stale guard output: $out"
+[ "$(wc -l <"$mise_log")" -eq 1 ] || fail "stale guard suppressed activation"
+ok "stale guard re-activates"
 
 # A missing mise is a strict failure with a path-provider hint.
 if out=$(

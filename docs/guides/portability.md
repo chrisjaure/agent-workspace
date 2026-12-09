@@ -43,7 +43,7 @@ There is no silent fallback between providers. A working `PATH` setup is not use
 
 Provider and pager settings are read from the environment of the process that runs the command. Changing them outside a running Zellij session does not change panes that already started. Set them before launching, or export them in the pane.
 
-Inside a workspace-launched session, `WORKSPACE_MISE_ACTIVE` marks that the pinned environment is already active. Activation is skipped to prevent a re-exec loop, so changing `PATH` inside that session does not re-activate the provider. Start a fresh invocation, or unset the guard, if you intentionally changed the tools.
+Inside a workspace-launched session, `WORKSPACE_MISE_ACTIVE` records the workspace root and the `PATH` produced by activation. Matching values skip activation to prevent a re-exec loop; if a new shell or project changes `PATH`, the guard no longer matches and the provider activates again. Do not set it yourself.
 
 ## Other knobs
 

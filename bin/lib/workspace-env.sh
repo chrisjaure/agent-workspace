@@ -91,7 +91,8 @@ workspace_require() {
 # Usage: workspace_activate ROOT SCRIPT_PATH [ARG...]
 #
 # With WORKSPACE_PROVIDER=mise this replaces the current process (exec), so call
-# it only from an entry point. A guard keyed to ROOT prevents a re-exec loop.
+# it only from an entry point. A guard keyed to ROOT and the activated PATH
+# prevents a re-exec loop while still re-activating when a shell changes PATH.
 # With WORKSPACE_PROVIDER=path it returns immediately.
 workspace_activate() {
     ws_root=$1
@@ -112,15 +113,15 @@ workspace_activate() {
         printf 'Install mise, or run with WORKSPACE_PROVIDER=path to use tools already on PATH.\n' >&2
         return 127
     fi
-    if [ "${WORKSPACE_MISE_ACTIVE-}" = "$ws_root" ]; then
+    if [ "${WORKSPACE_MISE_ACTIVE-}" = "$ws_root:$PATH" ]; then
         return 0
     fi
     ws_pwd=$PWD
-    WORKSPACE_MISE_ACTIVE=$ws_root
-    export WORKSPACE_MISE_ACTIVE
     # mise exec --cd changes the child's directory, so restore the caller's
-    # directory before running the script again.
+    # directory before running the script again. The guard records the
+    # activated PATH so a later PATH change triggers activation again.
     # shellcheck disable=SC2016
     exec mise exec --cd "$ws_root" -- \
-        sh -c 'cd "$1" || exit 1; shift; exec "$@"' sh "$ws_pwd" "$ws_script" "$@"
+        sh -c 'cd "$1" || exit 1; shift; WORKSPACE_MISE_ACTIVE=$1:$PATH; export WORKSPACE_MISE_ACTIVE; shift; exec "$@"' \
+        sh "$ws_pwd" "$ws_root" "$ws_script" "$@"
 }

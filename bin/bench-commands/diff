@@ -1,33 +1,125 @@
 #!/bin/sh
 # bench-description: Review the working-tree diff in a floating pane.
+# bench-requires: git zellij
+# bench-requires-optional: delta less
 set -eu
 
 usage() {
     printf 'Usage: bench diff [--delta-tui]\n' >&2
 }
 
-open_floating_pane() {
-    exec zellij action new-pane \
-        --floating \
-        --close-on-exit \
-        --width '80%' \
-        --height '80%' \
-        -- "$@"
+case $0 in
+    */*) script_path=$0 ;;
+    *) script_path=$(command -v "$0") ;;
+esac
+case $script_path in
+    /*) ;;
+    *) script_path=$PWD/$script_path ;;
+esac
+script_dir=$(CDPATH='' cd -P "$(dirname "$script_path")" && pwd)
+workspace_open=$script_dir/../workspace-open
+
+# Render the working-tree diff without inheriting the repository or user pager.
+# Git's status is preserved separately from the renderer's status.
+render_default() {
+    diff_file=$(mktemp "${TMPDIR:-/tmp}/bench-diff.XXXXXX")
+    trap 'rm -f "$diff_file"' EXIT
+
+    if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+        if git --no-pager diff HEAD >"$diff_file"; then
+            status=0
+        else
+            status=$?
+        fi
+    else
+        # Unborn HEAD: show staged and unstaged changes against the empty tree.
+        if { git --no-pager diff --cached && git --no-pager diff; } >"$diff_file"; then
+            status=0
+        else
+            status=$?
+        fi
+    fi
+
+    if [ ! -s "$diff_file" ]; then
+        if [ "$status" -eq 0 ]; then
+            printf 'No changes.\n'
+        fi
+        exit "$status"
+    fi
+
+    if [ -n "${BENCH_PAGER-}" ]; then
+        # A user-supplied pager's failure is reported, not masked.
+        sh -c "$BENCH_PAGER" <"$diff_file"
+        exit "$status"
+    elif command -v delta >/dev/null 2>&1; then
+        delta --paging=never <"$diff_file" || true
+    elif command -v less >/dev/null 2>&1; then
+        # -+F disables quit-if-one-screen so short diffs remain visible.
+        LESS=RX less -R -+F <"$diff_file" || true
+    else
+        cat <"$diff_file"
+    fi
+
+    exit "$status"
 }
+
+require_delta() {
+    if ! command -v delta >/dev/null 2>&1; then
+        printf 'bench diff: --delta-tui requires delta\n' >&2
+        exit 127
+    fi
+}
+
+require_commit() {
+    if ! git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+        printf 'bench diff: --delta-tui requires a commit (HEAD is unborn)\n' >&2
+        exit 128
+    fi
+}
+
+render_tui() {
+    require_delta
+    require_commit
+    exec git \
+        -c 'pager.diff=delta --tui' \
+        -c delta.start-folded=true \
+        diff HEAD
+}
+
+if [ "${1-}" = '--_bench-internal' ]; then
+    shift
+    case $# in
+        0)
+            render_default
+            ;;
+        1)
+            if [ "$1" != '--delta-tui' ]; then
+                usage
+                exit 2
+            fi
+            render_tui
+            ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+    exit 0
+fi
 
 case $# in
     0)
-        open_floating_pane git diff HEAD
+        exec "$workspace_open" -- "$script_path" --_bench-internal
         ;;
     1)
         if [ "$1" != '--delta-tui' ]; then
             usage
             exit 2
         fi
-        open_floating_pane git \
-            -c 'pager.diff=delta --tui' \
-            -c delta.start-folded=true \
-            diff HEAD
+        require_delta
+        require_commit
+        exec "$workspace_open" --close-on-exit -- \
+            "$script_path" --_bench-internal --delta-tui
         ;;
     *)
         usage

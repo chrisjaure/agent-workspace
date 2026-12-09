@@ -1,5 +1,8 @@
 #!/bin/sh
 # bench-description: Edit a file in a floating pane, or choose one with fzf.
+# bench-requires: zellij
+# bench-requires-optional: fzf bat rg
+# The picker needs fzf, bat, and rg; editing a named file does not.
 set -eu
 
 usage() {
@@ -24,14 +27,11 @@ case $script_path in
     /*) ;;
     *) script_path=$PWD/$script_path ;;
 esac
+script_dir=$(CDPATH='' cd -P "$(dirname "$script_path")" && pwd)
+workspace_open=$script_dir/../workspace-open
 
 open_floating_pane() {
-    exec zellij action new-pane \
-        --floating \
-        --close-on-exit \
-        --width '80%' \
-        --height '80%' \
-        -- "$@"
+    exec "$workspace_open" --close-on-exit -- "$@"
 }
 
 file_candidates() {
@@ -62,18 +62,12 @@ file_candidates() {
 }
 
 pick_file() {
-    if ! command -v fzf >/dev/null 2>&1; then
-        printf 'Required command not found: fzf\n' >&2
-        exit 127
-    fi
-    if ! command -v bat >/dev/null 2>&1; then
-        printf 'Required command not found: bat\n' >&2
-        exit 127
-    fi
-    if ! command -v rg >/dev/null 2>&1; then
-        printf 'Required command not found: rg\n' >&2
-        exit 127
-    fi
+    for tool in fzf bat rg; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            printf 'bench edit picker requires %s\n' "$tool" >&2
+            exit 127
+        fi
+    done
     if ! file=$(file_candidates | fzf --ansi --layout=reverse --delimiter='\t' \
         --with-nth=1 --accept-nth=2 \
         --prompt='Edit> ' \

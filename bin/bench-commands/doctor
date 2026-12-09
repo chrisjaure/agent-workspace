@@ -1,0 +1,92 @@
+#!/bin/sh
+# bench-description: Report tool resolution and per-command requirements.
+# bench-requires: sh
+set -eu
+
+usage() {
+    printf 'Usage: bench doctor [command]\n' >&2
+}
+
+if [ "$#" -gt 1 ]; then
+    usage
+    exit 2
+fi
+
+workspace_dir=${AGENT_WORKSPACE_DIR:-}
+if [ -z "$workspace_dir" ]; then
+    printf 'doctor: AGENT_WORKSPACE_DIR is not set; run through bench\n' >&2
+    exit 1
+fi
+
+commands_dir=$workspace_dir/bin/bench-commands
+# shellcheck source=../lib/bench-meta.sh
+. "$workspace_dir/bin/lib/bench-meta.sh"
+
+provider=${WORKSPACE_PROVIDER:-mise}
+case $provider in
+    mise|path) ;;
+    *)
+        printf 'doctor: invalid WORKSPACE_PROVIDER: %s\n' "$provider" >&2
+        exit 2
+        ;;
+esac
+
+printf 'workspace  %s\n' "$workspace_dir"
+printf 'provider   %s\n' "$provider"
+if [ "$provider" = mise ]; then
+    if mise_path=$(command -v mise); then
+        printf 'mise       %s\n' "$mise_path"
+    else
+        printf 'mise       MISSING (install mise, or use WORKSPACE_PROVIDER=path)\n'
+    fi
+else
+    printf 'mise       not used\n'
+fi
+printf 'tools      resolved from PATH (doctor does not activate the provider)\n'
+printf '\n'
+
+selected=${1-}
+found=false
+scoped_status=0
+
+for command_file in "$commands_dir"/*; do
+    [ -f "$command_file" ] && [ -x "$command_file" ] || continue
+    command_name=${command_file##*/}
+    if [ -n "$selected" ] && [ "$command_name" != "$selected" ]; then
+        continue
+    fi
+    found=true
+    printf '%s\n' "$command_name"
+
+    for tool in $(bench_meta_tools "$command_file" bench-requires); do
+        if tool_path=$(command -v "$tool" 2>/dev/null); then
+            printf '  required  %-12s %s\n' "$tool" "$tool_path"
+        else
+            printf '  required  %-12s MISSING\n' "$tool"
+            scoped_status=127
+        fi
+    done
+
+    for tool in $(bench_meta_tools "$command_file" bench-requires-optional); do
+        if tool_path=$(command -v "$tool" 2>/dev/null); then
+            printf '  optional  %-12s %s\n' "$tool" "$tool_path"
+        else
+            printf '  optional  %-12s missing (degraded)\n' "$tool"
+        fi
+    done
+
+    for field in bench-requires bench-requires-optional; do
+        for token in $(bench_meta_invalid "$command_file" "$field"); do
+            printf '  warning   ignored %s token: %s\n' "$field" "$token"
+        done
+    done
+done
+
+if [ -n "$selected" ] && [ "$found" != true ]; then
+    printf 'doctor: unknown command: %s\n' "$selected" >&2
+    exit 2
+fi
+
+if [ -n "$selected" ]; then
+    exit "$scoped_status"
+fi

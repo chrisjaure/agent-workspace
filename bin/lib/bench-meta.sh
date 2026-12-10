@@ -6,7 +6,7 @@
 # allowed. Recognized fields:
 #
 #   # bench-requires: git zellij
-#   # bench-requires-optional: delta less
+#   # bench-requires-optional: less fzf
 #
 # Tokens are command names ([A-Za-z0-9._+-]+). Repeated fields are unioned.
 # Metadata is declarative: commands keep their own runtime checks, since

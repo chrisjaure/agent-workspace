@@ -1,7 +1,6 @@
 [tools]
 # Keep these in sync with the versions tested by the workspace.
 bat = "0.26.1"
-delta = "0.22.0"
 fzf = "0.75.0"
 pi = "1.8.0"
 ripgrep = "16.0.0"

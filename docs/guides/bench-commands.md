@@ -46,7 +46,7 @@ Executable commands can declare the commands they need in header comments beside
 #!/bin/sh
 # bench-description: Review the working-tree diff in a floating pane.
 # bench-requires: git zellij
-# bench-requires-optional: delta less
+# bench-requires-optional: less fzf
 ```
 
 The header is the run of comment and blank lines after the shebang; it ends at the first line of code. Leading whitespace before a comment is allowed. Tokens are command names, not packages or versions. Repeated lines are unioned.

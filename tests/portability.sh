@@ -3,7 +3,7 @@
 set -eu
 
 # The launcher exports these into panes; tests establish their own values.
-unset WORKSPACE_MISE_ACTIVE WORKSPACE_PROVIDER WORKSPACE_SURFACE BENCH_PAGER
+unset WORKSPACE_MISE_ACTIVE WORKSPACE_PROVIDER WORKSPACE_SURFACE BENCH_PAGER GIT_PAGER LESS PAGER
 
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 lib=$repo_root/bin/lib/workspace-env.sh
@@ -297,9 +297,9 @@ ok "scoped doctor reports missing required tools"
 # Optional tools degrade but do not affect the scoped status.
 out=$(
     env PATH="$tmp/bin:/usr/bin:/bin" WORKSPACE_PROVIDER=path \
-        "$repo_root/bin/bench" doctor diff
+        "$repo_root/bin/bench" doctor edit
 ) || fail "scoped doctor failed with only optional tools missing"
-printf '%s\n' "$out" | grep -q 'optional.*delta.*missing' || fail "optional reporting: $out"
+printf '%s\n' "$out" | grep -q 'optional.*fzf.*missing' || fail "optional reporting: $out"
 ok "scoped doctor reports optional tools"
 
 # Unscoped doctor reports without failing for unused commands.
@@ -439,18 +439,27 @@ case $out in
     *'+two'*) ;;
     *) fail "diff output: $out" ;;
 esac
-ok "diff ignores the repository pager"
+ok "diff renders with BENCH_PAGER"
 
-if out=$(
-    cd "$project" || exit 1
-    env BENCH_PAGER=false "$repo_root/bin/bench-commands/diff" --_bench-internal 2>&1
-); then
-    fail "failing BENCH_PAGER was masked"
-else
-    status=$?
+# An explicitly configured Git pager is honored, with Git's LESS default.
+cat >"$tmp/bin/marker-pager" <<'STUB'
+#!/bin/sh
+printf 'less=%s\n' "${LESS-<unset>}" >"$PAGER_LOG"
+cat >/dev/null
+STUB
+chmod +x "$tmp/bin/marker-pager"
+git -C "$project" config pager.diff "$tmp/bin/marker-pager"
+if command -v script >/dev/null 2>&1; then
+    : >"$tmp/pager.log"
+    env -u LESS PAGER_LOG="$tmp/pager.log" script -qec \
+        "cd '$project' && '$repo_root/bin/bench-commands/diff' --_bench-internal" \
+        /dev/null >/dev/null 2>&1
+    [ -f "$tmp/pager.log" ] || fail "configured Git pager was not used"
+    grep -qx 'less=FRX' "$tmp/pager.log" ||
+        fail "Git pager LESS: $(cat "$tmp/pager.log")"
+    ok "configured Git pager is used"
 fi
-[ "$status" -eq 1 ] || fail "failing BENCH_PAGER status: $status"
-ok "failing custom pager is reported"
+git -C "$project" config --unset pager.diff
 
 git -C "$project" add -A
 git -C "$project" commit -qm change
@@ -481,7 +490,7 @@ cat >"$tmp/failbin/git" <<'STUB'
 #!/bin/sh
 case $* in
     'rev-parse --verify -q HEAD') exit 0 ;;
-    '--no-pager diff HEAD') exit 7 ;;
+    'diff --quiet HEAD') exit 7 ;;
     *) exit 0 ;;
 esac
 STUB
@@ -501,57 +510,18 @@ case $out in
 esac
 ok "diff preserves Git status"
 
-# --delta-tui needs Delta even though Delta is optional for the default view.
-if out=$(
-    cd "$project" || exit 1
-    env PATH="$tmp/bin:/usr/bin:/bin" \
-        "$repo_root/bin/bench-commands/diff" --_bench-internal --delta-tui 2>&1
-); then
-    fail "delta TUI ran without delta"
-else
-    status=$?
-fi
-[ "$status" -eq 127 ] || fail "delta TUI status: $status"
-case $out in
-    *'requires delta'*) ;;
-    *) fail "delta TUI message: $out" ;;
-esac
-ok "delta TUI requirement"
-
-# Preflight runs before the pane opens, so errors are not lost to
-# --close-on-exit.
-mkdir -p "$tmp/delta-bin"
-printf '#!/bin/sh\nexit 0\n' >"$tmp/delta-bin/delta"
-chmod +x "$tmp/delta-bin/delta"
-: >"$zellij_log"
-if out=$(
-    cd "$unborn" || exit 1
-    env PATH="$tmp/delta-bin:$tmp/bin:/usr/bin:/bin" WORKSPACE_PROVIDER=path \
-        ZELLIJ=fake ZELLIJ_LOG="$zellij_log" \
-        "$repo_root/bin/bench" diff --delta-tui 2>&1
-); then
-    fail "delta TUI succeeded on unborn HEAD"
-else
-    status=$?
-fi
-[ "$status" -eq 128 ] || fail "unborn TUI status: $status"
-case $out in
-    *'requires a commit'*) ;;
-    *) fail "unborn TUI message: $out" ;;
-esac
-[ ! -s "$zellij_log" ] || fail "pane opened before TUI preflight"
-ok "delta TUI preflight keeps errors visible"
-
-# PTY: the less fallback must not quit on a one-screen diff. rc 124 means it
-# stayed open until the timeout, which is the visible-pane contract.
+# PTY: Git's less pager may exit on a one-screen diff, but LESS=FRX leaves the
+# content visible and workspace-open keeps the pane.
 printf 'three\n' >>"$project/file.txt"
 if command -v script >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
-    PATH="$tmp/bin:/usr/bin:/bin" SHELL=/bin/sh timeout 2 script -qec \
-        "cd '$project' && '$repo_root/bin/bench-commands/diff' --_bench-internal" \
-        /dev/null >/dev/null 2>&1 || rc=$?
-    rc=${rc:-0}
-    [ "$rc" -eq 124 ] || fail "one-screen diff did not stay open (rc=$rc)"
-    ok "short diff stays visible in the less fallback"
+    out=$(timeout 5 script -qec \
+        "cd '$project' && PATH='$tmp/bin:/usr/bin:/bin' '$repo_root/bin/bench-commands/diff' --_bench-internal" \
+        /dev/null 2>&1) || true
+    case $out in
+        *'three'*) ;;
+        *) fail "short diff was not left visible: $out" ;;
+    esac
+    ok "short diff stays visible after the pager exits"
 fi
 
 # Real mise smoke test: control flow with a stub is not evidence that mise

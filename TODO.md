@@ -22,3 +22,13 @@ I want to expose the user to each layer successively so they can see why each la
 ## 4. Agent primitive -- 2026-12-11
 
 Pi has no concept of agents (harness with isolated context and specialized instructions that can communicate with other agents), but agents have become a primitive compositional element in today's ecosystem used to unlock more capabilities. There are plugins for Pi but they seem to bake in a lot of assumptions, for example, around specific agents or agent coordination. It also adds a lot of complexity in terms of UI. I can get by without one, but then I become a meatbag transmitting messages between Pi sessions. A simple solution needs more thought to define attributes of a good primitive and nothing more.
+
+## 5. Malleable knowledge surface -- 2026-12-12
+
+Not quite sure what to call this, but aside from a malleable workspace surface, I'm feeling the need for another type of surface focused on persisting and exploring knowledge. The terminal comes with inherent limitations and a high bar.
+
+I would want to compose other malleable software. Some options:
+- [SilverBullet](https://github.com/silverbulletmd/silverbullet) -- I'm using this for my own personal notes. It aligns very well with the philosophy. Tailoring power comes from Lua.
+- [marimo](https://marimo.io/) -- I'm also using this for an AI pipeline. Tailoring power comes from Python.
+
+First I need to define use cases and constraints.

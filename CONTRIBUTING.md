@@ -49,3 +49,48 @@ sh tests/check.sh
 ```
 
 `tests/check.sh` runs shellcheck over the workspace scripts and then the portability regression suite (`tests/portability.sh`). Run the suite alone while iterating.
+
+## Pull request descriptions
+
+Use this format. Scale it to the change: a tiny PR needs only Intent and Validation; omit Review follow-up and Deferred when they are empty rather than writing "N/A".
+
+```text
+## Intent
+
+<The problem or outcome, and why now. One or two short paragraphs. Name explicit non-goals here if scope was a decision.>
+
+## Decisions
+
+- **<Decision>.** <Rationale and the main trade-off or rejected alternative, in one or two sentences.>
+- For bug fixes, state the root cause here.
+- Call out breaking changes explicitly.
+
+## Validation
+
+Evidence for the reviewer: <screenshot, preview, CI run, or report link; or "none" with the reason. Required in substance for visual changes, where rendering is the claim.>
+
+<details>
+<summary>Verification details <gap summary, e.g. "not verified: rendering"> </summary>
+
+<Exact commands and checks actually run, with results and scope. For agents and auditors; collapsed because command output rarely helps human reviewers.>
+
+</details>
+
+## Review follow-up
+
+<Changes made in response to review, and reviewer findings left unaddressed with reasons. Omit if there was no review round.>
+
+## Deferred
+
+<Consciously out-of-scope follow-ups, with TODO item numbers or links. Omit if none.>
+```
+
+Rules, especially for agent-written descriptions:
+
+- Describe decisions and evidence, not the diff. Do not paste a commit list, file-by-file changelog, or a restatement of the title.
+- Never claim validation that did not happen. If a check was not run, a page was not rendered, or a source was not re-read, say so in the evidence line or the collapsed summary itself, not only inside the details: humans must see gaps without expanding anything.
+- In the collapsed details, list only checks that could plausibly have failed informatively. Omit baseline hygiene (for example `git diff --check` on a clean tree) unless it is the point of the change.
+- For visual changes (UI, figures, rendered docs), the evidence line needs a screenshot, preview, or render link, or an explicit statement that none exists and rendering is the review gate.
+- Link only URLs verified in tool output or context; never guess links, issue numbers, or file paths.
+- Keep proportional length (roughly 15-50 lines). Cut anything a reviewer can see from the diff in seconds.
+- After review changes, update the description so no claim goes stale; move resolved review items to Review follow-up rather than rewriting history silently.

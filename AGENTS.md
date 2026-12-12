@@ -16,6 +16,7 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 - Avoid needless coupling to specific tools. Prefer standard interfaces and user configuration (for example, use `$EDITOR` rather than hard-coding an editor).
 - Keep tool-specific integrations explicit and localized; add dependencies only when the workflow needs them.
 - Use Conventional Commits; see `CONTRIBUTING.md`.
+- For pull request descriptions, follow the format and validation-honesty rules in `CONTRIBUTING.md` ("Pull request descriptions").
 - Run `mise exec -- shellcheck <script>` on shell scripts you change, and resolve findings or document intentional suppressions.
 
 # Documentation

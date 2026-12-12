@@ -135,13 +135,13 @@ Skill required
 <details>
 <summary>Provenance: Pi rows</summary>
 
-- TH, PI, PS, SK, CT, PR, PE: `pi/settings.json`, `pi/AGENTS.md`, Pi extensions and skills, and the Pi guides under `docs/guides/` (basis: guide scorecards checked against the named files).
+- TH, PI, PS, SK, CT, PR, PE: `pi/settings.json`, `pi/AGENTS.md`, `pi/extensions/`, `pi/skills/`, and the Pi guides under `docs/guides/` (basis: guide scorecards checked against the named files).
 </details>
 
 <details>
 <summary>Provenance: Zellij rows</summary>
 
-- ZK, PP: `zellij/config.kdl`, layouts, and `zellij/scripts/pick-cwd.sh` (basis: configuration files and guide scorecards).
+- ZK, PP: `zellij/config.kdl`, `zellij/layouts/`, and `zellij/scripts/pick-cwd.sh` (basis: configuration files and guide scorecards).
 - ZP: plugin API and separate build toolchain (basis: observed in use).
 </details>
 

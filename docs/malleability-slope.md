@@ -40,59 +40,9 @@ Sources: [HyperCard Center, "user level"](http://hypercard.center/HelpExtras/Glo
 
 ### Slope sketches (tentative)
 
-Sketch A combines the source material directly: MacLean's roles on top, HyperCard's action levels underneath. The column alignment is illustrative; the sources do not claim exact role-to-level correspondences.
-
-```text
-A. ORIGINAL MATERIAL (MacLean roles + HyperCard levels)
-
-people    [Worker]        [Tinkerer]         [Handyman]         [Programmer]
-actions   [Browsing]      [Typing/Painting]  [Authoring]        [Scripting]
-terrain   plains          foothills          upper slope        peaks
-             low ──────────────────────────────────────────────────► high
-                                     skill required / power enabled
-
-             Handyman spans foothills to peaks, bridging Tinkerer and
-             Programmer and carrying needs in both directions.
-```
-
-Sketch B adapts the same layers to this workspace. The collaborator agent collapses handyman and programmer into one actor spanning the slope, so the human and task agents no longer need to climb it for harness-level changes.
-
-```text
-B. WITH AGENTS ADDED (workspace adaptation)
-
-                         ┌──────────────────────────────────────────────┐
-                         │ COLLABORATOR AGENT (spans the slope)         │
-                         │ Handyman: translates needs                   │
-                         │ Programmer: reshapes harness and mechanisms  │
-                         └───────▲──────────────────────┬───────────────┘
-                    needs /    │                      │ equips
-                    explanations                      ▼
-┌────────────────────┐          │          ┌──────────────────────────────┐
-│ HUMAN              │──────────┘          │ TASK AGENTS                  │
-│ Worker / owner     │                     │ Expert Workers/Tinkerers     │
-│ · · occasional     │  dashed path:       │ in their project domain      │
-│ · · Tinkerer       │  explores, rarely   └──────────────┬───────────────┘
-└────────────────────┘  writes mechanisms                │ transcripts
-                                                         └────► collaborator review
-Action bands (names unresolved) sit underneath the human and task-agent
-levels; the collaborator acts across all of them on their behalf.
-```
-
-SVG rendering of Sketch B, for comparison against the text sketch:
-
-![Tentative slope sketch with agents added: collaborator agent spanning the slope as handyman and programmer, human at the low end, task agents on the middle slope](malleability-slope-agents.svg)
-
-Rebuilt in MacLean's visual grammar (single S-curve, techniques along it, folk stacked at their heights) with the agent-era relabeling: task agents inserted in the folk stack, the collaborator occupying both Handyman and Programmer heights, and "Prompt collaborator" as a new low-end technique whose dashed delegation arc reaches the top:
-
-![Adapted MacLean slope for an agent workspace: workspace techniques labeled along the curve, folk stack relabeled with human worker, task agents, occasional human tinkerer, and collaborator as both handyman and programmer](malleability-slope-with-agents.svg)
-
-Cleaned version of the workspace-actions slope: MacLean's folk labels and positions are unchanged, and only the technique labels along the curve are replaced with workspace actions.
+Workspace adaptation: MacLean's folk labels and positions are unchanged; only the technique labels along the curve are replaced with workspace actions.
 
 ![Cleaned workspace-actions slope: original MacLean folk stack unchanged, workspace actions labeled along the curve from choosing a theme or setting to creating a Zellij plugin](malleability-slope-workspace-actions.svg)
-
-Access-deviation version: same slope and folk labels as the MacLean recreation, with technique labels omitted and occupancy detail left out. What changes is access: the collaborator agent holds both Handyman and Programmer (two tokens, one agent), and the Worker reaches it directly by conversation instead of climbing or going through a separate intermediary.
-
-![Access-deviation slope: unchanged MacLean slope and folk labels, collaborator tokens on Handyman and Programmer joined as one agent, and a direct conversation arc from Worker](malleability-slope-access.svg)
 
 ## Score anchors
 

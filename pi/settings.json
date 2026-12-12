@@ -37,7 +37,9 @@
     "opencode-go/minimax-m3",
     "opencode-go/qwen4-max",
     "opencode-go/hy4-flash",
-    "opencode-go/glm-5.4"
+    "opencode-go/glm-5.4",
+    "opencode-go/muse-ember-1.1-free",
+    "opencode-go/subq-savant-1.4-free"
   ],
   "editorPaddingX": 1,
   "terminal": {

@@ -4,33 +4,7 @@ This map explores customization paths across the workspace, inspired by [“A ge
 
 The values are qualitative estimates for this workspace, not measured quantities. Treat them as ordinal: a 6 is not twice a 3, and equal scores in different subsystems do not imply equal capabilities. The domain column matters because Pi, Zellij, Git, and the workspace command layer expose different kinds of control.
 
-## Glossary
-
-| Term | Source | Meaning in this workspace |
-| --- | --- | --- |
-| Skill required | MacLean | Tailoring skill only, not work-domain expertise. By domain skill, MacLean's worker ranks highest. |
-| Tailoring power | MacLean | The range and control of changes a technique enables within its own domain. Equal power scores in different domains do not imply equal capability. |
-| Slope | MacLean | A progression where each increment of power requires only a small increment of skill. A "gentle slope" is the design goal. |
-| Cliff | Ink &amp; Switch usage | A jump in required skill before the next increment of power becomes usable, e.g. a separate build toolchain. |
-| Plateau | MacLean Fig. 3 | The flattened top of the slope, where additional skill adds little tailoring power. |
-| Technique | MacLean | A specific way of performing a customization. The unit plotted in the map below. |
-| Action | This workspace | A concrete customization act labeled on the adapted slope figure (e.g. "Prompt collaborator", "Edit instructions"). Used like "technique" in the figure; whether actions group into distinct bands is open (see below). |
-| Action band / level | HyperCard, adapted | Cumulative capability tiers named for actions, as in HyperCard's Browsing to Scripting. Reader-facing band names for this workspace are unresolved and not committed. |
-| Folk | MacLean | Community roles by tailoring skill and relationship to others: **worker** (plains, wants work done), **tinkerer** (foothills, explores), **handyman** (foothills and peaks, bridges workers to programmers), **programmer** (peaks, understands the system, often inaccessible). Roles, not identities or species: one actor can occupy several and move between them. |
-| Persona | This workspace | A target user profile defined by assumptions such as CLI fluency, programming ability, domain expertise, and motivation. Used to judge whether a cliff is acceptable. Not to be confused with folk: personas describe who we design for; folk describe tailoring roles anyone can occupy. Current target persona: the CLI-fluent workspace maintainer. Stretch persona: a broader knowledge worker, low in CLI fluency, expert in their domain. |
-| Surface | This workspace | Where work and tailoring happen. Today: primarily the terminal and TUIs. TODO 5 proposes an additional malleable knowledge surface for persisting and exploring knowledge. |
-| Harness | This workspace | The configured agent environment (instructions, tools, permissions, commands, surfaces) that equips agents to act. The collaborator can reshape it; task agents operate within it. |
-| Collaborator agent | This workspace | The persistent home agent that converses with the human. It holds the handyman function (translating needs, observing use) and the programmer function (reshaping mechanisms) in one actor. |
-| Task agent | This workspace | An ephemeral project/session agent that executes domain work within the equipped harness. Typically an expert worker or tinkerer in the project domain, not the workspace programmer. |
-
-## Personas (target profiles)
-
-Personas describe who we design for; folk describe tailoring roles anyone can occupy. A person in either persona can be a worker, tinkerer, handyman, or programmer in MacLean's sense. The persona only fixes the starting assumptions against which cliffs are judged.
-
-| Persona | Assumptions | Acceptable cliffs | Slope work implied |
-| --- | --- | --- | --- |
-| Workspace maintainer (current target) | CLI-fluent; can edit files and scripts and learn programming mechanisms when motivated; domain expert in their own workflows; wants control and composability. | Terminal fluency as a disclosed entry gate. Upper cliffs (e.g. creating a Zellij plugin) may remain visible; not everyone needs to reach the top. | Keep the slope and cliffs visible in the map and figure. Smooth a cliff only when the maintainer actually hits it. |
-| Broader knowledge worker (stretch) | Domain expert; low CLI fluency; no expectation of programming; wants to get work done, and to persist and explore knowledge, through agents and surfaces. | The terminal entry gate is not acceptable as a requirement. Direct programming is not an expected path. | Bridge the gate rather than require crossing it: the collaborator agent crosses the terminal and programming mechanisms on the worker's behalf through conversation, ideally teaching in layers (TODO 3) so the bridge stays inspectable. A malleable knowledge surface (TODO 5, use cases and constraints to be defined) could remove the gate by providing non-terminal direct manipulation. Both bridges are unexplored; trust, visibility, and what the worker still needs to understand are open questions. |
+Terms are defined in the [glossary](glossary.md); target user profiles are in [personas](personas.md).
 
 ## Source material
 
@@ -82,7 +56,7 @@ Workspace adaptation: MacLean's folk labels and positions are unchanged; only th
 
 Power describes the range and control of changes a technique enables in its own domain. It does not measure importance, safety, or how much a single change affects someone's daily experience. For example, Pi instructions can influence many interactions but remain soft guidance; permission rules provide narrower, more deterministic controls.
 
-Skill is the knowledge needed to make the particular change intentionally. Some skills are domain-specific, such as knowing another agent's conventions. The scores assume the current target persona (see Glossary): a CLI-fluent workspace maintainer with access to the workspace and its documentation. Terminal fluency (opening a shell, navigating paths, editing text files) is an entry gate before score 1, not plotted as a point. For that persona the gate is an accepted, disclosed prerequisite. For the stretch persona (a broader knowledge worker with low CLI fluency), the same gate is a cliff at the start of the slope (see "Reading the cliff").
+Skill is the knowledge needed to make the particular change intentionally. Some skills are domain-specific, such as knowing another agent's conventions. The scores assume the current target persona (see [personas](personas.md)): a CLI-fluent workspace maintainer with access to the workspace and its documentation. Terminal fluency (opening a shell, navigating paths, editing text files) is an entry gate before score 1, not plotted as a point. For that persona the gate is an accepted, disclosed prerequisite. For the stretch persona (a broader knowledge worker with low CLI fluency), the same gate is a cliff at the start of the slope (see "Reading the cliff").
 
 ## Current workspace map
 

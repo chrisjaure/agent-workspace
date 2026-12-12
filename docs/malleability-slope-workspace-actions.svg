@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 540" role="img" aria-labelledby="title desc">
+  <title id="title">Agent workspace gentle slope: MacLean folk unchanged, workspace actions along the curve</title>
+  <desc id="desc">The MacLean Figure 3 slope geometry unchanged: a smooth S-curve from low skill and power to a plateau, the same four folk labels (Worker, Tinkerer, Handyman, Programmer) at the same heights, and the same axes. Only the technique labels are replaced with workspace actions, ascending from choosing a theme or setting at bottom left to creating a Zellij plugin at top right.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#111111"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #111111; }
+      .title { font-size: 30px; font-weight: 700; }
+      .folk { font-size: 24px; font-weight: 700; }
+      .tech { font-size: 22px; font-weight: 700; }
+      .axis-label { font-size: 24px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="540" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text class="title" x="500" y="52" text-anchor="middle">Agent Workspace - The Gentle Slope to Tailorability</text>
+  <text class="title" x="500" y="90" text-anchor="middle">and the Folk Who Live on the Hill</text>
+
+  <!-- Axes (same geometry as the MacLean recreation) -->
+  <path d="M200,452 L200,178" fill="none" stroke="#111111" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <path d="M128,460 L884,460" fill="none" stroke="#111111" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <text class="axis-label" x="132" y="150" text-anchor="middle">Skill</text>
+  <text class="axis-label" x="132" y="180" text-anchor="middle">Required</text>
+  <text class="axis-label" x="132" y="210" text-anchor="middle">for</text>
+  <text class="axis-label" x="132" y="240" text-anchor="middle">Tailoring</text>
+
+  <text class="axis-label" x="550" y="512" text-anchor="middle">Tailoring Power</text>
+
+  <!-- The slope (same path as the MacLean recreation) -->
+  <path d="M182,430 C268,430 312,414 358,356 C414,286 474,218 562,196 C642,176 728,182 802,186"
+        fill="none" stroke="#111111" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Workspace actions along the curve, ascending -->
+  <text class="tech" x="338" y="452" text-anchor="middle">Choose a theme or setting</text>
+  <text class="tech" x="398" y="418" text-anchor="middle">Prompt collaborator</text>
+  <text class="tech" x="448" y="384" text-anchor="middle">Set AGENT / provider</text>
+  <text class="tech" x="496" y="350" text-anchor="middle">Edit instructions</text>
+  <text class="tech" x="558" y="318" text-anchor="middle">Edit Zellij config</text>
+  <text class="tech" x="618" y="288" text-anchor="middle">Add a skill</text>
+  <text class="tech" x="672" y="256" text-anchor="middle">Change permission rules</text>
+  <text class="tech" x="735" y="228" text-anchor="middle">Add a bench command</text>
+  <text class="tech" x="798" y="212" text-anchor="middle">Write a Pi extension</text>
+  <text class="tech" x="985" y="190" text-anchor="end">Create a Zellij plugin</text>
+
+  <!-- Folk: unchanged from the MacLean recreation -->
+  <text class="folk" x="402" y="288" text-anchor="middle">Worker</text>
+  <text class="folk" x="442" y="256" text-anchor="middle">Tinkerer</text>
+  <text class="folk" x="482" y="224" text-anchor="middle">Handyman</text>
+  <text class="folk" x="526" y="192" text-anchor="middle">Programmer</text>
+</svg>

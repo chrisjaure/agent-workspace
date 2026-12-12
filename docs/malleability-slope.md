@@ -4,6 +4,96 @@ This map explores customization paths across the workspace, inspired by [“A ge
 
 The values are qualitative estimates for this workspace, not measured quantities. Treat them as ordinal: a 6 is not twice a 3, and equal scores in different subsystems do not imply equal capabilities. The domain column matters because Pi, Zellij, Git, and the workspace command layer expose different kinds of control.
 
+## Source material
+
+### MacLean et al., "User-Tailorable Systems" (CHI 1990)
+
+Allan MacLean and collaborators at Xerox EuroPARC proposed plotting tailoring techniques by the skill they require against the tailoring power they enable. In their mountain analogy, some systems present a steep incline just to understand the available parameters, followed by a vertical cliff before programming becomes usable. Their design goal for a "gentle slope" is that each increment of power should require only a small increment of learning. Their Buttons system demonstrated this with techniques ranging from moving buttons and changing labels or colors, through editing variable values and building simple user interfaces, to writing Lisp programs only as a last resort.
+
+The same paper populates the mountain with people: the **worker**, who lives on the plains, wants to get work done, and has no expectation of tailoring the system; the **tinkerer**, on the foothills, who enjoys exploring it without fully understanding it; the **handyman**, sure-footed on both foothills and peaks, who works alongside workers and bridges their immediate needs to programmers; and the **programmer**, on the peaks, who understands the system inside out but is often inaccessible. These are roles in a community, not classes of tasks. The paper also warns that the skill axis is tailoring skill only: by work-domain skill, the worker ranks highest. Two routes to a gentler slope follow: make tailoring mechanisms accessible, and treat tailoring as a community effort in which the roles intermix and communicate. The handyman's work included observing how Buttons evolved in use and interviewing the workers using them.
+
+Source: [MacLean et al., CHI 1990](https://dl.acm.org/doi/10.1145/97243.97271).
+
+Recreation of their Figure 3 as SVG (compare the [original scan](https://www.inkandswitch.com/essay/malleable-software/maclean-slope.png)):
+
+![MacLean Figure 3 recreated as SVG: a smooth slope rising to a plateau, techniques labeled along it from Move Around Screen to Lisp Programming, and the folk (Worker, Tinkerer, Handyman, Programmer) stacked at their heights](maclean-slope.svg)
+
+### HyperCard user levels (1987)
+
+HyperCard governed capability through a user-selected level from 1 to 5. Each level included the capabilities below it and revealed additional tools; menus stayed out of sight until the level exposed them. The levels are named for actions: **Browsing** (read-only), **Typing** (text editing), **Painting** (graphic editing), **Authoring** (creating buttons and linking cards), and **Scripting** (programming in HyperTalk). Because levels restrict what can be touched at any time, they act as guardrails that let users explore safely. The names describe available actions and visible tools, not kinds of people.
+
+Sources: [HyperCard Center, "user level"](http://hypercard.center/HelpExtras/Glossary/user-level); [Ink & Switch, "Malleable software"](https://www.inkandswitch.com/essay/malleable-software/#a-gentle-slope-from-user-to-creator).
+
+### Ink & Switch synthesis (2025)
+
+["Malleable software"](https://www.inkandswitch.com/essay/malleable-software/#a-gentle-slope-from-user-to-creator) reproduces MacLean's chart and combines both patterns above: techniques plotted on skill and power axes, where a cliff marks a jump in required skill, and explicit modes like HyperCard's levels. Spreadsheets serve as the positive example, because the full editor is in place and deeper customization (formatting, formulas, new cells) is a smooth continuation of ordinary use. The essay also treats smoothing a cliff as a design task (for example, styling tools, macros, and user scripts between installing a browser extension and building one), notes that not everyone needs to reach the top of a slope, and emphasizes collaboration between people at different skill levels.
+
+## Tentative mapping to this workspace (discussion notes, not decisions)
+
+- **Techniques, not people, are plotted.** Individual customization paths (the map below) correspond to MacLean's techniques. Personas and action levels are overlays with different jobs: personas name who typically acts and who bridges upward; action levels name what surfaces are available to touch.
+- **Collaborator agent: handyman and programmer collapsed.** The home collaborator both translates the human's needs into workspace changes and can reshape the mechanisms themselves. The workspace diagram already encodes this asymmetry: the home agent evolves the harness, and the harness equips the home and task agents.
+- **Human: worker and occasional tinkerer.** The human is the domain expert and owner, with the lowest expectation of tailoring by default, but may tinker or take the programmer function when learning or writing a mechanism.
+- **Project/task agents: expert workers and tinkerers in the domain.** Programming a project's features is domain work, not the workspace programmer role. Task agents operate within the equipped harness rather than reshaping the workspace slope.
+- **Roles attach to tasks and sessions, not identities.** The collaborator is a worker when answering, a handyman when translating a need, and a programmer when writing a mechanism. The same flexibility applies to the human.
+- **Handyman observation has an analogue here.** Reviewing worker-agent transcripts can surface friction in use, much as MacLean's handyman observed Buttons in use. It complements, rather than replaces, asking the human.
+- **Open questions.** The names and distinctness of reader-facing action bands are unresolved. Whether the final visual is a scatter, bands, per-subsystem lanes, or a hybrid is undecided. Restricting harness writes to the collaborator was discussed for security reasons but is not committed.
+
+### Slope sketches (tentative)
+
+Sketch A combines the source material directly: MacLean's roles on top, HyperCard's action levels underneath. The column alignment is illustrative; the sources do not claim exact role-to-level correspondences.
+
+```text
+A. ORIGINAL MATERIAL (MacLean roles + HyperCard levels)
+
+people    [Worker]        [Tinkerer]         [Handyman]         [Programmer]
+actions   [Browsing]      [Typing/Painting]  [Authoring]        [Scripting]
+terrain   plains          foothills          upper slope        peaks
+             low ──────────────────────────────────────────────────► high
+                                     skill required / power enabled
+
+             Handyman spans foothills to peaks, bridging Tinkerer and
+             Programmer and carrying needs in both directions.
+```
+
+Sketch B adapts the same layers to this workspace. The collaborator agent collapses handyman and programmer into one actor spanning the slope, so the human and task agents no longer need to climb it for harness-level changes.
+
+```text
+B. WITH AGENTS ADDED (workspace adaptation)
+
+                         ┌──────────────────────────────────────────────┐
+                         │ COLLABORATOR AGENT (spans the slope)         │
+                         │ Handyman: translates needs                   │
+                         │ Programmer: reshapes harness and mechanisms  │
+                         └───────▲──────────────────────┬───────────────┘
+                    needs /    │                      │ equips
+                    explanations                      ▼
+┌────────────────────┐          │          ┌──────────────────────────────┐
+│ HUMAN              │──────────┘          │ TASK AGENTS                  │
+│ Worker / owner     │                     │ Expert Workers/Tinkerers     │
+│ · · occasional     │  dashed path:       │ in their project domain      │
+│ · · Tinkerer       │  explores, rarely   └──────────────┬───────────────┘
+└────────────────────┘  writes mechanisms                │ transcripts
+                                                         └────► collaborator review
+Action bands (names unresolved) sit underneath the human and task-agent
+levels; the collaborator acts across all of them on their behalf.
+```
+
+SVG rendering of Sketch B, for comparison against the text sketch:
+
+![Tentative slope sketch with agents added: collaborator agent spanning the slope as handyman and programmer, human at the low end, task agents on the middle slope](malleability-slope-agents.svg)
+
+Rebuilt in MacLean's visual grammar (single S-curve, techniques along it, folk stacked at their heights) with the agent-era relabeling: task agents inserted in the folk stack, the collaborator occupying both Handyman and Programmer heights, and "Prompt collaborator" as a new low-end technique whose dashed delegation arc reaches the top:
+
+![Adapted MacLean slope for an agent workspace: workspace techniques labeled along the curve, folk stack relabeled with human worker, task agents, occasional human tinkerer, and collaborator as both handyman and programmer](malleability-slope-with-agents.svg)
+
+Cleaned version of the workspace-actions slope: MacLean's folk labels and positions are unchanged, and only the technique labels along the curve are replaced with workspace actions.
+
+![Cleaned workspace-actions slope: original MacLean folk stack unchanged, workspace actions labeled along the curve from choosing a theme or setting to creating a Zellij plugin](malleability-slope-workspace-actions.svg)
+
+Access-deviation version: same slope and folk labels as the MacLean recreation, with technique labels omitted and occupancy detail left out. What changes is access: the collaborator agent holds both Handyman and Programmer (two tokens, one agent), and the Worker reaches it directly by conversation instead of climbing or going through a separate intermediary.
+
+![Access-deviation slope: unchanged MacLean slope and folk labels, collaborator tokens on Handyman and Programmer joined as one agent, and a direct conversation arc from Worker](malleability-slope-access.svg)
+
 ## Score anchors
 
 | Score | Skill required | Customization power |

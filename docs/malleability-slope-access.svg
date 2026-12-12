@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 580" role="img" aria-labelledby="title desc">
+  <title id="title">Gentle slope with agents: access deviation only (adapted from MacLean et al. Figure 3)</title>
+  <desc id="desc">The same slope, axes, and folk labels as MacLean et al. Figure 3, with only access defaults changed. The collaborator agent holds both the Handyman and Programmer roles, shown by two tokens joined as one agent, and the Worker reaches the collaborator directly by conversation. Technique labels are omitted in this version to isolate the access change.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#111111"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#92400e"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #111111; }
+      .title { font-size: 30px; font-weight: 700; }
+      .folk { font-size: 24px; font-weight: 700; }
+      .axis-label { font-size: 24px; font-weight: 700; }
+      .note { font-size: 17px; }
+      .token-text { font-size: 15px; font-weight: 700; fill: #ffffff; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="580" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text class="title" x="500" y="52" text-anchor="middle">Buttons - The Gentle Slope to Tailorability</text>
+  <text class="title" x="500" y="90" text-anchor="middle">and the Folk Who Live on the Hill (with agents)</text>
+
+  <!-- Axes (same geometry as the MacLean recreation) -->
+  <path d="M200,452 L200,178" fill="none" stroke="#111111" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <path d="M128,460 L884,460" fill="none" stroke="#111111" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <text class="axis-label" x="132" y="150" text-anchor="middle">Skill</text>
+  <text class="axis-label" x="132" y="180" text-anchor="middle">Required</text>
+  <text class="axis-label" x="132" y="210" text-anchor="middle">for</text>
+  <text class="axis-label" x="132" y="240" text-anchor="middle">Tailoring</text>
+
+  <text class="axis-label" x="550" y="562" text-anchor="middle">Tailoring Power</text>
+
+  <!-- The slope (same path as the MacLean recreation) -->
+  <path d="M182,430 C268,430 312,414 358,356 C414,286 474,218 562,196 C642,176 728,182 802,186"
+        fill="none" stroke="#111111" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Folk labels: unchanged text, shifted right to leave room for collaborator tokens -->
+  <text class="folk" x="462" y="288" text-anchor="middle">Worker</text>
+  <text class="folk" x="502" y="256" text-anchor="middle">Tinkerer</text>
+  <text class="folk" x="552" y="224" text-anchor="middle">Handyman</text>
+  <text class="folk" x="596" y="192" text-anchor="middle">Programmer</text>
+
+  <!-- Collaborator tokens on Handyman and Programmer, joined as one agent -->
+  <circle cx="464" cy="217" r="13" fill="#92400e" stroke="#ffffff" stroke-width="2.5"/>
+  <text class="token-text" x="464" y="222" text-anchor="middle">C</text>
+  <circle cx="492" cy="185" r="13" fill="#92400e" stroke="#ffffff" stroke-width="2.5"/>
+  <text class="token-text" x="492" y="190" text-anchor="middle">C</text>
+  <path d="M468,206 L486,196" fill="none" stroke="#92400e" stroke-width="2.5" stroke-dasharray="5 4"/>
+  <text class="note" x="612" y="212" fill="#92400e">same agent,</text>
+  <text class="note" x="612" y="234" fill="#92400e">two hats</text>
+
+  <!-- Direct access: Worker reaches the collaborator by conversation -->
+  <path d="M378,282 C362,248 402,220 452,218" fill="none" stroke="#92400e" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#arrowAmber)"/>
+  <text class="note" x="300" y="252" text-anchor="middle" fill="#92400e">direct access</text>
+  <text class="note" x="300" y="274" text-anchor="middle" fill="#92400e">(conversation)</text>
+
+  <!-- Caption: only access changed -->
+  <text class="note" x="128" y="502">Only access changed: folk and slope are unchanged. The collaborator holds Handyman + Programmer,</text>
+  <text class="note" x="128" y="526">and the Worker reaches it directly. Technique labels omitted; see the MacLean recreation and the map below.</text>
+</svg>

@@ -4,6 +4,7 @@
 /pi/**/sessions/
 /pi/**/models-store.json
 /pi/**/logs/
+/pi/**/mcp-auth.json
 
 # Locally installed Pi helpers and packages
 /pi/**/bin/

@@ -1,36 +1,62 @@
 #!/bin/sh
 # bench-description: Review the working-tree diff in a floating pane.
+# bench-requires: git zellij
+# bench-requires-optional: less
 set -eu
 
 usage() {
-    printf 'Usage: bench diff [--delta-tui]\n' >&2
+    printf 'Usage: bench diff\n' >&2
 }
 
-open_floating_pane() {
-    exec zellij action new-pane \
-        --floating \
-        --close-on-exit \
-        --width '80%' \
-        --height '80%' \
-        -- "$@"
+case $0 in
+    */*) script_path=$0 ;;
+    *) script_path=$(command -v "$0") ;;
+esac
+case $script_path in
+    /*) ;;
+    *) script_path=$PWD/$script_path ;;
+esac
+script_dir=$(CDPATH='' cd -P "$(dirname "$script_path")" && pwd)
+workspace_open=$script_dir/../workspace-open
+
+# Let Git own pager selection, TTY handling, and LESS defaults. BENCH_PAGER is
+# mapped to GIT_PAGER, which Git gives precedence over pager.diff.
+render_default() {
+    if [ -n "${BENCH_PAGER-}" ]; then
+        GIT_PAGER=$BENCH_PAGER
+        export GIT_PAGER
+    fi
+
+    if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+        base=HEAD
+    else
+        # Unborn HEAD: compare against the empty tree so staged and unstaged
+        # changes appear in one diff.
+        base=$(git hash-object -t tree /dev/null)
+    fi
+
+    if git diff --quiet "$base"; then
+        printf 'No changes.\n'
+        exit 0
+    else
+        status=$?
+        [ "$status" -eq 1 ] || exit "$status"
+    fi
+
+    exec git diff "$base"
 }
 
-case $# in
-    0)
-        open_floating_pane git diff HEAD
-        ;;
-    1)
-        if [ "$1" != '--delta-tui' ]; then
-            usage
-            exit 2
-        fi
-        open_floating_pane git \
-            -c 'pager.diff=delta --tui' \
-            -c delta.start-folded=true \
-            diff HEAD
-        ;;
-    *)
+if [ "${1-}" = '--_bench-internal' ]; then
+    shift
+    if [ "$#" -ne 0 ]; then
         usage
         exit 2
-        ;;
-esac
+    fi
+    render_default
+fi
+
+if [ "$#" -ne 0 ]; then
+    usage
+    exit 2
+fi
+exec "$workspace_open" -- "$script_path" --_bench-internal

@@ -2,7 +2,7 @@
   "simpleMode": true,
   "advisorOutcomeLogging": false,
   "advisorToolsEnabled": true,
-  "advisor": "opencode-go/gemini-4-argon",
+  "advisor": "opencode-go/kimi-k3.1-pro",
   "advisorEffort": "medium",
-  "advisorFallbackModel": "opencode-go/kimi-k3.1-pro"
+  "advisorFallbackModel": "opencode-go/hy4"
 }

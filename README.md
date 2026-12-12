@@ -31,7 +31,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust` and `mise install`, then start the workspace with `./agent-workspace`. If you don't want to use `mise`, the launcher falls back to commands available on your `PATH`.
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust` and `mise install`, then start the workspace with `./agent-workspace`. To use tools you installed yourself, put them on `PATH` and run `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [tool resolution guide](./docs/guides/tool-resolution.md).
 
 ## Workspace map
 
@@ -48,7 +48,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 | `bench --help` | List commands and their descriptions. |
 | `bench edit [file]` | Open a file in a floating pane, or pick one with `fzf` when no file is given. |
 | `bench diff` | Review a Git diff in a floating pane using your configured pager. |
-| `bench diff --delta-tui` | Use Delta's TUI for this diff, with files folded initially. |
+| `bench doctor [command]` | Report tool resolution and per-command requirements. |
 
 Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line `# bench-description: ...` comment on the second line (after the shebang) so the picker and help output can explain the command. The dispatcher passes arguments, standard streams, and exit status through.
 

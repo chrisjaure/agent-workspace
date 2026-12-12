@@ -6,14 +6,23 @@ case $script_path in
     */*) ;;
     *) script_path=$(command -v "$script_path") ;;
 esac
-workspace_dir=$(CDPATH='' cd -P "$(dirname "$script_path")" && pwd)
+case $script_path in
+    /*) ;;
+    *) script_path=$PWD/$script_path ;;
+esac
 
-export AGENT_WORKSPACE_DIR="$workspace_dir"
-export PI_CODING_AGENT_DIR="$workspace_dir/pi"
-export ZELLIJ_CONFIG_DIR="$workspace_dir/zellij"
-export PATH="$workspace_dir/bin:$PATH"
+# shellcheck source=bin/lib/workspace-env.sh
+. "$(CDPATH='' cd -P "$(dirname "$script_path")" && pwd)/bin/lib/workspace-env.sh"
 
-cd "$workspace_dir"
+workspace_root=$(workspace_root_from "$script_path") || {
+    printf 'agent-workspace: could not find the workspace root from %s\n' "$script_path" >&2
+    exit 1
+}
+workspace_export_env "$workspace_root"
+workspace_validate_provider
+workspace_activate "$workspace_root" "$script_path" "$@"
+
+cd "$workspace_root"
 
 new_session=false
 session_name=
@@ -34,15 +43,7 @@ if [ "${1-}" = "--new-session" ]; then
     new_session=true
 fi
 
-if command -v mise >/dev/null 2>&1; then
-    missing_tools=$(mise ls --missing --cd "$workspace_dir" --no-header 2>/dev/null) || missing_tools=unavailable
-    if [ -z "$missing_tools" ]; then
-        if [ "$new_session" = true ]; then
-            exec mise exec --cd "$workspace_dir" -- zellij --new-session-with-layout Agent --session "$session_name" "$@"
-        fi
-        exec mise exec --cd "$workspace_dir" -- zellij --layout Agent "$@"
-    fi
-fi
+workspace_require zellij
 
 if [ "$new_session" = true ]; then
     exec zellij --new-session-with-layout Agent --session "$session_name" "$@"

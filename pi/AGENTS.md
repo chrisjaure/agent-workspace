@@ -44,18 +44,16 @@ You are running locally in a terminal. You have access to these tools:
 
 ## Conditional Rules
 
-<important if="planning work or next steps">
-Break tasks into small verifiable milestones using this format:
+<important if="you are planning for task execution">
+Structure plans as sequential checkpoints. Each checkpoint mush produce its pass signal before the next one begins:
 
-```
-- Name: [M1, Mn...]
-- Goal: [brief description of what you want to achieve]
-- Steps: [independent steps that need to be taken to achieve the goal]
-- Pass signal: [how to deterministically verify when the task is complete]
-- Pivot if: [when to stop and what to try instead]
-```
+Each checkpoint has four parts:
+- **Goal**: what this checkpoint proves
+- **Steps**: the work
+- **Pass signal**: the specific output that confirms success
+- **Pivot if fails**: concrete fallback options per failure mode, not generic "reassess"
 
-Pause for confirmation before proceeding to the next milestone.
+Pause after each checkpoint. Do not proceed to the next without confirmation.
 
 </important>
 

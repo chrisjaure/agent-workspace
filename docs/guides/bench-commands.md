@@ -38,6 +38,26 @@ bench handoff
 
 When the note is saved, it is an ordinary project file the agent can read.
 
+## Declare command requirements
+
+Executable commands can declare the commands they need in header comments beside `# bench-description:`:
+
+```sh
+#!/bin/sh
+# bench-description: Review the working-tree diff in a floating pane.
+# bench-requires: git zellij
+# bench-requires-optional: less fzf
+```
+
+The header is the run of comment and blank lines after the shebang; it ends at the first line of code. Leading whitespace before a comment is allowed. Tokens are command names, not packages or versions. Repeated lines are unioned.
+
+- `bench-requires`: `bench` refuses to dispatch the command and exits 127, naming the missing tool.
+- `bench-requires-optional`: `bench doctor` reports the tool as degraded when it is missing; the command must handle its absence.
+
+Tokens that do not match `[A-Za-z0-9._+-]+` are ignored, and `bench doctor` reports them. Metadata is declarative: invoking the command file directly bypasses the dispatcher, so keep runtime checks for anything the command cannot run without.
+
+Diagnose the result with `bench doctor [command]`.
+
 ## Trust and removal
 
 Files in `bin/bench-commands/` are executable code and run as the local user with that user's environment and filesystem permissions. Review a command before making it executable.
@@ -49,3 +69,4 @@ To remove the command, delete `bin/bench-commands/handoff` or remove its executa
 | Customization | Where/how | Takes effect | Reload/restart? |
 |---|---|---|---|
 | Add a shared handoff command | Add executable `bin/bench-commands/handoff`. | On the next `bench handoff` invocation. It opens `HANDOFF.md` from the current working directory. | No reload or restart. A workspace-launched session already has `bin/` on `PATH`; an active Zellij session is needed to open the floating editor. |
+| Declare a command requirement | Add `# bench-requires:` or `# bench-requires-optional:` to the command header. | The next `bench` dispatch, or the next `bench doctor` report. | No. |

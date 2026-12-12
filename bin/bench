@@ -10,7 +10,24 @@ case $script_path in
     *) script_path=$PWD/$script_path ;;
 esac
 bench_dir=$(CDPATH='' cd -P "$(dirname "$script_path")" && pwd)
-commands_dir=$bench_dir/bench-commands
+# shellcheck source=lib/workspace-env.sh
+. "$bench_dir/lib/workspace-env.sh"
+# shellcheck source=lib/bench-meta.sh
+. "$bench_dir/lib/bench-meta.sh"
+
+workspace_root=$(workspace_root_from "$script_path") || {
+    printf 'bench: could not find the workspace root from %s\n' "$script_path" >&2
+    exit 1
+}
+workspace_export_env "$workspace_root"
+workspace_validate_provider
+# Diagnostics and help must run even when the provider environment is broken.
+case ${1-} in
+    doctor|-h|--help) ;;
+    *) workspace_activate "$workspace_root" "$script_path" "$@" ;;
+esac
+
+commands_dir=$workspace_root/bin/bench-commands
 
 valid_command_name() {
     case $1 in
@@ -85,6 +102,7 @@ pick_command() {
     valid_command_name "$selection" || exit 2
     command_path=$commands_dir/$selection
     if [ -f "$command_path" ] && [ -x "$command_path" ]; then
+        bench_meta_require "$command_path" || exit $?
         exec "$command_path"
     fi
 
@@ -119,6 +137,7 @@ fi
 
 command_path=$commands_dir/$command_name
 if [ -f "$command_path" ] && [ -x "$command_path" ]; then
+    bench_meta_require "$command_path" || exit $?
     exec "$command_path" "$@"
 fi
 

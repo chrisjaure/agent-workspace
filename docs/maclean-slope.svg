@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 540" role="img" aria-labelledby="title desc">
+  <title id="title">Buttons: the gentle slope to tailorability and the folk who live on the hill (MacLean et al. 1990, Figure 3, recreated)</title>
+  <desc id="desc">Recreation of MacLean et al. Figure 3. A smooth S-shaped slope rises from low skill and power at bottom left to a plateau at top right. Along the slope, tailoring techniques are labeled from Move Around Screen up to Lisp Programming. Stacked at their heights beside the upper curve are the folk: Worker, Tinkerer, Handyman, and Programmer. The vertical axis is skill required for tailoring; the horizontal axis is tailoring power.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#111111"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #111111; }
+      .title { font-size: 30px; font-weight: 700; }
+      .folk { font-size: 24px; font-weight: 700; }
+      .tech { font-size: 22px; font-weight: 700; }
+      .axis-label { font-size: 24px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="540" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text class="title" x="500" y="52" text-anchor="middle">Buttons - The Gentle Slope to Tailorability</text>
+  <text class="title" x="500" y="90" text-anchor="middle">and the Folk Who Live on the Hill</text>
+
+  <!-- Axes -->
+  <path d="M200,452 L200,178" fill="none" stroke="#111111" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <path d="M128,460 L884,460" fill="none" stroke="#111111" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <text class="axis-label" x="132" y="150" text-anchor="middle">Skill</text>
+  <text class="axis-label" x="132" y="180" text-anchor="middle">Required</text>
+  <text class="axis-label" x="132" y="210" text-anchor="middle">for</text>
+  <text class="axis-label" x="132" y="240" text-anchor="middle">Tailoring</text>
+
+  <text class="axis-label" x="550" y="512" text-anchor="middle">Tailoring Power</text>
+
+  <!-- The gentle slope: flat start, steep middle, plateau at top right -->
+  <path d="M182,430 C268,430 312,414 358,356 C414,286 474,218 562,196 C642,176 728,182 802,186"
+        fill="none" stroke="#111111" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Techniques, labeled along and under the curve in ascending order -->
+  <text class="tech" x="338" y="452" text-anchor="middle">Move Around Screen</text>
+  <text class="tech" x="392" y="418" text-anchor="middle">Receive in EMail</text>
+  <text class="tech" x="444" y="384" text-anchor="middle">Situated Creation</text>
+  <text class="tech" x="492" y="350" text-anchor="middle">Copying</text>
+  <text class="tech" x="572" y="318" text-anchor="middle">Changing Appearance</text>
+  <text class="tech" x="622" y="284" text-anchor="middle">Editing Parameters</text>
+  <text class="tech" x="668" y="250" text-anchor="middle">Modifying Lisp</text>
+  <text class="tech" x="742" y="222" text-anchor="middle">Using Building Blocks</text>
+  <text class="tech" x="782" y="204" text-anchor="middle">Lisp Programming</text>
+
+  <!-- Folk, stacked at their heights beside the upper curve -->
+  <text class="folk" x="402" y="288" text-anchor="middle">Worker</text>
+  <text class="folk" x="442" y="256" text-anchor="middle">Tinkerer</text>
+  <text class="folk" x="482" y="224" text-anchor="middle">Handyman</text>
+  <text class="folk" x="526" y="192" text-anchor="middle">Programmer</text>
+</svg>

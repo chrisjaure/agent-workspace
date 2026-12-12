@@ -21,6 +21,8 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 # Documentation
 
 - When the user asks to customize this workspace, first read the guides in `./docs/guides/README.md` for a matching use case.
+- Canonical term definitions live in `./docs/glossary.md`: link to terms rather than redefining them, and follow that file's meta comment when extending it.
+- Target personas and user stories live in `./docs/personas.md`: persona assumptions and cliff-acceptability verdicts are human decisions recorded there; do not invent or revise them. Agent-drafted user stories stay marked proposed until confirmed.
 
 # Demos
 

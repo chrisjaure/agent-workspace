@@ -21,7 +21,7 @@ flowchart TD
     surface -->|"prompts & alerts"| human
 ```
 
-Read [`docs/philosophy.md`](./docs/philosophy.md) for the rationale; [`docs/architecture.md`](./docs/architecture.md) covers the technical setup.
+Read [`docs/philosophy.md`](./docs/philosophy.md) for the rationale; [`docs/architecture.md`](./docs/architecture.md) covers the technical setup. Terms are defined in [`docs/glossary.md`](./docs/glossary.md), and the target user personas and user stories are in [`docs/personas.md`](./docs/personas.md).
 
 ## Demo
 

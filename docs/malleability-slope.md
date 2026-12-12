@@ -1,3 +1,38 @@
+<!--
+Status: living reference for the malleability map, maintained under the rules
+below until the sunset trigger fires. Not a dated snapshot.
+Update triggers (when noticed; never a same-commit obligation):
+- A new customization path appears: add its map row at the next related edit.
+- Activation or skill behavior of an existing path changes: revisit that row only.
+- Actual use contradicts a placement: flag it in one line where found (TODO,
+  commit note, or remark); promote it into the map at the next related edit,
+  marked as a hypothesis until checked. Agents: flagging earns a note, not a
+  documentation detour mid-experiment.
+Evidence and provenance:
+- Provenance lives in collapsed per-domain blocks under the map table, basis
+  stated per bundle (file, guide, or observed in use).
+- New or revised rows join their domain bundle when touched; untouched rows
+  stay covered by the existing bundle text. Checking a bundle is a bounded
+  lookup, not a re-audit of the whole map.
+Persona scope:
+- Scores are frozen to the current target persona (CLI-fluent maintainer;
+  see personas.md). Do not rescore for the stretch persona speculatively.
+- Revisit only when a bridge exists to score against (TODO 5 use cases
+  defined, or a collaborator-bridge workflow actually used), as a deliberate
+  human decision. Deferred stretch work is recorded as TODO items.
+Figures:
+- The map table is the source of truth. The workspace-actions SVG is a
+  hand-edited derived view, updated when noticed; on conflict the table wins.
+- The MacLean recreation (maclean-slope.svg) is a facsimile: change it only
+  to correct it against the original scan.
+Sunset:
+- If guide scorecards adopt this skill/power scale, or otherwise diverge from
+  the map, hold a deliberate review: regenerate the map as a roll-up of the
+  guides or archive it as a dated snapshot pointing to them. Never leave both
+  claiming to be current. Agents flag divergence; regenerating or archiving
+  is a human decision.
+-->
+
 # Workspace malleability: skill and power
 
 This map explores customization paths across the workspace, inspired by [“A gentle slope from user to creator”](https://www.inkandswitch.com/essay/malleable-software/#a-gentle-slope-from-user-to-creator). It plots the **skill required** for a specific change against the **customization power** that change enables.
@@ -96,6 +131,32 @@ Skill required
 | AA | Workspace / agent | Adapt the workspace to an unfamiliar agent | Learn that agent's invocation, configuration, tools, and working-directory conventions; decide how workspace instructions and controls translate. The exact prerequisites depend on the agent. | 8 | Primarily port existing workflows to another agent; this may restore baseline capability without adding new workspace capabilities. | 4 |
 | PE | Pi | Write a custom Pi extension command | Know TypeScript and Pi's extension API, including command registration, callbacks, session/UI context, and error handling. | 8 | Add custom commands or interactions within Pi. | 8 |
 | ZP | Zellij | Create a custom Zellij plugin | Learn the plugin API and its separate build toolchain; understand how Zellij loads plugins and the limits on applying changes to existing sessions. | 10 | Implement behavior beyond Zellij's built-in configuration and layouts. | 10 |
+
+<details>
+<summary>Provenance: Pi rows</summary>
+
+- TH, PI, PS, SK, CT, PR, PE: `pi/settings.json`, `pi/AGENTS.md`, Pi extensions and skills, and the Pi guides under `docs/guides/` (basis: guide scorecards checked against the named files).
+</details>
+
+<details>
+<summary>Provenance: Zellij rows</summary>
+
+- ZK, PP: `zellij/config.kdl`, layouts, and `zellij/scripts/pick-cwd.sh` (basis: configuration files and guide scorecards).
+- ZP: plugin API and separate build toolchain (basis: observed in use).
+</details>
+
+<details>
+<summary>Provenance: Git rows</summary>
+
+- GO, GC: Git's own `-c` override and `git config` scoping, as recorded in `docs/guides/git-tools.md` (basis: guide scorecard).
+</details>
+
+<details>
+<summary>Provenance: Workspace and toolchain rows</summary>
+
+- AG, MV, BC: `agent-workspace`, `bin/workspace-agent`, `bin/bench-commands/`, and `mise.toml` (basis: launcher and command sources, guides under `docs/guides/`).
+- AA: adapting to an unfamiliar agent (basis: hypothesis; exact prerequisites depend on the agent).
+</details>
 
 ### Reading the cliff
 

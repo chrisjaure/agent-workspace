@@ -72,10 +72,12 @@ Current support for each is tracked in Tentative mapping.
 
 ## Candidate use cases and constraints for TODO 5
 
-Discussion candidates, maintainer feedback 2026-12-12. Not decisions
-until the maintainer confirms the whole set. Scope of the evaluation:
-cross-project persistence shared with the workspace collaboration
-agent, not per-project notes.
+Maintainer feedback 2026-12-12; confirmed representative by the
+maintainer 2026-12-13. Scope of the evaluation: cross-project
+persistence shared with the workspace collaboration agent, not
+per-project notes. Both personas are in scope: the stretch persona
+question is whether a non-terminal surface is needed *given* the
+agent bridge, not by default (see Decision procedure).
 
 Use cases:
 
@@ -94,6 +96,9 @@ Struck as standalone use cases: resurfacing to steep (daily picks)
 and producing knowledge from sources (the podcast pipeline). The
 maintainer sees both as particular instances of tailoring the
 surface, so they are evidence for that use case, not separate ones.
+Wander connections was also dropped (2026-12-13): the maintainer
+reports no good use case to back it, so it is not tested and carries
+no verdict claim.
 
 Constraints:
 
@@ -145,8 +150,18 @@ own information, and where does it break?
     structure among five, not an assumed default.
   - Fragmentation shows up as people recreating similar hierarchies
     across different PIM tools.
-  - Network-structure trade-offs: to fill (the relevant section was
-    not captured in the excerpts read).
+  - Network structure (section 2.5, full text): strength and
+    weakness are the same property, unconstrained linking. It
+    enables wandering by following links, sharing, and transparent
+    access across locations; it makes overviews hard, users get
+    "lost" in hypertext, and broken links are common when items
+    move. Semantic Web/RDF fixes were proposed at the time, with
+    vocabulary and ontology burden as costs.
+  - Design recommendation (section 3.2): treat structures as views,
+    not replacements. Keep the familiar hierarchy and add tags,
+    spatial arrangement, and arbitrary links, with multiple
+    visualizations (chronological, spatial, network) over the same
+    collection, on the overview-first/detail-on-demand pattern.
 - Literature review (2013), "Fundamental personal information
   management activities: Organisation, finding and keeping."
   Source: https://www.tandfonline.com/doi/full/10.1080/00049670.2013.875452
@@ -159,9 +174,9 @@ own information, and where does it break?
 <details>
 <summary>Provenance: PIM bundle</summary>
 
-- Basis: search excerpts from full-text pages and PDFs, first pass.
-  Jones and Indratmo were fetched directly; the 2013 review is
-  excerpt-level only. No full text read end to end.
+- Basis: Indratmo & Vassileva read in full (19-page PDF, section
+  2.5 and section 3.2 extracted) 2026-12-13; Jones from search
+  excerpts of full text; the 2013 review is excerpt-level only.
 - Jones is a secondary review synthesis: treat its claims as "the
   field reports," not primary observation.
 </details>
@@ -214,16 +229,36 @@ analysis?
   - Digital note collections are heterogeneous (text, images, links,
     metadata vary per note), which makes visualization design harder
     than for file systems or e-mail.
-  - Detailed design considerations: to fill.
+  - Method (close reading 2026-12-13): metadata from Evernote users
+    (100M+ user platform chosen for reach) plus nine 60-90 minute
+    interviews. 83% reported using text search to locate deeper
+    notes, 72% previously added structure; visual recognition and
+    temporal association mattered when search and organization
+    failed. Sharing raw notes drew pushback (self-consciousness
+    about structure/style); people curated or copy-pasted instead,
+    losing provenance.
+  - Design implications: visualizations should support recall and
+    reflection (overviews of forgotten content; timestamps,
+    authorship, and similarity metadata are underused), organization
+    (surface relationships via proximity, color, or explicit links),
+    and sharing (visual abstractions as conversation starters that
+    cut reformatting). Their sketched designs (a flipping-card Note
+    Board, Highlights timelines/histograms of activity and notebook
+    usage, a temporal Note Spiral of related notes) are untested
+    proposals, not evaluated results. Heterogeneity of note types,
+    styles, and organization schemes is "the sheer variety" they
+    call the biggest challenge for note visualization. No verdict
+    that graph views help; the closest is visualizing relationships
+    by several encodings.
 
 <details>
 <summary>Provenance: note-taking bundle</summary>
 
-- Basis: PDF excerpts (introduction and related work), first pass.
-  Empirical study; the strongest evidence type in this document, but
-  population, setting, and what the study does not claim (for example
-  aggregate trend analysis, or that graphs help) are to fill on close
-  reading.
+- Basis: close reading of the full PDF excerpts (study, takeaways,
+  implications, conclusion) 2026-12-13. Empirical mixed-methods
+  study of Evernote users; the strongest evidence type in this
+  document. It does not evaluate any visualization design, and does
+  not claim graphs help.
 </details>
 
 ### Historical lineage: associative trails and slip-box systems
@@ -293,6 +328,24 @@ already uses, and what would each cost to adopt here?
   [malleability slope](malleability-slope.md) source material.
   Source: https://www.inkandswitch.com/essay/malleable-software/
   - Claims not already covered by the slope doc: to fill.
+- IWE. Source: https://iwe.md/ and https://github.com/iwe-org/iwe
+  - A folder of Markdown files as a knowledge graph: LSP in the
+    editor for humans, CLI and MCP server for agents, same files
+    and links, no database, cloud, or account (vendor docs, first
+    pass 2026-12-13).
+  - Agent mechanism: `find` (fuzzy/full-text plus frontmatter and
+    graph-edge filters), `retrieve` (one call returning a document
+    with linked context, including parent context for inclusion
+    links), `tree`, `stats`, guarded `update`, and refactor commands
+    (rename follows references). Multiple parents allowed without
+    duplicating files.
+- SilverBullet MCP (native). Source: https://docs.silverbullet.md/Integrations/MCP
+  - SilverBullet Server/Desktop can act as an MCP server (`/.mcp`,
+    off by default on server, OAuth consent per space) exposing
+    `read` (including rendered-with-queries-evaluated), `write`,
+    `edit`, `search`, `lua`, and `screenshot` tools to external
+    agents (vendor primary docs, first pass 2026-12-13). This
+    supersedes the third-party bridges previously reported.
 
 ### Agent memory architectures
 
@@ -374,14 +427,14 @@ open (evidence exists but does not settle it).
 |---|---|---|
 | Simple capture | supported | PIM: fragmentation and keeping costs; Willett et al.: corpora hard to organize, content easily lost |
 | Progressive structure | supported | Jones: meta-level schema questions; SilverBullet case: structure added when needed |
-| Links and backlinks | contested as default | Lineage: associative trails and Luhmann's linking; PIM: five structures with trade-offs; Doto: terminology conflation |
+| Links and backlinks | contested as default | Lineage: associative trails and Luhmann's linking; PIM: five structures with trade-offs; Indratmo (full text): unconstrained linking enables wandering but users get lost, overviews are hard, links break on moves; Doto: terminology conflation |
 | Stable addressing surviving moves | contested | Luhmann relies on fixed positions; the Hatchery design uses an immutable event log; no bundle covers renaming in digital file stores |
 | Full-text retrieval | supported | Willett et al.: search of notes; PIM finding/refinding, with a documented preference for browsing |
-| Aggregate analysis over a personal corpus | open | Hatchery shows SQL aggregate querying over an event log is useful to an agent; human-facing aggregate analysis remains unsupported |
-| Visualization necessity (incl. graphs) | open | Willett et al. give design considerations and difficulties, not a verdict; DigiTRiP treats graph views as marketing. Maintainer judgment (2026-12-12): a need for all human roles |
+| Aggregate analysis over a personal corpus | open (need supported in observed practice, efficacy open) | Hatchery: SQL aggregates useful to an agent. Observed practice: `../notes/index.md` runs aggregate Lua queries (concepts by school, daily picks). Willett: Highlights timelines/histograms over activity, notebook usage, note lengths are proposed visuals, untested; their formative stream-graphs did surface variation over time during elicitation. No study demonstrates human aggregate analysis helps. |
+| Visualization necessity (incl. graphs) | open (design support, no efficacy evidence) | Willett et al. (close-read): visualization can plausibly support recall/reflection, organization, and sharing; sketches are untested, heterogeneity is the main challenge, no graph verdict. Indratmo: recommend multiple visualizations as views over one collection (overview first). DigiTRiP treats graph views as marketing. Maintainer judgment (2026-12-12): a need for all human roles |
 | Reshaping via scripts (Lua/Python) | unsupported here | Existence proofs only (SilverBullet Lua, marimo reactive Python); no evaluation for this workspace |
-| Agent-shared traversal of the same corpus | unsupported in bundles | Nearest bundle precedent is agentic search over its own event log (Hatchery). Maintainer reports tool precedent (IWE, SilverBullet MCP server), not yet examined as sources. Maintainer hypothesis: each surface is an opportunity for human/agent interaction, for example leaving notes for each other |
-| Terminal sufficiency | open | No bundle argues against it; judged per property as bundles are completed |
+| Agent-shared traversal of the same corpus | supported as mechanism, open as value here | Mechanisms exist and are documented as vendor primary sources: SilverBullet native MCP (`read` rendered, `write`, `edit`, `search`, `lua`, `screenshot`); IWE CLI+MCP (`find`/`retrieve` with graph context over the same files). Observed in use: `../notes/AGENTS.md` already directs agents to edit the same Markdown files. No bundle evaluates whether shared traversal beats agent-over-files-here; the bitter-lesson tension (human-owned structure vs model-decided structure) is still open. Maintainer hypothesis: each surface is an opportunity for human/agent interaction, for example leaving notes for each other |
+| Terminal sufficiency | open; narrowed | No bundle tests a terminal baseline directly, so there is no evidence either way about the terminal as such. What the bundles do show: agent traversal over plain files via terminal CLI+MCP is sufficient as a mechanism (IWE, SilverBullet MCP, Hatchery); human browsing/overview in linked corpora has documented failure modes (lost in hypertext, lost in the pile, notes that look alike) that Willett/Indratmo address with visualization, without evaluating terminal TUIs. The remaining question is empirical and belongs to the Checkpoint 3 task runs. |
 
 ## Observed in use (maintainer)
 
@@ -411,7 +464,13 @@ The picks help them steep in knowledge they want to absorb, and are a
 concrete example of tailoring the surface to a need with an agent's
 help. Agent support in this space was also only recently added, so
 what agents should edit freely versus leave alone is not yet
-discovered.
+discovered. Device split (2026-12-13): quick notes are mostly
+captured from the maintainer's phone through the SilverBullet GUI,
+and reading is primarily from the phone; the computer is used for
+more complex notes and for generating notes with a pipeline. The
+terminal surface is absent on the phone, so capture-now and
+non-terminal access for the maintainer are already served by the
+GUI surface in observed practice, not by any terminal workflow.
 
 marimo (`../notebooks/`): one notebook, `podcast-summary-v2.py`,
 built to replace Google Opal. It is a multi-step pipeline (transcript
@@ -435,10 +494,11 @@ Answered by maintainer, 2026-12-12:
   nicety. (No bundle speaks to maintainer or stretch persona; this is
   the maintainer's judgment.)
 - Precedent for an agent as co-reader of the same corpus exists in
-  tools: the maintainer reports IWE and a SilverBullet MCP server.
-  Reported, not yet examined as sources here. The notes space's own
-  `AGENTS.md` already directs agents to its files and reserves
-  SilverBullet queries/MCP for rendered output.
+  tools: IWE and SilverBullet's native MCP server, both examined
+  as vendor primary docs 2026-12-13 (see Existing malleable
+  systems). The notes space's own `AGENTS.md` already directs
+  agents to its files and reserves SilverBullet queries/MCP for
+  rendered output.
 
 Still open:
 
@@ -446,17 +506,262 @@ Still open:
   aggregate question from practice or a study demonstrating it. No
   answer yet (maintainer, 2026-12-12).
 - Does any bundle argue against a new surface outright (terminal or
-  plain files already sufficient per property)? Needs analysis.
+  plain files already sufficient per property)? Narrowed
+  2026-12-13: no outright argument. Agent-side traversal over plain
+  files via terminal CLI+MCP is shown sufficient as a mechanism
+  (IWE, SilverBullet MCP); human overview/browsing failures are
+  documented but no bundle tests a modern terminal/TUI baseline.
+  This is now an empirical question for the task runs, not a
+  reading question.
 - Tension between the bitter-lesson view (let the model decide its
   own memory and structure) and the workspace's human-control
   principle: which memory decisions should stay inspectable or
   human-owned? Undecided (maintainer, 2026-12-12).
 
+## Decision procedure
+
+The TODO 5 question is answered per (use case x persona) cell, not as
+one verdict: for each cell, does the best terminal baseline (editor,
+search, a script, the agent in the terminal, plus a plausible small
+TUI fix) meet the constraint at acceptable cost; if not, does a
+candidate surface pass the same task within the constraints above?
+
+Test tasks (one per confirmed use case, grounded in the observed
+`../notes/` corpus; to be confirmed by the maintainer):
+
+- Capture now: save a raw thought from a podcast or reading into
+  Inbox/Daily with no structure beyond a title, then refind it later
+  the same day without remembering its path.
+- Wander connections: DROPPED 2026-12-13 (maintainer: no good use
+  case backs it). Untested; no claim rests on it.
+- Ask across the corpus: list all concepts by `school` (Stoicism vs
+  Personalism) and all podcast-tagged notes: an aggregate answer no
+  single file contains.
+- Tailor the surface, with an agent: add or change one view (for
+  example a daily-pick rule or a concepts-by-school list) with agent
+  help, inspect where it is defined, review the file diff, and revert
+  it: all without leaving the surface.
+- Non-terminal access: browse, read, and make a simple edit (fix a
+  typo, add a link) with no shell or editor commands, scored
+  separately for direct manipulation (GUI) and for the agent bridge
+  (conversation only).
+
+Per task, record: success, time, backtracking/wayfinding errors, and
+inspectability (can the person point at where the data and any view
+or query are defined, and change them). Report the result as a
+use-case x persona matrix, so "needed" can hold for one cell and not
+others.
+
+Run protocol (2026-12-13): plumbing is not the presented surface.
+The agent executor always uses the CLI behind the scenes; what is
+being tested is what the human is presented with and interacts
+through. Three presented variants:
+
+- A. Direct terminal (maintainer baseline): human sees and uses the
+  shell, editor, and search themselves.
+- B. Mediated conversation (stretch proxy): human interacts only by
+  plain-language requests and by reading rendered outputs (pages,
+  screenshots, diffs) the agent presents. No shell syntax, paths,
+  or commands in the presented layer.
+- C. Direct manipulation (candidate surface): human clicks, browses,
+  and edits in a rendered GUI (the live SilverBullet space is the
+  current candidate; marimo app is the candidate for notebook-style
+  views). The agent still does CLI plumbing underneath.
+
+Learning effects: the same person running the same corpus twice
+learns where things are. Use two isomorphic task sets on different
+slices (for example Stoicism concepts vs Personalist concepts,
+different starting podcast notes) and counterbalance order across
+variants. Agent-side feasibility is already established for the
+aggregate task (terminal `grep` over Concepts frontmatter returns
+the school split directly), so the open measurement is the human
+side: success, time, wayfinding errors, inspectability.
+
+Stretch-proxy limitation: the maintainer running variant B is not
+the stretch persona. Variant B can falsify "conversation is
+insufficient for these tasks" for a CLI-fluent proxy, but cannot
+establish sufficiency for a low-CLI-fluency worker. Record results
+as proxy evidence, weaker than any true stretch-persona run.
+
+Observed-practice result (2026-12-13, capture-now and
+non-terminal access, maintainer):
+
+No synthetic pilot was needed for these two cells. The maintainer
+reports capturing most quick notes from their phone in the
+SilverBullet GUI and reading primarily from the phone, using the
+computer (and terminal pipelines) for complex notes and generated
+notes. Scored as PASS for the candidate GUI surface from observed
+daily practice: capture-now and non-terminal read/simple-edit are
+already happening in the surface. For the terminal baseline these
+cells fail structurally on the phone, where no terminal surface
+exists (other mobile plain-text editors fed by file sync are a
+separate candidate, not the terminal baseline). This is maintainer
+evidence; it does not by itself establish stretch-persona
+sufficiency or superiority over every non-terminal alternative.
+
+Pilot result (2026-12-13, variant C, ask-across-corpus tasks,
+Personalist set):
+
+In the live SilverBullet GUI, unaided by agent answers, the
+maintainer verified the link count for one Personalist concept
+(Subjectivity) from its backlinks in about 10 seconds (excluding
+transcription), confidence 5/5, and listed the five linking notes
+correctly. Finding zero-link Personalist concepts took 2-3
+minutes of hovering over concepts in the graph view; the reported
+answer (none) was correct, but confidence was only 3/5: absence was
+inferred per concept by inspection, and the maintainer noted that
+higher confidence would require a Lua script they do not know off
+hand. Independent ground truth computed after the run: Subjectivity
+is linked from exactly the five reported notes, and no Personalist
+concept has zero linked resource notes. Scored as: direct
+manipulation passes single-item verification with real
+inspectability (the checkability variant B failed), but aggregate
+absence checking by hand is slow, low-confidence, and scales
+linearly with concepts hovered. The pre-registered prediction
+(single-item pass, absence unreliable without a tailored view) held
+on method and confidence, not on outcome. The tailored-view remedy
+is the tailor-with-agent task in the Decision procedure.
+
+Pilot result (2026-12-13, tailor-with-agent, Personalist counts
+view in SilverBullet):
+
+A fresh notes session with SilverBullet MCP access was asked (in
+plain language) to add a page showing Personalist concepts with
+linked podcast/resource note counts, zero-link concepts
+highlighted. Build time request-to-presented was about 2 minutes
+20 seconds. The agent ran extensive Space Lua via MCP (concept
+and podcast page queries, mention-relation counts deduped per
+source page) and cross-checked edge cases with shell Python/`rg`,
+and discovered that SilverBullet's mention index misses two
+quoted wikilinks that file-level counting includes, so a live
+query over the relation index would undercount against a
+file-reading definition. The page it wrote (`TODO5 Pilot Counts`)
+contains a hardcoded table, not a live Lua view. The counts are
+exact against the established ground truth (1, 2, 2, 4, 2, 5, 4, 3;
+zero-link: none; Subjectivity sanity check 5 passes), but as an
+artifact it is a stale-prone snapshot with no inspectable
+definition in the page. The maintainer inspected by clicking
+through to concept pages and validating backlinks, reported lower
+trust than a live Lua view would get ("if it were lua script i
+would trust the results more"), and asked no repair follow-up, so
+the repair loop was not exercised. Scored as: tailor-by-agent
+passes correctness of a one-shot answer through MCP plumbing,
+fails the in-context reshaping claim for this artifact (nothing
+living to inspect, edit, or keep current). Two qualifications:
+the request did not specify a live/updating view, and the
+relation-index quirk means a correct live view may need to parse
+page text rather than trust `index.relations("mention")`.
+Iteration 2 (same session, maintainer rejected the static form):
+the agent converted the page to a live Space Lua view defined on
+the page, scanning note text so quoted links count, with
+zero-link highlighting. Request-to-presented took about 4 minutes
+41 seconds, most of it bisection debugging on a scratch page
+(SilverBullet directives break on blank lines inside the
+expression); the agent then verified liveness by temporarily
+adding a quoted link to a real note, observing the count move,
+and reverting it (checksum-verified), and deleted the scratch
+page. Final counts again match ground truth and the maintainer
+judged the page looks right and would keep it if the information
+were valuable, while doubting the script is the best one: it
+re-reads every podcast note on each render (O(notes x concepts)),
+substring-matches full concept page names (missing short
+wikilinks, and prefix collisions are possible), and scopes to
+podcast-tagged notes rather than all Resources. Scored as:
+iteration 2 passes the tailor cell (living, inspectable,
+self-defining view, produced and repaired by the agent in context,
+correct on this corpus), with script quality and scope semantics
+as recorded caveats. The debugging burden was absorbed by the
+agent and not presented to the human. Maintainer inspection report
+(2026-12-13): the maintainer can understand the Lua at a high
+level, believes a better canonical SilverBullet query exists for
+this, and would look into that or prompt the agent to fix it.
+Scored as maintainer-level inspectability PASS at high level;
+fixture robustness (short links, prefix collisions, scope) remains
+untested and the script-quality caveats stand.
+
+Pilot result (2026-12-13, variant B, ask-across-corpus only):
+
+A blind executor session (fresh agent session given only the
+question and the presentation constraint, no rubric or expected
+answer) was asked which Stoic concepts are linked from
+podcast/resource notes, with counts and zero-link concepts. It
+presented a clean table (no paths, commands, or jargon) in about
+19 seconds of agent-side work; a plain-language follow-up
+(zero-link concepts as an alphabetical reading list) took about
+2 seconds. Independent ground-truth computation after presentation
+matched the presented counts and zero set exactly, under three
+definitions of the count (wikilinks in all Resources notes,
+wikilinks in podcast-tagged notes only, and plain-text mentions);
+the three coincide in this corpus. Two presentation caveats: the
+"69 podcast and resource notes" denominator is the whole Resources
+folder (the podcast-tagged subset is 38 files, with identical
+counts, so the gloss did not change the numbers), and the column
+header said "mention" where the computation counted links.
+
+Inspectability probe (maintainer, after presentation, before
+scoring was revealed): the maintainer judged they could not check
+the answer themselves without a different surface; verification
+would be a manual process not worth investing in. Changing the
+slice (for example asking for Personalist concepts instead) was
+seen as a natural follow-up question, which variant B handles
+conversationally. Scored as: variant B passes answer delivery and
+presentation for this task, fails human checkability. That failure
+is the narrowed case for a candidate variant C surface, where link
+origins can be inspected directly. Persona validity remains proxy
+only (see limitation above).
+
+## Verdict (2026-12-13, maintainer evidence, stretch proxy-only)
+
+Yes: an additional knowledge surface beyond terminal/files is
+needed, and for the maintainer it is already in daily use. The
+surface is a GUI over the same plain Markdown files (SilverBullet
+in the observed corpus), complementary to the terminal rather than
+a replacement for it. Per cell:
+
+- Capture now and non-terminal access (maintainer): PASS by
+  observed practice. Quick capture and reading happen primarily
+  from the phone in the GUI; the terminal surface is absent there.
+  The computer remains the place for complex notes and pipelines.
+- Ask across the corpus: mediated conversation (variant B)
+  delivered exact counts fast but trust-only, with no in-band way
+  to check them. Direct GUI (variant C) verified a single count
+  from backlinks in seconds, while aggregate absence by graph
+  hovering was slow and low-confidence. Agent-tailored live views
+  in the GUI (variant C plus tailor) produced exact counts with a
+  definition readable on the page; maintainer inspection passed
+  at high level, with script-quality caveats (podcast-only scope,
+  substring matching, per-render re-reads) and fixture robustness
+  untested.
+- Tailor the surface, with an agent (maintainer): PASS. A static
+  snapshot was rejected in plain language and rebuilt as a living
+  view in context; debugging was absorbed by the agent; the
+  maintainer would next prompt a canonical-query fix.
+- Wander connections: dropped by maintainer decision, untested,
+  no claim.
+
+Bounds on this verdict:
+
+- No scored human terminal-baseline run was performed. Agent-side
+  terminal plumbing feasibility is settled, so this verdict does
+  not claim the GUI beats the terminal at raw querying for a
+  CLI-fluent user on a computer. The added value shown is phone
+  access, directly inspectable link origins, and in-context
+  tailoring.
+- Stretch-persona evidence is proxy-only (CLI-fluent maintainer
+  under variant B/C constraints). Sufficiency for a genuinely
+  low-CLI-fluency worker is not established.
+- Setup cost was not evaluated for a new adopter: the maintainer's
+  SilverBullet server was already running. The corpus staying as
+  plain files shared by human and agents was observed directly.
+
 ## Experiment
 
-Deferred by human decision: no experiment is planned until the source
-bundles are close-read and this mapping is revised. Revisit only when
-that reading exposes a specific falsifiable question.
+Pilots under the Decision procedure above replaced the deferred
+experiment: variant B and C runs, two tailor iterations, the
+observed-practice phone result, and maintainer inspection of the
+live Lua view. No further experiment is planned unless a specific
+falsifiable question appears (for example fixture robustness of
+tailored views, or a true stretch-persona run).
 
 ## Evidence log
 
@@ -472,3 +777,7 @@ that reading exposes a specific falsifiable question.
 | 2026-12-12 | silverbullet.md; docs.marimo.io | Vendor docs excerpts | Mechanisms exist: markdown plus links/backlinks/object graph/Lua; reactive DAG notebook in .py with bound UI |
 | 2026-12-12 | Kumar 2026, "The bitter lesson for agent memory" (Hatchery) | Full text read | Raw event log + agentic SQL/FTS5 reported to match or beat specialized memory across five benchmarks; wiki consolidation helps weaker models only; L0/L1/L2 hierarchy over an immutable log |
 | 2026-12-12 | Maintainer's `../notes/` and `../notebooks/` | Filesystem inspection, first pass | SilverBullet: 132-page linked Markdown graph with templates, frontmatter, Lua daily-pick queries; agents already edit same files. marimo: one podcast-to-infographic pipeline notebook replacing Opal, saving notes/images into the SilverBullet space |
+| 2026-12-13 | Willett, Goffin & Isenberg (2015) | Close reading, full PDF excerpts | Method and population (Evernote metadata + nine interviews); implications for recall/reflection, organization, sharing; sketched designs untested; heterogeneity as main challenge; no graph verdict |
+| 2026-12-13 | Indratmo & Vassileva (2008) | Full text read (19-page PDF) | Network section 2.5: wandering vs lost/overview/broken links; section 3.2: multiple visualizations as views, overview first |
+| 2026-12-13 | IWE; SilverBullet native MCP | Vendor primary docs, first pass | Agent co-reading mechanisms exist over the same plain files: IWE CLI+MCP graph retrieval; SilverBullet `/.mcp` read(rendered)/write/edit/search/lua/screenshot |
+| 2026-12-13 | Maintainer device split and Lua inspection report | Maintainer report in session | Phone GUI is primary capture/read surface, computer for complex/pipeline notes; Lua definition understandable at high level, canonical-query fix would be prompted; wander dropped for lack of a backing use case |

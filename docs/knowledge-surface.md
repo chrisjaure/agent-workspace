@@ -73,7 +73,9 @@ Current support for each is tracked in Tentative mapping.
 ## Candidate use cases and constraints for TODO 5
 
 Discussion candidates, maintainer feedback 2026-12-12. Not decisions
-until the maintainer confirms the whole set.
+until the maintainer confirms the whole set. Scope of the evaluation:
+cross-project persistence shared with the workspace collaboration
+agent, not per-project notes.
 
 Use cases:
 
@@ -376,16 +378,18 @@ open (evidence exists but does not settle it).
 | Stable addressing surviving moves | contested | Luhmann relies on fixed positions; the Hatchery design uses an immutable event log; no bundle covers renaming in digital file stores |
 | Full-text retrieval | supported | Willett et al.: search of notes; PIM finding/refinding, with a documented preference for browsing |
 | Aggregate analysis over a personal corpus | open | Hatchery shows SQL aggregate querying over an event log is useful to an agent; human-facing aggregate analysis remains unsupported |
-| Visualization necessity (incl. graphs) | open | Willett et al. give design considerations and difficulties, not a verdict; DigiTRiP treats graph views as marketing |
+| Visualization necessity (incl. graphs) | open | Willett et al. give design considerations and difficulties, not a verdict; DigiTRiP treats graph views as marketing. Maintainer judgment (2026-12-12): a need for all human roles |
 | Reshaping via scripts (Lua/Python) | unsupported here | Existence proofs only (SilverBullet Lua, marimo reactive Python); no evaluation for this workspace |
-| Agent-shared traversal of the same corpus | unsupported | Nearest precedent is agentic search over its own event log (Hatchery); no bundle covers human and agent sharing one corpus. Maintainer hypothesis: each surface is an opportunity for human/agent interaction, for example leaving notes for each other |
+| Agent-shared traversal of the same corpus | unsupported in bundles | Nearest bundle precedent is agentic search over its own event log (Hatchery). Maintainer reports tool precedent (IWE, SilverBullet MCP server), not yet examined as sources. Maintainer hypothesis: each surface is an opportunity for human/agent interaction, for example leaving notes for each other |
 | Terminal sufficiency | open | No bundle argues against it; judged per property as bundles are completed |
 
 ## Observed in use (maintainer)
 
 First pass by filesystem inspection of `../notes/` (SilverBullet) and
 `../notebooks/` (marimo), 2026-12-12. Counts exclude `node_modules`,
-`_site`, and `.venv`.
+`_site`, and `.venv`. Both are the maintainer's separate personal
+projects outside this workspace, recorded here as observed practice
+by analogy, not as workspace components available to bundle.
 
 SilverBullet (`../notes/`): a personal knowledge graph of 132 Markdown
 pages across Concepts, Daily, Resources, Library, Docs, and Inbox,
@@ -425,22 +429,28 @@ by hand.
 
 ## Open questions
 
-- For which persona is visualization a need rather than a nicety? No
-  source in these bundles speaks to the maintainer or stretch persona
-  specifically.
-- Where is there precedent for the agent as a co-reader of the same
-  knowledge corpus? None found; the nearest literature would be
-  mixed-initiative and human-AI collaboration work.
+Answered by maintainer, 2026-12-12:
+
+- Visualization is a need for all human roles, not a persona-specific
+  nicety. (No bundle speaks to maintainer or stretch persona; this is
+  the maintainer's judgment.)
+- Precedent for an agent as co-reader of the same corpus exists in
+  tools: the maintainer reports IWE and a SilverBullet MCP server.
+  Reported, not yet examined as sources here. The notes space's own
+  `AGENTS.md` already directs agents to its files and reserves
+  SilverBullet queries/MCP for rendered output.
+
+Still open:
+
 - What would make aggregate analysis "supported"? Either a real
-  aggregate question from practice or a study demonstrating it.
-- Network structure trade-offs (Indratmo & Vassileva) and Willett et
-  al.'s design considerations are still unread in detail.
+  aggregate question from practice or a study demonstrating it. No
+  answer yet (maintainer, 2026-12-12).
 - Does any bundle argue against a new surface outright (terminal or
-  plain files already sufficient per property)?
+  plain files already sufficient per property)? Needs analysis.
 - Tension between the bitter-lesson view (let the model decide its
   own memory and structure) and the workspace's human-control
   principle: which memory decisions should stay inspectable or
-  human-owned?
+  human-owned? Undecided (maintainer, 2026-12-12).
 
 ## Experiment
 

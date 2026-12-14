@@ -31,7 +31,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust` and `mise install`, then start the workspace with `./agent-workspace`. To use tools you installed yourself, put them on `PATH` and run `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [tool resolution guide](./docs/guides/tool-resolution.md).
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust` and `mise install`, then start the workspace with `./agent-workspace`. To use tools you installed yourself, put them on `PATH` and run `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [tool resolution guide](./docs/guides/tool-resolution.md). Markdown is kept unwrapped by dprint (see [`dprint.json`](./dprint.json)); dprint is a lazy tool, so install it with `mise install --include-lazy`, then format with `mise exec -- dprint fmt` or verify with `mise exec -- dprint check`.
 
 ## Workspace map
 
@@ -42,13 +42,13 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Commands
 
-| Command | Description |
-| --- | --- |
-| `bench` | Pick a command interactively, or list commands when no interactive terminal is available. |
-| `bench --help` | List commands and their descriptions. |
-| `bench edit [file]` | Open a file in a floating pane, or pick one with `fzf` when no file is given. |
-| `bench diff` | Review a Git diff in a floating pane using your configured pager. |
-| `bench doctor [command]` | Report tool resolution and per-command requirements. |
+| Command                  | Description                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| `bench`                  | Pick a command interactively, or list commands when no interactive terminal is available. |
+| `bench --help`           | List commands and their descriptions.                                                     |
+| `bench edit [file]`      | Open a file in a floating pane, or pick one with `fzf` when no file is given.             |
+| `bench diff`             | Review a Git diff in a floating pane using your configured pager.                         |
+| `bench doctor [command]` | Report tool resolution and per-command requirements.                                      |
 
 Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line `# bench-description: ...` comment on the second line (after the shebang) so the picker and help output can explain the command. The dispatcher passes arguments, standard streams, and exit status through.
 

@@ -111,4 +111,3 @@ The helper does not enable asciinema input capture, but anything rendered in the
 - **The `About Zellij` popup remains visible:** list panes, identify the popup's `plugin_N` pane ID, then close it with `./scripts/demo-record action DEMO_SLUG close-pane --pane-id plugin_N`.
 - **You need to preview the headless recording:** `asciinema play` requires a TTY. Open the rendered GIF or convert the cast with `agg`.
 - **The GIF is shorter than the raw cast:** idle-time limits cap pauses during playback or rendering. They do not rewrite timestamps in the `.cast` file.
-

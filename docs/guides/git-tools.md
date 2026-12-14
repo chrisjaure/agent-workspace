@@ -38,8 +38,8 @@ Notes:
 
 ## Malleability scorecard
 
-| Customization | Where/how | Takes effect | Reload/restart? |
-|---|---|---|---|
-| Change the diff view globally | Global `pager.diff`, `include.path`, and `delta.features` | `git diff` and `bench diff` in all repositories | No |
-| Change the theme in a session | Press `T` in Delta TUI | Current TUI session | No |
-| Override the pager for one command | `BENCH_PAGER='...' bench diff` | That `bench diff` call | No |
+| Customization                      | Where/how                                                 | Takes effect                                    | Reload/restart? |
+| ---------------------------------- | --------------------------------------------------------- | ----------------------------------------------- | --------------- |
+| Change the diff view globally      | Global `pager.diff`, `include.path`, and `delta.features` | `git diff` and `bench diff` in all repositories | No              |
+| Change the theme in a session      | Press `T` in Delta TUI                                    | Current TUI session                             | No              |
+| Override the pager for one command | `BENCH_PAGER='...' bench diff`                            | That `bench diff` call                          | No              |

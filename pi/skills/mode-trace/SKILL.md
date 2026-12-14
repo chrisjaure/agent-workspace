@@ -11,15 +11,11 @@ Applies beyond debugging: wherever visible evidence might not match the underlyi
 
 ## Procedure
 
-1. What is the visible signal?
-   (failed test / error / suspicious metric / passing CI / completion claim / etc.)
+1. What is the visible signal? (failed test / error / suspicious metric / passing CI / completion claim / etc.)
 
-2. Why was this signal expected or this action attempted?
-   (what underlying thing does the signal supposedly indicate?)
+2. Why was this signal expected or this action attempted? (what underlying thing does the signal supposedly indicate?)
 
-3. Should the underlying thing have been expected or attempted?
-   → If no: stop, surface the misalignment before touching anything
-   → If yes: apply 5 Whys to drill from the signal toward the actual cause
+3. Should the underlying thing have been expected or attempted? → If no: stop, surface the misalignment before touching anything → If yes: apply 5 Whys to drill from the signal toward the actual cause
 
 **On test failure:** always ask whether to fix the test or the code before changing either. Step 3 makes this explicit — the test may be wrong, not the implementation.
 
@@ -62,4 +58,3 @@ Step 3: should this metric be trusted here? First verify: did request volume dro
 Symptom equals cause. Fix the syntax error. No 3-step analysis needed.
 
 Trivial cases: syntax errors, missing imports, typos, undefined variable errors with a clear stack trace pointing to an obvious omission. If the cause is visible in the error message, act on it directly.
-

@@ -2,10 +2,10 @@
 
 The workspace scripts run under a **provider** that decides where commands come from. [mise](https://mise.jdx.dev/) is the default and the only provider that pins versions, but it is optional. Each entry point resolves its own script path, so this works from any directory.
 
-| Provider | Set it with | Behavior |
-|---|---|---|
+| Provider       | Set it with                        | Behavior                                                                                                                                   |
+| -------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | mise (default) | `WORKSPACE_PROVIDER=mise` or unset | Activates `mise exec` for the pinned environment. Strict: if mise is unavailable, the workspace exits with a hint instead of falling back. |
-| PATH | `WORKSPACE_PROVIDER=path` | Never invokes mise. Uses the commands already on your `PATH`. |
+| PATH           | `WORKSPACE_PROVIDER=path`          | Never invokes mise. Uses the commands already on your `PATH`.                                                                              |
 
 An unknown value exits 2.
 
@@ -29,12 +29,12 @@ An unknown value exits 2.
 
 ## Failure behavior
 
-| Situation | Result |
-|---|---|
-| `WORKSPACE_PROVIDER=mise`, mise not installed | Exit 127: "Install mise, or run with `WORKSPACE_PROVIDER=path`" |
-| `WORKSPACE_PROVIDER=mise`, a required tool is not installed | Exit 127 naming the tool, with a `mise install` hint |
-| `WORKSPACE_PROVIDER=path`, a required tool is missing | Exit 127 naming the tool |
-| Invalid `WORKSPACE_PROVIDER` | Exit 2 |
+| Situation                                                    | Result                                                                |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `WORKSPACE_PROVIDER=mise`, mise not installed                | Exit 127: "Install mise, or run with `WORKSPACE_PROVIDER=path`"       |
+| `WORKSPACE_PROVIDER=mise`, a required tool is not installed  | Exit 127 naming the tool, with a `mise install` hint                  |
+| `WORKSPACE_PROVIDER=path`, a required tool is missing        | Exit 127 naming the tool                                              |
+| Invalid `WORKSPACE_PROVIDER`                                 | Exit 2                                                                |
 | `bench doctor` with the mise provider unavailable or failing | Still runs, reports the mise binary if present, exits 0 unless scoped |
 
 There is no silent fallback between providers. A working `PATH` setup is not used just because mise exists, and a broken mise install does not block `PATH` when you selected it.
@@ -49,9 +49,9 @@ Provider settings are read from the environment of the process that runs the com
 
 ## Malleability scorecard
 
-| Customization | Where/how | Takes effect | Reload/restart? |
-|---|---|---|---|
-| Use pinned mise tools | Default, or `WORKSPACE_PROVIDER=mise` | Next workspace invocation | New process; existing panes keep their environment |
-| Use your own tools | Install them on `PATH`, set `WORKSPACE_PROVIDER=path` | Next workspace invocation | New process |
-| Declare a command requirement | Header comment in the command file | Next `bench` dispatch | No |
-| Diagnose resolution | `bench doctor [command]` | Immediately | No |
+| Customization                 | Where/how                                             | Takes effect              | Reload/restart?                                    |
+| ----------------------------- | ----------------------------------------------------- | ------------------------- | -------------------------------------------------- |
+| Use pinned mise tools         | Default, or `WORKSPACE_PROVIDER=mise`                 | Next workspace invocation | New process; existing panes keep their environment |
+| Use your own tools            | Install them on `PATH`, set `WORKSPACE_PROVIDER=path` | Next workspace invocation | New process                                        |
+| Declare a command requirement | Header comment in the command file                    | Next `bench` dispatch     | No                                                 |
+| Diagnose resolution           | `bench doctor [command]`                              | Immediately               | No                                                 |

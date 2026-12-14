@@ -54,9 +54,9 @@ See the [Agent Skills specification](https://agentskills.io/specification), [Pi'
 
 ## Malleability scorecard
 
-| Customization | Where/how | Takes effect | Reload/restart? |
-|---|---|---|---|
-| Install for one project | `npx skills add ... --agent pi` from the project root | Pi sessions working in that project | New session or `/reload` |
-| Install for all Pi sessions | Add `--global` to the skills CLI command | Pi sessions using `~/.agents/skills/`, including this workspace's launcher | New session or `/reload` |
-| Share only with this workspace's launcher | Copy reviewed skill files into `pi/skills/<skill-name>/` | Sessions launched through `./agent-workspace` | New session or `/reload` |
-| Create or edit a skill | Add or change `SKILL.md` in a discovered skill directory | When loaded for a matching task or invoked directly | `/reload` during an active session |
+| Customization                             | Where/how                                                | Takes effect                                                               | Reload/restart?                    |
+| ----------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------- |
+| Install for one project                   | `npx skills add ... --agent pi` from the project root    | Pi sessions working in that project                                        | New session or `/reload`           |
+| Install for all Pi sessions               | Add `--global` to the skills CLI command                 | Pi sessions using `~/.agents/skills/`, including this workspace's launcher | New session or `/reload`           |
+| Share only with this workspace's launcher | Copy reviewed skill files into `pi/skills/<skill-name>/` | Sessions launched through `./agent-workspace`                              | New session or `/reload`           |
+| Create or edit a skill                    | Add or change `SKILL.md` in a discovered skill directory | When loaded for a matching task or invoked directly                        | `/reload` during an active session |

@@ -26,6 +26,7 @@ Ownership
 Then wait for review before proceeding past surface work.
 
 Rules:
+
 - Fold genuine gaps into the assumptions list with a note ("guess — let me know") rather than splitting into a separate questions section
 - Ownership is always listed — it's one of the most common clarification gaps
 - If the request is informational or the scope is unambiguous, skip the list

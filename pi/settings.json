@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.9.1",
+  "lastChangelogVersion": "1.10.0",
   "theme": "system",
   "defaultProvider": "opencode-go",
   "defaultModel": "gpt-6-luna",
@@ -21,9 +21,9 @@
     }
   },
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "51.0.0",
+    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "52.0.0",
     "{\"source\":\"npm:pi-context-view\",\"scope\":\"user\"}": "0.10.0",
-    "{\"source\":\"npm:pi-advisor-flow\",\"scope\":\"user\"}": "0.18.2"
+    "{\"source\":\"npm:pi-advisor-flow\",\"scope\":\"user\"}": "0.18.3"
   },
   "extensions": [],
   "enabledModels": [

@@ -5,6 +5,12 @@ set -eu
 # The launcher exports these into panes; tests establish their own values.
 unset WORKSPACE_MISE_ACTIVE WORKSPACE_PROVIDER WORKSPACE_SURFACE BENCH_PAGER GIT_PAGER LESS PAGER
 
+# Isolate Git config: tests set the pager/user values they need locally, so
+# they must not inherit the developer's global/system config (for example a
+# `pager.diff = delta --tui` that is unavailable under a restricted PATH).
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_SYSTEM=/dev/null
+
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 lib=$repo_root/bin/lib/workspace-env.sh
 # shellcheck source=../bin/lib/workspace-env.sh

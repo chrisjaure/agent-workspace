@@ -8,7 +8,6 @@
     "npm:@gotgenes/pi-permission-system",
     "npm:pi-context-view",
     "npm:pi-zentui",
-    "npm:pi-observational-memory",
     "npm:pi-advisor-flow"
   ],
   "compaction": {

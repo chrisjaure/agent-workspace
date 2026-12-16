@@ -20,6 +20,10 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 - For pull request descriptions, follow the format and validation-honesty rules in `CONTRIBUTING.md` ("Pull request descriptions").
 - Run `mise exec -- shellcheck <script>` on shell scripts you change, and resolve findings or document intentional suppressions.
 
+# Clone-specific instructions
+
+- If `AGENTS.local.md` exists in the repository root, read it before acting and treat it as a supplement to this file for this clone.
+
 # Documentation
 
 - When the user asks to customize this workspace, first read the guides in `./docs/guides/README.md` for a matching use case.

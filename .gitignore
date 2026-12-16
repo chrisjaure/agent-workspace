@@ -12,3 +12,6 @@
 
 # Misc
 *.bak
+
+# Clone-specific agent instructions (see AGENTS.md)
+/AGENTS.local.md

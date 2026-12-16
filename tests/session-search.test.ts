@@ -1,25 +1,17 @@
-// Run with: bun test tests/session-search.test.ts
-// (or: bun run tests/session-search.test.ts via the test() shim below)
-import { afterAll, describe, expect, mock, test } from "bun:test";
-
-// pi provides the real "typebox" module at extension load time; outside pi
-// it does not resolve, so stub just enough schema builders for the import.
-mock.module("typebox", () => ({
-	Type: {
-		Object: (o: unknown) => o,
-		String: () => ({}),
-		Number: () => ({}),
-		Boolean: () => ({}),
-		Literal: (v: unknown) => v,
-		Union: (arr: unknown) => arr,
-		Optional: (x: unknown) => x,
-	},
-}));
+// Run with: node --test tests/session-search.test.ts
+// Prerequisite: dependencies installed in pi/ (`npm --prefix pi install`),
+// so the extension's "typebox" import resolves outside pi's runtime mapping.
+import assert from "node:assert/strict";
+import { after, describe, test } from "node:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-const { createMatcher, encodeProjectDirName, resolveSessionDirs, searchSessions } =
-	await import("../pi/extensions/session-search.ts");
+import {
+	createMatcher,
+	encodeProjectDirName,
+	resolveSessionDirs,
+	searchSessions,
+} from "../pi/extensions/session-search/core.ts";
 
 const root = mkdtempSync(path.join(tmpdir(), "session-search-test-"));
 const projectDir = path.join(root, "--home-chrisjaure-agent-workspace--");
@@ -69,7 +61,7 @@ writeFileSync(
 	].join("\n") + "\n",
 );
 
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+after(() => rmSync(root, { recursive: true, force: true }));
 
 const opts = (over: Record<string, unknown> = {}) => ({
 	sessionsRoot: root,
@@ -81,19 +73,21 @@ const opts = (over: Record<string, unknown> = {}) => ({
 
 describe("encodeProjectDirName / resolveSessionDirs", () => {
 	test("matches pi's observed directory encoding", () => {
-		expect(encodeProjectDirName("/home/chrisjaure/agent-workspace")).toBe(
+		assert.equal(
+			encodeProjectDirName("/home/chrisjaure/agent-workspace"),
 			"--home-chrisjaure-agent-workspace--",
 		);
 	});
 	test("derives dirs from the session file, no encoding needed", () => {
 		const dirs = resolveSessionDirs({ sessionFile: currentFile, cwd: "/anywhere" });
-		expect(dirs.projectDir).toBe(projectDir);
-		expect(dirs.sessionsRoot).toBe(root);
+		assert.equal(dirs.projectDir, projectDir);
+		assert.equal(dirs.sessionsRoot, root);
 	});
 	test("relative agent dir env resolves against cwd", () => {
 		const dirs = resolveSessionDirs({ agentDirEnv: "pi", cwd: "/home/chrisjaure/agent-workspace" });
-		expect(dirs.sessionsRoot).toBe("/home/chrisjaure/agent-workspace/pi/sessions");
-		expect(dirs.projectDir).toBe(
+		assert.equal(dirs.sessionsRoot, "/home/chrisjaure/agent-workspace/pi/sessions");
+		assert.equal(
+			dirs.projectDir,
 			"/home/chrisjaure/agent-workspace/pi/sessions/--home-chrisjaure-agent-workspace--",
 		);
 	});
@@ -101,10 +95,10 @@ describe("encodeProjectDirName / resolveSessionDirs", () => {
 
 describe("createMatcher", () => {
 	test("invalid regex throws", () => {
-		expect(() => createMatcher("regex", "(unclosed")).toThrow();
+		assert.throws(() => createMatcher("regex", "(unclosed"));
 	});
 	test("empty query throws", () => {
-		expect(() => createMatcher("literal", "  ")).toThrow();
+		assert.throws(() => createMatcher("literal", "  "));
 	});
 });
 
@@ -112,36 +106,36 @@ describe("searchSessions", () => {
 	test("project scope: user hits only, thinking/toolCall/toolResult ignored, current excluded", async () => {
 		const out = await searchSessions(opts());
 		const ids = out.hits.map((h) => h.entryId);
-		expect(ids).toContain("a1");
-		expect(ids).toContain("a4");
-		expect(ids).not.toContain("a2"); // text has no match; thinking/toolCall ignored
-		expect(ids).not.toContain("a3"); // toolResult role ignored
-		expect(ids).not.toContain("cur1"); // current session excluded by default
-		expect(ids).not.toContain("b1"); // other project excluded
-		expect(out.hits[0].snippet).toContain("zebra token");
-		expect(out.hits[0].sessionFile).toBe(oldFile);
+		assert.ok(ids.includes("a1"), "a1 user hit present");
+		assert.ok(ids.includes("a4"), "a4 assistant hit present");
+		assert.ok(!ids.includes("a2"), "a2 text has no match; thinking/toolCall ignored");
+		assert.ok(!ids.includes("a3"), "a3 toolResult role ignored");
+		assert.ok(!ids.includes("cur1"), "cur1 current session excluded by default");
+		assert.ok(!ids.includes("b1"), "b1 other project excluded");
+		assert.ok(out.hits[0].snippet.includes("zebra token"), "snippet contains match");
+		assert.equal(out.hits[0].sessionFile, oldFile);
 	});
 	test("scope all includes other projects", async () => {
 		const out = await searchSessions(opts({ scope: "all" }));
-		expect(out.hits.map((h) => h.entryId)).toContain("b1");
+		assert.ok(out.hits.map((h) => h.entryId).includes("b1"), "b1 present in all scope");
 	});
 	test("includeCurrent finds the current session", async () => {
 		const out = await searchSessions(opts({ includeCurrent: true }));
-		expect(out.hits.map((h) => h.entryId)).toContain("cur1");
+		assert.ok(out.hits.map((h) => h.entryId).includes("cur1"), "cur1 present");
 	});
 	test("regex mode works", async () => {
 		const out = await searchSessions(
 			opts({ matcher: createMatcher("regex", "zebr.\\s+token") }),
 		);
-		expect(out.hits.map((h) => h.entryId)).toContain("a1");
+		assert.ok(out.hits.map((h) => h.entryId).includes("a1"), "a1 matched by regex");
 	});
 	test("limit is respected and flags truncation", async () => {
 		const out = await searchSessions(opts({ limit: 1 }));
-		expect(out.hits).toHaveLength(1);
-		expect(out.truncated).toBe(true);
+		assert.equal(out.hits.length, 1);
+		assert.equal(out.truncated, true);
 	});
 	test("no matches returns empty hits", async () => {
 		const out = await searchSessions(opts({ matcher: createMatcher("literal", "nonexistent phrase") }));
-		expect(out.hits).toHaveLength(0);
+		assert.equal(out.hits.length, 0);
 	});
 });

@@ -1,0 +1,12 @@
+{
+	"name": "pi-agent-dir",
+	"private": true,
+	"type": "module",
+	"description": "Dev-only dependencies for authoring and typechecking local pi extensions. Pi provides these packages itself at runtime; versions here exist so node tests and tsc/editor can resolve them outside pi. @earendil-works/pi-coding-agent must match the pi pin in ../mise.toml.",
+	"devDependencies": {
+		"@earendil-works/pi-coding-agent": "1.10.0",
+		"@types/node": "^24.19.5",
+		"typebox": "^1.4.9",
+		"typescript": "^5.9.3"
+	}
+}

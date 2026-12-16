@@ -30,6 +30,7 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 - Canonical term definitions live in `./docs/glossary.md`: link to terms rather than redefining them, and follow that file's meta comment when extending it.
 - Target personas and user stories live in `./docs/personas.md`: persona assumptions and cliff-acceptability verdicts are human decisions recorded there; do not invent or revise them. Agent-drafted user stories stay marked proposed until confirmed.
 - The workspace malleability map (skill versus customization power) is `./docs/malleability-slope.md`, a living reference: follow its top-of-file meta comment for update triggers and provenance rules when editing it.
+- IMPORTANT: Pi and Zellij config are in this repo. Don't search for global config unless asked.
 
 # Demos
 

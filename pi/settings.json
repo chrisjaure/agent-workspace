@@ -8,7 +8,8 @@
     "npm:@gotgenes/pi-permission-system",
     "npm:pi-context-view",
     "npm:pi-zentui",
-    "npm:pi-advisor-flow"
+    "npm:pi-advisor-flow",
+    "npm:@sting8k/pi-vcc"
   ],
   "compaction": {
     "enabled": false
@@ -37,8 +38,8 @@
     "opencode-go/qwen4-max",
     "opencode-go/hy4-flash",
     "opencode-go/glm-5.4",
-    "opencode-go/muse-ember-1.1-free",
-    "opencode-go/subq-savant-1.4-free"
+    "opencode-go/subq-savant-1.4-free",
+    "opencode-go/muse-ember-1.1"
   ],
   "editorPaddingX": 1,
   "terminal": {

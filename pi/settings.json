@@ -2,7 +2,7 @@
   "lastChangelogVersion": "1.10.0",
   "theme": "system",
   "defaultProvider": "opencode-go",
-  "defaultModel": "gpt-6-luna",
+  "defaultModel": "muse-ember-1.1",
   "defaultThinkingLevel": "medium",
   "packages": [
     "npm:@gotgenes/pi-permission-system",
@@ -24,7 +24,8 @@
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "52.0.0",
     "{\"source\":\"npm:pi-context-view\",\"scope\":\"user\"}": "0.10.0",
-    "{\"source\":\"npm:pi-advisor-flow\",\"scope\":\"user\"}": "0.18.3"
+    "{\"source\":\"npm:pi-advisor-flow\",\"scope\":\"user\"}": "0.18.3",
+    "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.13.1"
   },
   "extensions": [],
   "enabledModels": [

@@ -173,6 +173,13 @@ def clean_entry(entry):
         out["modelId"] = entry.get("modelId")
     elif etype == "thinking_level_change":
         out["thinkingLevel"] = entry.get("thinkingLevel")
+    elif etype in ("custom", "usage", "context_edit"):
+        pass  # payload dropped; base shell only, pruned below
+    elif etype == "label":
+        out["targetId"] = entry.get("targetId")
+        out["label"] = entry.get("label")
+    elif etype == "session_info":
+        out["name"] = entry.get("name")
     else:
         raise CleanError(f"entry {entry.get('id')}: unsupported entry type {etype!r}")
     return out
@@ -251,6 +258,8 @@ def collapse_tool_call_runs(cleaned, names_by_id):
 
 
 def _is_droppable_shell(entry):
+    if entry.get("type") in ("custom", "usage", "context_edit"):
+        return True  # non-rendered, non-context payloads (already blanked)
     if entry.get("type") != "message":
         return False
     msg = entry["message"]
@@ -294,6 +303,10 @@ def prune_empty_shells(cleaned):
             fk = entry.get("firstKeptEntryId")
             if fk and fk in by_id and _is_droppable_shell(by_id[fk]):
                 entry["firstKeptEntryId"] = nearest_kept(fk) or entry["id"]
+        if entry.get("type") == "label":
+            target = entry.get("targetId")
+            if target and target in by_id and _is_droppable_shell(by_id[target]):
+                entry["targetId"] = nearest_kept(target)
         pruned.append(entry)
     return pruned
 

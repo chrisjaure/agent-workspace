@@ -115,6 +115,8 @@ Fixed immediately: the registered-port skip list in `bin/bench-commands/launch` 
 - Stale-lock recovery (ownership/TTL metadata) and a true wall-clock lock deadline.
 - Client response validation (IDs, status, shape) and receiver error responses echoing the request ID.
 - Receiver authentication and request-body size limits; reuse should detect definition changes (model, tools, instructions).
+- Effort and turn budgets per agent/job. Evidence: the first real reviewer delegation (review of commit `39fdc83`, prompted by a plan to replace the pi-advisor plugin with this primitive) ran 17 assistant turns and 57 tool calls (81 messages, 615,889 tokens, $0.51) where the advisor spends one turn. Definitions need an effort knob (for example a `thinking` level passed at launch) and/or a receiver-enforced per-job turn/tool budget; task-prompt scoping alone did not bound it.
+- Per-agent permission pre-approval for declared tools. Evidence: the read-only reviewer still prompted for tool approvals in its pane (for example `find`), because the workspace permission config defaults unlisted tools to `ask` and the launcher does not compile the definition's declared `tools` into an allow entry. A definition's declared tools should run unattended within that agent's pane (slice 4 policy work), instead of requiring a human watching the pane to approve routine read-only calls.
 
 ## Out of scope for the POC
 

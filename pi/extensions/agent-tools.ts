@@ -1,0 +1,143 @@
+// Agent tools for root (depth-0) agents: ensure_agent and delegate_agent.
+// Both go through the workspace launcher (`bench launch --json --no-focus`),
+// the same code path a human runs in a terminal. delegate_agent is the
+// preferred one-step API: it ensures the target is running, delivers the task
+// over A2A HTTP, and returns the reply plus a context handle. There is
+// deliberately no mode parameter: lifecycle mode comes from the agent
+// definition; only humans may override it via the bench CLI.
+//
+// Launched subagents never see these tools: the launcher passes an
+// --exclude-tools list and sets AGENT_DEPTH=1, which also disables
+// registration here as defense in depth.
+import { execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+function benchPath(): string {
+	const local = path.join(process.cwd(), "bin", "bench");
+	if (existsSync(local)) return local;
+	return "bench";
+}
+
+function listAgents(): string {
+	const roots = [process.cwd(), process.env.AGENT_WORKSPACE_DIR].filter(Boolean) as string[];
+	for (const root of roots) {
+		const dir = path.join(root, "agents");
+		if (!existsSync(dir)) continue;
+		const lines = readdirSync(dir)
+			.filter((f) => f.endsWith(".md"))
+			.sort()
+			.map((f) => {
+				const text = readFileSync(path.join(dir, f), "utf8");
+				const desc = /^description:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+				return `- ${f.replace(/\.md$/, "")}: ${desc}`;
+			});
+		if (lines.length) return lines.join("\n");
+	}
+	return "(no agent definitions found)";
+}
+
+async function ensure(name: string): Promise<any> {
+	const { stdout } = await execFileAsync(
+		benchPath(),
+		["launch", name, "--json", "--no-focus"],
+		{ timeout: 120_000, cwd: process.cwd(), env: process.env },
+	);
+	const lines = stdout.trim().split("\n").filter(Boolean);
+	return JSON.parse(lines[lines.length - 1]);
+}
+
+function sendMessage(endpoint: string, text: string, contextId: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const body = JSON.stringify({
+			jsonrpc: "2.0",
+			id: `delegate-${Date.now()}`,
+			method: "SendMessage",
+			params: {
+				message: { role: "ROLE_USER", parts: [{ kind: "text", text }] },
+				contextId,
+			},
+		});
+		const req = request(
+			endpoint,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"Content-Length": Buffer.byteLength(body),
+				},
+				timeout: 260_000,
+			},
+			(res) => {
+				let raw = "";
+				res.on("data", (c) => (raw += c));
+				res.on("end", () => {
+					try {
+						const parsed = JSON.parse(raw);
+						if (parsed?.error) {
+							reject(new Error(parsed.error.message ?? JSON.stringify(parsed.error)));
+							return;
+						}
+						const parts = parsed?.result?.message?.parts ?? [];
+						resolve(parts.map((p: any) => p.text ?? "").filter(Boolean).join("\n"));
+					} catch {
+						reject(new Error(`bad response: ${raw.slice(0, 200)}`));
+					}
+				});
+			},
+		);
+		req.on("timeout", () => req.destroy(new Error("delegate request timed out")));
+		req.on("error", reject);
+		req.end(body);
+	});
+}
+
+export default function (pi: any) {
+	if (process.env.AGENT_DEPTH === "1") return;
+	const catalog = listAgents();
+
+	pi.registerTool({
+		name: "ensure_agent",
+		label: "Ensure Agent",
+		description: `Ensure a named agent is running in a visible stacked pane (spawning it via the launcher if needed) and return its endpoint and mode.\nAvailable agents:\n${catalog}`,
+		parameters: {
+			type: "object",
+			properties: { name: { type: "string", description: "Agent name" } },
+			required: ["name"],
+		},
+		async execute(_id: any, params: any) {
+			const info = await ensure(String(params.name));
+			return { content: [{ type: "text", text: JSON.stringify(info) }], details: info };
+		},
+	});
+
+	pi.registerTool({
+		name: "delegate_agent",
+		label: "Delegate Agent",
+		description: `Delegate a task to a named agent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for workspace agents.\nAvailable agents:\n${catalog}`,
+		parameters: {
+			type: "object",
+			properties: {
+				name: { type: "string", description: "Agent name" },
+				task: { type: "string", description: "Task text for the agent" },
+				contextId: {
+					type: "string",
+					description:
+						"Optional contextId from a previous delegate_agent reply to continue that conversation",
+				},
+			},
+			required: ["name", "task"],
+		},
+		async execute(_id: any, params: any) {
+			const info = await ensure(String(params.name));
+			const contextId = params.contextId ? String(params.contextId) : `ctx-${Date.now()}`;
+			const reply = await sendMessage(info.endpoint, String(params.task), contextId);
+			const out = { reply, contextId, endpoint: info.endpoint, mode: info.mode };
+			return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
+		},
+	});
+}

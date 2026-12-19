@@ -2,6 +2,8 @@
 /pi/**/auth.json
 /pi/**/trust.json
 /pi/**/sessions/
+/pi/a2a_audit.jsonl
+/pi/a2a_conversations/
 /pi/**/models-store.json
 /pi/**/logs/
 /pi/**/mcp-auth.json

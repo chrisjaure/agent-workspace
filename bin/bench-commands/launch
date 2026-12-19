@@ -1,0 +1,374 @@
+#!/bin/sh
+# bench-description: Launch a named agent in a stacked pane, or ensure it is running.
+# bench-requires: zellij curl node
+# bench-requires-optional: mise fzf
+set -eu
+
+usage() {
+	printf 'Usage: bench launch <agent> [--json] [--no-focus] [--mode persistent]\n' >&2
+	printf 'With no agent, lists definitions from agents/.\n' >&2
+}
+
+agent_name=""
+json_output=""
+no_focus=""
+mode_override=""
+
+while [ "$#" -gt 0 ]; do
+	case $1 in
+		-h|--help)
+			usage
+			exit 0
+			;;
+		--json)
+			json_output=1
+			shift
+			;;
+		--no-focus)
+			no_focus=1
+			shift
+			;;
+		--mode)
+			[ "$#" -ge 2 ] || {
+				printf 'launch: --mode needs a value\n' >&2
+				exit 2
+			}
+			mode_override=$2
+			shift 2
+			;;
+		-*)
+			printf 'launch: unknown option %s\n' "$1" >&2
+			usage
+			exit 2
+			;;
+		*)
+			if [ -n "$agent_name" ]; then
+				printf 'launch: unexpected argument %s\n' "$1" >&2
+				exit 2
+			fi
+			agent_name=$1
+			shift
+			;;
+	esac
+done
+
+# Depth cap: launched agents run with AGENT_DEPTH=1 and must not launch others.
+if [ "${AGENT_DEPTH:-}" = "1" ]; then
+	printf 'launch: subagents cannot launch agents (depth cap 1)\n' >&2
+	exit 1
+fi
+# Port/name allocation is launcher-owned. Caller environment (for example a
+# calling agent running its own receiver) must never leak into these values.
+unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION
+
+workspace_dir=${AGENT_WORKSPACE_DIR:-}
+if [ -z "$workspace_dir" ]; then
+	printf 'launch: AGENT_WORKSPACE_DIR is not set; run through bench\n' >&2
+	exit 1
+fi
+
+agents_dir="$workspace_dir/agents"
+
+list_agents() {
+	for _def in "$agents_dir"/*.md; do
+		[ -f "$_def" ] || continue
+		_base=${_def##*/}
+		_desc=$(sed -n 's/^description:[[:space:]]*//p' "$_def" | head -n 1)
+		printf '  %-16s %s\n' "${_base%.md}" "$_desc"
+	done
+}
+
+if [ -z "$agent_name" ]; then
+	printf 'Available agents:\n' >&2
+	list_agents >&2
+	usage
+	exit 2
+fi
+
+case $agent_name in
+	''|*[!a-z0-9_-]*)
+		printf 'launch: invalid agent name: %s\n' "$agent_name" >&2
+		exit 2
+		;;
+esac
+
+definition="$agents_dir/$agent_name.md"
+if [ ! -f "$definition" ]; then
+	printf 'launch: no agent definition at agents/%s.md\n' "$agent_name" >&2
+	list_agents >&2
+	exit 2
+fi
+
+# Parse frontmatter (name/description/model/mode/tools/harness_override) and
+# body. List values may be inline ([a, b]) or block (-) style. Each
+# harness_override item is one raw CLI token.
+parsed_tmp=$(mktemp)
+body_tmp=$(mktemp)
+override_tmp=$(mktemp)
+trap 'rm -f "$parsed_tmp" "$body_tmp" "$override_tmp"' EXIT
+
+awk -v bodyfile="$body_tmp" '
+	function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+	function unquote(s) { sub(/^"/, "", s); sub(/"$/, "", s); sub(/^'\''/, "", s); sub(/'\''$/, "", s); return s }
+	function clean_list(s,    n, parts, i, out) {
+		sub(/^\[/, "", s); sub(/\]$/, "", s)
+		n = split(s, parts, ",")
+		out = ""
+		for (i = 1; i <= n; i++) {
+			parts[i] = unquote(trim(parts[i]))
+			if (parts[i] != "") out = (out == "" ? parts[i] : out "," parts[i])
+		}
+		return out
+	}
+	BEGIN { state = 0; inlist = "" }
+	NR == 1 && $0 == "---" { state = 1; next }
+	state == 1 && $0 == "---" { state = 2; next }
+	state == 2 { print > bodyfile; next }
+	state == 1 {
+		if ($0 ~ /^(name|description|model|mode|tools|harness_override):/) {
+			key = $0; sub(/:.*/, "", key)
+			val = substr($0, length(key) + 2)
+			val = trim(val)
+			inlist = ""
+			if (key == "tools") {
+				if (val == "") inlist = "tools"
+				else print "tools\t" clean_list(val)
+			} else if (key == "harness_override") {
+				if (val == "") inlist = "harness_override"
+				else {
+					n = split(clean_list(val), parts, ",")
+					for (i = 1; i <= n; i++) if (parts[i] != "") print "override\t" parts[i]
+				}
+			} else {
+				if (val == "") inlist = key
+				else print key "\t" unquote(val)
+			}
+			next
+		}
+		if (inlist != "" && $0 ~ /^[ \t]*-[ \t]+/) {
+			item = $0
+			sub(/^[ \t]*-[ \t]+/, "", item)
+			item = unquote(trim(item))
+			if (item != "") print (inlist == "harness_override" ? "override" : inlist) "\t" item
+			next
+		}
+		if ($0 ~ /^[ \t]/) next
+		inlist = ""
+	}
+' "$definition" > "$parsed_tmp"
+
+def_name=""
+def_description=""
+def_model=""
+def_mode="persistent"
+tools_csv=""
+while IFS="$(printf '\t')" read -r _key _val; do
+	case $_key in
+		name) def_name=$_val ;;
+		description) def_description=$_val ;;
+		model) def_model=$_val ;;
+		mode) [ -n "$_val" ] && def_mode=$_val ;;
+		tools)
+			if [ -n "$_val" ]; then
+				if [ -n "$tools_csv" ]; then tools_csv="$tools_csv,$_val"; else tools_csv=$_val; fi
+			fi
+			;;
+		override) printf '%s\n' "$_val" >> "$override_tmp" ;;
+	esac
+done < "$parsed_tmp"
+
+if [ "$def_name" != "$agent_name" ]; then
+	printf 'launch: definition name %s does not match filename %s\n' "${def_name:-<missing>}" "$agent_name" >&2
+	exit 1
+fi
+if [ -z "$def_model" ]; then
+	printf 'launch: definition %s has no model\n' "$agent_name" >&2
+	exit 1
+fi
+if [ -n "$mode_override" ]; then
+	def_mode=$mode_override
+fi
+case $def_mode in
+	persistent) ;;
+	ephemeral)
+		printf 'launch: ephemeral mode is not implemented yet (slice 2)\n' >&2
+		exit 2
+		;;
+	*)
+		printf 'launch: invalid mode %s in definition %s\n' "$def_mode" "$agent_name" >&2
+		exit 1
+		;;
+esac
+
+state_base=${XDG_STATE_HOME:-$HOME/.local/state}
+state_dir="$state_base/agent-workspace/agents"
+mkdir -p "$state_dir"
+registry="$state_dir/$agent_name.env"
+lock_dir="$state_dir/$agent_name.lock.d"
+
+card_url=""
+card_ready() {
+	curl -fsS -m 2 "$card_url" >/dev/null 2>&1
+}
+
+port_free() {
+	node -e 'const net = require("net"); const p = Number(process.argv[1]); const s = net.createServer(); s.once("error", () => process.exit(1)); s.listen(p, "127.0.0.1", () => s.close(() => process.exit(0)))' "$1" >/dev/null 2>&1
+}
+
+registry_value() {
+	if [ -f "$registry" ]; then
+		sed -n "s/^$1=//p" "$registry" | head -n 1
+	fi
+}
+
+pane_exists() {
+	[ -n "$1" ] && zellij action list-panes 2>/dev/null | awk '{print $1}' | grep -qx "$1"
+}
+
+print_result() {
+	# $1 reused (0/1), $2 pane id (may be empty)
+	if [ -n "$json_output" ]; then
+		if [ -n "$2" ]; then _pane_json="\"$2\""; else _pane_json="null"; fi
+		printf '{"name":"%s","endpoint":"http://127.0.0.1:%s","mode":"%s","pane":%s,"reused":%s}\n' \
+			"$agent_name" "$port" "$def_mode" "$_pane_json" "$([ "$1" = "1" ] && printf true || printf false)"
+	else
+		if [ "$1" = "1" ]; then _verb="already running"; else _verb="launched"; fi
+		printf '%s %s on http://127.0.0.1:%s (pane %s)\n' "$agent_name" "$_verb" "$port" "${2:-unknown}"
+	fi
+}
+
+# Reuse path: registered port answers and its pane is alive.
+port=$(registry_value PORT)
+pane_id=$(registry_value PANE_ID)
+if [ -n "$port" ]; then
+	card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+	if card_ready && pane_exists "$pane_id"; then
+		if [ -z "$no_focus" ] && [ -n "$pane_id" ]; then
+			zellij action focus-pane-id "$pane_id" >/dev/null 2>&1 || true
+		fi
+		print_result 1 "$pane_id"
+		exit 0
+	fi
+fi
+
+# Serialize concurrent launchers for the same agent.
+lock_acquired=""
+_tries=0
+while [ "$_tries" -lt 60 ]; do
+	if mkdir "$lock_dir" 2>/dev/null; then
+		lock_acquired=1
+		break
+	fi
+	_tries=$((_tries + 1))
+	sleep 1
+	port=$(registry_value PORT)
+	pane_id=$(registry_value PANE_ID)
+	if [ -n "$port" ]; then
+		card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+		if card_ready && pane_exists "$pane_id"; then
+			print_result 1 "$pane_id"
+			exit 0
+		fi
+	fi
+done
+if [ -z "$lock_acquired" ]; then
+	printf 'launch: timed out waiting for the %s launch lock\n' "$agent_name" >&2
+	exit 1
+fi
+trap 'rmdir "$lock_dir" 2>/dev/null || true; rm -f "$parsed_tmp" "$body_tmp" "$override_tmp"' EXIT
+
+# Re-check under the lock (another launcher may have just started it).
+port=$(registry_value PORT)
+pane_id=$(registry_value PANE_ID)
+if [ -n "$port" ]; then
+	card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+	if card_ready && pane_exists "$pane_id"; then
+		print_result 1 "$pane_id"
+		exit 0
+	fi
+fi
+
+# Allocate a port: prefer the registered one when free, else scan upward,
+# skipping ports already registered to other agents.
+if [ -z "$port" ] || ! port_free "$port"; then
+	_used_ports=$(grep -h '^PORT=' "$state_dir"/*.env 2>/dev/null | cut -d= -f2 | sort -u)
+	port=""
+	_candidate=9921
+	while [ "$_candidate" -le 9999 ]; do
+		case " $_used_ports " in
+			*" $_candidate "*) ;;
+			*)
+				if port_free "$_candidate"; then
+					port=$_candidate
+					break
+				fi
+				;;
+		esac
+		_candidate=$((_candidate + 1))
+	done
+fi
+if [ -z "$port" ]; then
+	printf 'launch: no free agent port found\n' >&2
+	exit 1
+fi
+card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+
+# Compile the definition to Pi flags.
+set -- pi --session-id "agent-$agent_name" --model "$def_model"
+if [ -n "$tools_csv" ]; then
+	set -- "$@" --tools "$tools_csv"
+fi
+_body_text=$(cat "$body_tmp")
+if [ -n "$_body_text" ]; then
+	set -- "$@" --append-system-prompt "$_body_text"
+fi
+while IFS= read -r _token; do
+	[ -n "$_token" ] && set -- "$@" "$_token"
+done < "$override_tmp"
+# Depth-1 at the tool layer, regardless of definition tools: launched agents
+# never get agent-calling or tool-discovery tools.
+set -- "$@" --exclude-tools "ensure_agent,delegate_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode"
+set -- "$@" -e "$workspace_dir/pi/extensions/agent-receiver.ts"
+
+caller_pane=${ZELLIJ_PANE_ID:-}
+if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
+	zellij action focus-pane-id "$caller_pane" >/dev/null 2>&1 || true
+fi
+
+if command -v mise >/dev/null 2>&1; then
+	pane_out=$(zellij action new-pane --stacked --name "$agent_name" --cwd "$PWD" -- \
+		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
+		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
+		mise exec -- "$@" 2>&1)
+else
+	pane_out=$(zellij action new-pane --stacked --name "$agent_name" --cwd "$PWD" -- \
+		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
+		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
+		"$@" 2>&1)
+fi
+pane_id=$(printf '%s\n' "$pane_out" | tail -n 1 | tr -d ' \r')
+case $pane_id in
+	terminal_*) ;;
+	*) pane_id="" ;;
+esac
+
+if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
+	zellij action focus-pane-id "$caller_pane" >/dev/null 2>&1 || true
+fi
+
+_deadline=$(( $(date +%s) + 60 ))
+while [ "$(date +%s)" -lt "$_deadline" ]; do
+	if card_ready; then
+		break
+	fi
+	sleep 1
+done
+if ! card_ready; then
+	printf 'launch: agent %s did not become ready on port %s\n' "$agent_name" "$port" >&2
+	exit 1
+fi
+
+printf 'PORT=%s\nPANE_ID=%s\n' "$port" "$pane_id" > "$registry.tmp"
+mv "$registry.tmp" "$registry"
+
+print_result 0 "$pane_id"

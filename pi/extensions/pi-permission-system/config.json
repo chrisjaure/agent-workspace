@@ -17,7 +17,15 @@
     },
     "bash": {
       "*": "ask",
+      // Irreversible/destructive operations (denied outright; auto-approve does not override a deny)
       "rm -rf *": "deny",
+      "git clean *": "deny",
+      "git reset --hard *": "deny",
+      "git push --force*": "deny",
+      "git push -f*": "deny",
+      "find * -delete*": "deny",
+      "dd *": "deny",
+      "shred *": "deny",
       "sudo *": "ask",
 
       // File inspection
@@ -38,15 +46,30 @@
       "echo *": "allow",
       "printf *": "allow",
       "sort": "allow",
+      "uniq *": "allow",
       "test *": "allow",
 
-      // Search (find/fd with -exec are auto-floored to ask)
+      // Shell plumbing and trivial commands (chain units that prompt constantly)
+      "cd *": "allow",
+      "set *": "allow",
+      "true": "allow",
+      "sleep *": "allow",
+      "command -v *": "allow",
+      "mkdir *": "allow",
+
+      // Search (find stays gated: -delete/-fprint/-fprintf/-fls write; fd -x/--exec is auto-floored to ask)
       "grep *": "allow",
       "egrep *": "allow",
       "fgrep *": "allow",
       "rg *": "allow",
-      "find *": "allow",
       "fd *": "allow",
+
+      // Text processing (sandbox blocks sed e/r/w execution/write commands but still permits -i, so the -i carve-outs must stay after the allow: last match wins)
+      "sed --sandbox *": "allow",
+      "sed --sandbox --in*": "ask",
+      "sed --sandbox * --in*": "ask",
+      "sed --sandbox * -i*": "ask",
+      "sed --sandbox -i*": "ask",
 
       // Comparison and hashing
       "diff *": "allow",
@@ -70,12 +93,12 @@
       "which *": "allow",
       "type *": "allow",
 
-      // Git read-only subcommands (never a broad "git *")
+      // Git read-only subcommands (never a broad "git *"; diff/log/show/blame bare only, their argument forms accept --output/--ext-diff)
       "git status *": "allow",
-      "git diff *": "allow",
-      "git log *": "allow",
-      "git show *": "allow",
-      "git blame *": "allow",
+      "git diff": "allow",
+      "git log": "allow",
+      "git show": "allow",
+      "git blame": "allow",
       "git ls-files *": "allow",
       "git branch": "allow",
       "git remote -v": "allow"

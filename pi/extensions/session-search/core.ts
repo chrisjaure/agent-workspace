@@ -141,6 +141,187 @@ export function resolveSessionDirs(opts: {
 	return { sessionsRoot, projectDir: path.join(sessionsRoot, encodeProjectDirName(opts.cwd)) };
 }
 
+// ---------------------------------------------------------------------------
+// Structured compaction records (pi-blackhole observational memory)
+//
+// Blackhole distills sessions into observations/reflections persisted as:
+//   - custom entries: om.observations.recorded / om.observations.unanchored
+//     (data.observations[]), om.reflections.recorded (data.reflections[]),
+//     om.observations.dropped (data.observationIds[]), legacy om.observation
+//     (data.records[])
+//   - compaction entries whose details are an "om.folded" MemoryDetails
+//     (details.type === "om.folded", or nested details["om.folded"]), holding
+//     observations[] + reflections[] re-stated at every compaction
+//   - compaction entries without OM details: plain summary text
+// Extraction is lenient (indexing must never lose a usable record over a
+// cosmetic field) but malformed individual records are skipped.
+
+export type StructuredKind = "observation" | "reflection" | "compaction_summary";
+export type StructuredOrigin = "recorded" | "folded" | "summary";
+
+export interface StructuredRecord {
+	memoryId: string;
+	kind: StructuredKind;
+	content: string;
+	relevance: string | null;
+	timestamp: string | null;
+	/** Observation: sourceEntryIds. Reflection: supportingObservationIds. */
+	linkedIds: string[];
+	supersedes: string[];
+	origin: StructuredOrigin;
+	/** Id of the session entry this record was extracted from. */
+	entryId: string;
+}
+
+export interface StructuredExtraction {
+	records: StructuredRecord[];
+	droppedIds: string[];
+}
+
+const RELEVANCE_VALUES = new Set(["low", "medium", "high", "critical"]);
+
+function isRecordValue(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function nonEmptyString(v: unknown): string | null {
+	return typeof v === "string" && v.trim().length > 0 ? v : null;
+}
+
+function stringArray(v: unknown): string[] {
+	if (!Array.isArray(v)) return [];
+	return v.filter((x): x is string => typeof x === "string");
+}
+
+function normalizeRelevance(v: unknown): string | null {
+	return typeof v === "string" && RELEVANCE_VALUES.has(v) ? v : null;
+}
+
+function parseObservation(raw: unknown, origin: StructuredOrigin, entryId: string, entryTs: string | null): StructuredRecord | null {
+	if (!isRecordValue(raw)) return null;
+	const memoryId = nonEmptyString(raw.id);
+	const content = nonEmptyString(raw.content);
+	if (!memoryId || !content) return null;
+	return {
+		memoryId,
+		kind: "observation",
+		content,
+		relevance: normalizeRelevance(raw.relevance) ?? "low",
+		timestamp: nonEmptyString(raw.timestamp) ?? entryTs,
+		linkedIds: stringArray(raw.sourceEntryIds),
+		supersedes: stringArray(raw.supersedes).filter((id) => id !== memoryId),
+		origin,
+		entryId,
+	};
+}
+
+function parseReflection(raw: unknown, origin: StructuredOrigin, entryId: string, entryTs: string | null): StructuredRecord | null {
+	if (!isRecordValue(raw)) return null;
+	const memoryId = nonEmptyString(raw.id);
+	const content = nonEmptyString(raw.content);
+	if (!memoryId || !content) return null;
+	return {
+		memoryId,
+		kind: "reflection",
+		content,
+		relevance: normalizeRelevance(raw.relevance),
+		timestamp: nonEmptyString(raw.timestamp) ?? entryTs,
+		linkedIds: stringArray(raw.supportingObservationIds),
+		supersedes: stringArray(raw.supersedes).filter((id) => id !== memoryId),
+		origin,
+		entryId,
+	};
+}
+
+function recordsFromMemoryLists(
+	observations: unknown,
+	reflections: unknown,
+	origin: StructuredOrigin,
+	entryId: string,
+	entryTs: string | null,
+): StructuredRecord[] {
+	const out: StructuredRecord[] = [];
+	if (Array.isArray(observations)) {
+		for (const o of observations) {
+			const r = parseObservation(o, origin, entryId, entryTs);
+			if (r) out.push(r);
+		}
+	}
+	if (Array.isArray(reflections)) {
+		for (const r of reflections) {
+			const parsed = parseReflection(r, origin, entryId, entryTs);
+			if (parsed) out.push(parsed);
+		}
+	}
+	return out;
+}
+
+/** om.folded MemoryDetails at details itself or nested one level (blackhole unwrap). */
+function memoryDetailsOf(details: unknown): Record<string, unknown> | null {
+	if (!isRecordValue(details)) return null;
+	if (details.type === "om.folded") return details;
+	const nested = details["om.folded"];
+	if (isRecordValue(nested) && nested.type === "om.folded") return nested;
+	return null;
+}
+
+/** Structured records carried by one session entry; empty for ordinary messages. */
+export function extractStructuredRecords(entry: unknown): StructuredExtraction {
+	const empty: StructuredExtraction = { records: [], droppedIds: [] };
+	if (!isRecordValue(entry)) return empty;
+	const entryId = typeof entry.id === "string" ? entry.id : "";
+	const entryTs = nonEmptyString(entry.timestamp);
+	const data = isRecordValue(entry.data) ? entry.data : {};
+
+	if (entry.type === "custom") {
+		if (entry.customType === "om.observations.recorded" || entry.customType === "om.observations.unanchored") {
+			return { records: recordsFromMemoryLists(data.observations, undefined, "recorded", entryId, entryTs), droppedIds: [] };
+		}
+		if (entry.customType === "om.observation") {
+			return { records: recordsFromMemoryLists(data.records, undefined, "recorded", entryId, entryTs), droppedIds: [] };
+		}
+		if (entry.customType === "om.reflections.recorded") {
+			return { records: recordsFromMemoryLists(undefined, data.reflections, "recorded", entryId, entryTs), droppedIds: [] };
+		}
+		if (entry.customType === "om.observations.dropped") {
+			return { records: [], droppedIds: stringArray(data.observationIds) };
+		}
+		return empty;
+	}
+
+	if (entry.type === "compaction") {
+		const folded = memoryDetailsOf(entry.details);
+		if (folded) {
+			return { records: recordsFromMemoryLists(folded.observations, folded.reflections, "folded", entryId, entryTs), droppedIds: [] };
+		}
+		// No OM details: index the provider-visible summary text as one record.
+		// Blackhole V2 details carry segment.summary/trailingSummary when the
+		// top-level summary is absent (defensive; not observed in current data).
+		let content = nonEmptyString(entry.summary);
+		if (!content && isRecordValue(entry.details) && isRecordValue(entry.details.segment)) {
+			const seg = nonEmptyString(entry.details.segment.summary);
+			const trail = nonEmptyString(entry.details.trailingSummary);
+			content = [seg, trail].filter(Boolean).join("\n") || null;
+		}
+		if (!content) return empty;
+		return {
+			records: [{
+				memoryId: entryId,
+				kind: "compaction_summary",
+				content,
+				relevance: null,
+				timestamp: entryTs,
+				linkedIds: [],
+				supersedes: [],
+				origin: "summary",
+				entryId,
+			}],
+			droppedIds: [],
+		};
+	}
+	return empty;
+}
+
 export interface SearchHit {
 	sessionFile: string;
 	timestamp: string;

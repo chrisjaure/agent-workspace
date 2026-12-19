@@ -1,6 +1,12 @@
 // Thin wiring for session_search: registers the tool and adapts pi context to the core.
-// All search logic lives in ./session-search/core.ts (pure, node-testable).
+// All search logic lives in ./session-search/core.ts (raw text scanner + structured
+// extraction) and ./session-search/sqlite-index.ts (FTS5 index over distilled
+// blackhole memory). The tool API is deliberately small: query, scope, limit.
+// Intent is inferred (quoted = phrase, otherwise ranked keywords), the current
+// session is always excluded (use vcc_recall for it), and infrastructure
+// failures fall back to unranked raw-text search instead of surfacing as errors.
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
@@ -8,43 +14,33 @@ import {
 	resolveSessionDirs,
 	searchSessions,
 	type Matcher,
+	type SessionDirs,
 } from "./session-search/core.ts";
+
+const INDEX_FILENAME = "session-search.sqlite";
 
 export default function sessionSearchExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "session_search",
 		label: "Session Search",
 		description:
-			"Search previous pi sessions for a literal string or regex. Searches user and assistant text only (not tool results) in the current project's sessions by default; pass scope \"all\" to search every project. Returns short snippets with the session file path; use rg/read on that file for full context. The current session is excluded unless includeCurrent is true (use vcc_recall for the current session).",
+			"Search previous pi sessions' distilled memory (blackhole observations, reflections, compaction summaries), ranked by relevance. Quoted query = exact phrase; otherwise keywords: all words must match in one record, and if none does the search automatically retries matching any word and labels those results 'relaxed' in the header. Current project by default; scope \"all\" searches every project. The current session is excluded (use vcc_recall for it). Hits carry the session file and entry id; use rg/read there for full context. If the structured index is unavailable, falls back to unranked raw user/assistant text search and says so.",
 		parameters: Type.Object({
-			query: Type.String({ description: "Literal text (default) or regex pattern (mode \"regex\") to search for." }),
-			mode: Type.Optional(
-				Type.Union([Type.Literal("literal"), Type.Literal("regex")], {
-					description: "Matching mode. Default literal.",
-				}),
-			),
+			query: Type.String({
+				description:
+					'Words to search for, or a "quoted phrase" for exact phrase matching. Unquoted words are keywords (see tool description for the relaxed any-word retry).',
+			}),
 			scope: Type.Optional(
 				Type.Union([Type.Literal("project"), Type.Literal("all")], {
-					description: "project (default): only sessions for the current working directory. all: every project under the sessions root.",
+					description: "project (default): current project's sessions. all: every project.",
 				}),
 			),
-			limit: Type.Optional(
-				Type.Number({ description: "Max hits to return. Default 20, max 50." }),
-			),
-			includeCurrent: Type.Optional(
-				Type.Boolean({ description: "Also search the current session file. Default false." }),
-			),
+			limit: Type.Optional(Type.Number({ description: "Max hits. Default 20, max 50." })),
 		}),
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-			let matcher: Matcher;
-			try {
-				matcher = createMatcher(params.mode ?? "literal", params.query);
-			} catch (err) {
-				return {
-					content: [{ type: "text", text: `Invalid query: ${err instanceof Error ? err.message : String(err)}` }],
-					details: {},
-					isError: true,
-				};
+			const query = params.query.trim();
+			if (!query) {
+				return textResult("Provide a search query (words, or a \"quoted phrase\").", {});
 			}
 			const cwd = ctx.cwd ?? process.cwd();
 			const dirs = resolveSessionDirs({
@@ -53,49 +49,114 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 				cwd,
 			});
 			if (!existsSync(dirs.sessionsRoot)) {
-				return {
-					content: [{ type: "text", text: `No sessions directory found at ${dirs.sessionsRoot}` }],
-					details: {},
-					isError: true,
-				};
+				return textResult(`No sessions directory found at ${dirs.sessionsRoot}`, {});
+			}
+			let fallbackReason: string | undefined;
+			const scope = params.scope ?? "project";
+			const limit = params.limit;
+			const currentSessionFile = ctx.sessionManager.getSessionFile();
+
+			// Structured path. Any infrastructure failure (sqlite unavailable,
+			// index unopenable/unwritable) falls through to raw search below;
+			// zero hits is a valid structured answer and never falls through.
+			try {
+				const { SessionIndexStore } = await import("./session-search/sqlite-index.ts");
+				const store = SessionIndexStore.open(path.join(dirs.sessionsRoot, INDEX_FILENAME));
+				try {
+					if (signal?.aborted) throw new Error("aborted");
+					store.ensureFresh(dirs.sessionsRoot, { excludePath: currentSessionFile });
+					const outcome = store.searchStructured({
+						query,
+						scope,
+						projectDir: dirs.projectDir,
+						limit,
+						currentSessionFile,
+					});
+					if (outcome.hits.length === 0) {
+						return textResult(
+							`No matches in distilled memory for ${JSON.stringify(query)} (${outcome.sessionsWithRecords} session(s) with structured records, scope: ${scopeLabel(scope)}).`,
+							{ hits: 0, sessionsWithRecords: outcome.sessionsWithRecords, mode: outcome.mode, relaxed: outcome.relaxed, source: "structured" },
+						);
+					}
+					const lines = outcome.hits.map(
+						(h) =>
+							`[${h.timestamp ?? ""}] ${h.kind} ${h.memoryId}${h.superseded ? " (superseded)" : ""} · entry ${h.entryId}\n  file: ${h.sessionFile}\n  "${h.snippet}"`,
+					);
+					const modeLabel = outcome.relaxed
+						? `${outcome.mode} (relaxed: no record matched all words, showing any-word matches)`
+						: outcome.mode;
+					const header = `${outcome.hits.length} match${outcome.hits.length === 1 ? "" : "es"} in distilled memory (${outcome.sessionsWithRecords} session(s) with structured records, scope: ${scopeLabel(scope)}, mode: ${modeLabel})`;
+					return textResult(`${header}\n\n${lines.join("\n\n")}`, {
+						hits: outcome.hits,
+						sessionsWithRecords: outcome.sessionsWithRecords,
+						mode: outcome.mode,
+						relaxed: outcome.relaxed,
+						source: "structured",
+					});
+				} finally {
+					store.close();
+				}
+			} catch (err) {
+				// Fall through to raw text search. The result text stays a plain
+				// label, but the cause is kept in details so a recurring index
+				// failure is diagnosable instead of silently invisible.
+				fallbackReason = err instanceof Error ? err.message : String(err);
+			}
+
+			let matcher: Matcher;
+			try {
+				matcher = createMatcher("literal", unquote(query));
+			} catch {
+				return textResult("Provide a search query (words, or a \"quoted phrase\").", {});
 			}
 			const outcome = await searchSessions(
 				{
 					sessionsRoot: dirs.sessionsRoot,
 					projectDir: dirs.projectDir,
 					matcher,
-					scope: params.scope ?? "project",
-					limit: params.limit,
-					includeCurrent: params.includeCurrent ?? false,
-					currentSessionFile: ctx.sessionManager.getSessionFile(),
+					scope,
+					limit,
+					includeCurrent: false,
+					currentSessionFile,
 					signal,
 				},
-				dirs,
+				dirs satisfies SessionDirs,
 			);
+			const note = "Structured index unavailable; showing unranked raw-text matches.";
 			if (outcome.hits.length === 0) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `No matches for ${JSON.stringify(params.query)} in ${scopeLabel(params.scope)} (${outcome.filesSearched} session files searched).`,
-						},
-					],
-					details: { hits: 0, filesSearched: outcome.filesSearched },
-				};
+				return textResult(
+					`${note} None for ${JSON.stringify(query)} (${outcome.filesSearched} session files searched).`,
+					{ hits: 0, filesSearched: outcome.filesSearched, source: "raw-fallback", fallbackReason },
+				);
 			}
 			const lines = outcome.hits.map(
-				(h) =>
-					`[${h.timestamp}] ${h.role} · entry ${h.entryId}\n  file: ${h.sessionFile}\n  "${h.snippet}"`,
+				(h) => `[${h.timestamp}] ${h.role} · entry ${h.entryId}\n  file: ${h.sessionFile}\n  "${h.snippet}"`,
 			);
-			const header = `${outcome.hits.length} match${outcome.hits.length === 1 ? "" : "es"} in ${outcome.filesSearched} session files (scope: ${scopeLabel(params.scope)})${outcome.truncated ? " [truncated: limit reached]" : ""}`;
-			return {
-				content: [{ type: "text", text: `${header}\n\n${lines.join("\n\n")}` }],
-				details: { hits: outcome.hits, filesSearched: outcome.filesSearched, truncated: outcome.truncated },
-			};
+			const header = `${outcome.hits.length} match${outcome.hits.length === 1 ? "" : "es"} in ${outcome.filesSearched} session files (scope: ${scopeLabel(scope)})${outcome.truncated ? " [truncated: limit reached]" : ""}`;
+			return textResult(`${note}\n${header}\n\n${lines.join("\n\n")}`, {
+				hits: outcome.hits,
+				filesSearched: outcome.filesSearched,
+				truncated: outcome.truncated,
+				source: "raw-fallback",
+				fallbackReason,
+			});
 		},
 	});
 }
 
+function textResult(text: string, details: Record<string, unknown>) {
+	return { content: [{ type: "text" as const, text }], details };
+}
+
 function scopeLabel(scope?: string): string {
 	return scope === "all" ? "all projects" : "current project";
+}
+
+/** Raw fallback semantics: exact substring of the query, quotes stripped if quoted. */
+function unquote(query: string): string {
+	const trimmed = query.trim();
+	if (trimmed.length >= 3 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+		return trimmed.slice(1, -1);
+	}
+	return trimmed || query;
 }

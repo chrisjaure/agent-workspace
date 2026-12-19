@@ -19,6 +19,7 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 - Use Conventional Commits; see `CONTRIBUTING.md`.
 - For pull request descriptions, follow the format and validation-honesty rules in `CONTRIBUTING.md` ("Pull request descriptions").
 - Run `mise exec -- shellcheck <script>` on shell scripts you change, and resolve findings or document intentional suppressions.
+- When the user asks to export or share a session for readers (especially to capture intent or rationale), suggest and use `scripts/session-clean` rather than a raw export; it strips system/tool noise, collapses tool-call runs to summaries, and blocks credential-shaped content.
 
 # Clone-specific instructions
 

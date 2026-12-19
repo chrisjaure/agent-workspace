@@ -6,6 +6,9 @@
 /pi/**/logs/
 /pi/**/mcp-auth.json
 
+/pi/pi-blackhole/*-pending.json
+/pi/pi-blackhole/*-pending.stale.json
+
 # Locally installed Pi helpers and packages
 /pi/**/bin/
 /pi/**/npm/

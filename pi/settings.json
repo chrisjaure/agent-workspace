@@ -9,7 +9,7 @@
     "npm:pi-context-view",
     "npm:pi-zentui",
     "npm:pi-advisor-flow",
-    "npm:@sting8k/pi-vcc"
+    "npm:pi-blackhole"
   ],
   "compaction": {
     "enabled": false
@@ -22,10 +22,11 @@
     }
   },
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "52.0.0",
+    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "53.0.0",
     "{\"source\":\"npm:pi-context-view\",\"scope\":\"user\"}": "0.10.0",
     "{\"source\":\"npm:pi-advisor-flow\",\"scope\":\"user\"}": "0.18.3",
-    "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.13.1"
+    "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.13.1",
+    "{\"source\":\"npm:pi-blackhole\",\"scope\":\"user\"}": "0.6.0"
   },
   "extensions": [],
   "enabledModels": [

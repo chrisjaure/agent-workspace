@@ -1,12 +1,12 @@
 # Agent primitive: POC plan
 
-POC for [TODO 4](../TODO.md): an agent primitive where invoking an agent is the same operation for a human and for another agent. The only difference is the caller. Communication uses the [A2A protocol](https://a2a-protocol.org/latest/specification/) via the [@bacnh85/pi-a2a](https://pi.dev/packages/@bacnh85/pi-a2a) Pi extension ([source](https://github.com/bacnh85/pi-extensions/tree/main/pi-a2a)).
+POC for [TODO 4](../TODO.md): an agent primitive where invoking an agent is the same operation for a human and for another agent. The only difference is the caller. Communication uses the [A2A protocol](https://a2a-protocol.org/latest/specification/). The POC tested the [@bacnh85/pi-a2a](https://pi.dev/packages/@bacnh85/pi-a2a) Pi extension ([source](https://github.com/bacnh85/pi-extensions/tree/main/pi-a2a)); slice 1 ships workspace-owned minimal equivalents instead (see Slice 1 results and the Reversal trigger section).
 
 ## Model
 
 ```
 Human ──bench launch──► A (root, visible Zellij tab, A2A server auto-started)
-A ──a2a_call (HTTP)──► B (stacked pane in A's tab, lazy-spawned on first task)
+A ──delegate_agent (HTTP SendMessage)──► B (stacked pane in A's tab, lazy-spawned on first task)
 ```
 
 - "Parent" is relative: A is B's parent only because A invoked B. The human-launched agent is the root.
@@ -17,8 +17,8 @@ A ──a2a_call (HTTP)──► B (stacked pane in A's tab, lazy-spawned on fir
 
 ## Decisions
 
-- Invocation: same primitive for human and agent callers. Human entry point is `bench launch <name>`, or `bench launch` with no argument for a picker over agent descriptions (same pattern as `bench`).
-- Agent definitions live only in workspace-root `agents/<name>.md`. No per-project definitions. This prevents a task agent from writing or altering its own definition, removing a class of self-escalation issues.
+- Invocation: same primitive for human and agent callers. Human entry point is `bench launch <name>`. Bare `bench launch` currently lists definitions and exits 2; an interactive picker is deferred to slice 5.
+- Agent definitions live only in workspace-root `agents/<name>.md`. No per-project definitions. This does not by itself prevent self-modification: definitions live in the workspace root, which write-capable agents can edit. V1 enforcement is the tool allowlist plus depth-1 exclusions, not definition location.
 - Definition contract (v1):
   - `name`: stable identifier, matches the filename. Also used as the pane name (`new-pane --name`), even if two instances of the same agent exist.
   - `description`: one-line summary for pickers and help output.
@@ -35,7 +35,7 @@ A ──a2a_call (HTTP)──► B (stacked pane in A's tab, lazy-spawned on fir
 - Mode selection: the definition sets the default and the launcher honors it. Only humans may override (at `bench launch`); agent callers cannot override via A2A. An agent that needs isolation calls a definition whose default is ephemeral.
 - Ephemeral idle teardown: broker-spawned ephemeral instances close after 2 minutes without a message. Teardown is cheap because the launcher assigns a stable Pi session ID per context (`pi --session-id <id>`, verified in Pi 1.10.0 CLI): the pane and process can die while the session file persists, and the next message for that context respawns the pane resuming the same session. The 2-minute value is a tuning knob (respawn latency vs idle processes in the stack), not an architectural choice. Human-launched instances are exempt from idle teardown.
 - Persistent instances likewise get a stable session ID per agent name, so singleton identity and conversation survive process restarts.
-- A2A server auto-starts on every `bench launch`. The pi-a2a server runs in-process inside the Pi session (Node stdlib HTTP, no extra process, localhost bind), so idle cost is one listening socket. Exact CPU/RSS numbers are unmeasured; measuring them is a POC check.
+- The receiver extension (`pi/extensions/agent-receiver.ts`) auto-loads in every session but stays inert unless the launcher sets `AGENT_A2A_PORT`; when active it is an in-process Node stdlib HTTP server (no extra process, localhost bind), so idle cost is one listening socket. The earlier pi-a2a POC server had the same shape. Exact CPU/RSS numbers are unmeasured; measuring them is a POC check.
 - Inbound A2A tasks run in the receiving agent's visible TUI session itself, not in a hidden child session.
 - Default call mode for the POC is sync (caller waits for the reply). Async dispatch (ack plus polling) is revisited if parallel fan-out becomes a real use.
 - POC runs in this workspace's real Pi config (`pi/`) so results are directly observable.
@@ -82,7 +82,7 @@ Risk (non-blocking for the remaining POCs; throwaway POC panes can pass `--auto-
 
 An ephemeral-resume POC then tested the teardown premise directly: B was started with `--session-id poc-eph-1`, stored a codeword over A2A, was killed outright (pane and process), and was respawned with the identical command. A follow-up in the same context correctly recalled the codeword, and the respawned pane's transcript showed the full pre-kill conversation: **pass**. Spawn-to-ready (Agent Card responding) was about 4 seconds on both the cold start and the resume, with the Pi process at roughly 186 MB RSS. This validates the ephemeral lifecycle assumption: idle teardown loses only the process and pane, because the launcher can re-derive the session from a stable per-context session ID.
 
-A concurrency POC fired two different-context tasks at one persistent B in parallel. First run **failed in the receiver, not in B**: B executed both tasks correctly and sequentially in its transcript, but the prototype's single `settledResolve` slot was overwritten by the second request, orphaning the first HTTP handler until its 240-second timeout returned an error despite the correct reply sitting in B's transcript. The fix serializes inbound jobs in the receiver (promise chain, one active settle-waiter per agent session); on retest both parallel calls returned their correct replies: **pass**. Design rule: a persistent (single-session) agent serializes inbound tasks, so concurrency means queueing latency; parallel throughput comes from ephemeral instances in separate processes. Reply correlation must be per-job, never a single shared waiter.
+A concurrency POC fired two different-context tasks at one persistent B in parallel. First run **failed in the receiver, not in B**: B executed both tasks correctly and sequentially in its transcript, but the prototype's single `settledResolve` slot was overwritten by the second request, orphaning the first HTTP handler until its 240-second timeout returned an error despite the correct reply sitting in B's transcript. The fix serializes inbound jobs in the receiver (promise chain, one active settle-waiter per agent session); on retest both parallel calls returned their correct replies: **pass**. Design rule: a persistent (single-session) agent serializes inbound tasks, so concurrency means queueing latency; parallel throughput comes from ephemeral instances in separate processes. Reply correlation must be per-job, never a single shared waiter. (Reviewer follow-up: ordering is per-job, but reply text is still taken as the latest assistant text at settle, not bound to job identity; see Known follow-ups.)
 
 A launch-flags POC compiled a definition by hand (`--model opencode-go/muse-ember-1.1`, `--tools read,bash,edit,write`, `--append-system-prompt` with a codename instruction) and verified each field against ground truth: the pane footer showed the declared model, the agent replied with its codename (`hazel-7`), and the session record's tool list was exactly `read,bash,edit,write`. The allowlist filters extension tools too: despite loaded workspace extensions, no `a2a_*`, `tool_search`, `codemode`, or advisor tools were available, and an explicit delegation attempt inside B returned `BLOCKED`. Two caveats recorded: `--tools` keeps MCP tools unless an `mcp__` entry says otherwise (Pi `--help`), so MCP layering per definition still needs explicit handling; and the allowlist is a model-facing boundary, not a shell boundary: with `bash` granted, B reached the agent endpoint via `curl` from the shell, so depth-1 is hard only for definitions that withhold `bash` (or constrain it via permission config). Granting `bash` means granting trusted code execution.
 
@@ -103,7 +103,20 @@ Slice 1 deliberately does not ship pi-a2a: our receiver (`pi/extensions/agent-re
 - Interop failure in either direction (our client against a stock pi-a2a server is untested; stock client against our receiver is proven only for sync `SendMessage`).
 - Our receiver/client grow a second hand-written copy of a feature pi-a2a already provides (the signal to stop maintaining the subset).
 
+## Known follow-ups (from reviewer review of slice 1)
+
+Fixed immediately: the registered-port skip list in `bin/bench-commands/launch` (newline-separated ports never matched the space-padded `case` pattern) and the documentation drift noted above. Queued for hardening (slice 6 unless pulled earlier):
+
+- Cross-agent port race: per-agent locks plus check-then-bind allocation can give two agents the same port; readiness and reuse should verify Agent Card identity, and the receiver needs a `listen` error handler.
+- Reply correlation bound to job identity, including aborted settles, instead of latest-assistant-text at settle.
+- Timeout and cancellation semantics: queue wait counts toward the deadline, and disconnects cancel queued jobs before they run tools.
+- Partial-launch cleanup: empty pane IDs and readiness timeouts must not leave duplicate processes sharing one session ID.
+- Registry keyed by workspace and cwd, not agent name alone.
+- Stale-lock recovery (ownership/TTL metadata) and a true wall-clock lock deadline.
+- Client response validation (IDs, status, shape) and receiver error responses echoing the request ID.
+- Receiver authentication and request-body size limits; reuse should detect definition changes (model, tools, instructions).
+
 ## Out of scope for the POC
 
-- `bench launch` implementation (picker, stacked-pane spawning, lazy wake wiring). Manual POC first: install pi-a2a, open two Pi panes by hand, start servers, send tasks.
+- Slice 1 shipped the `bench launch` implementation (stacked-pane spawning, lazy wake via `delegate_agent`); the interactive picker is deferred to slice 5.
 - Model tiers, `role`, sandbox profiles, root `skills/` and `mcp/` catalogs.

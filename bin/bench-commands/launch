@@ -291,7 +291,7 @@ fi
 # Allocate a port: prefer the registered one when free, else scan upward,
 # skipping ports already registered to other agents.
 if [ -z "$port" ] || ! port_free "$port"; then
-	_used_ports=$(grep -h '^PORT=' "$state_dir"/*.env 2>/dev/null | cut -d= -f2 | sort -u)
+	_used_ports=$(grep -h '^PORT=' "$state_dir"/*.env 2>/dev/null | cut -d= -f2 | sort -u | tr '\n' ' ')
 	port=""
 	_candidate=9921
 	while [ "$_candidate" -le 9999 ]; do

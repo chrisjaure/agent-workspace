@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Read-only reviewer for workspace code and documents.
-model: opencode-go/muse-ember-1.1
+model: opencode-go/kimi-k3.1-pro
 mode: persistent
 tools: [read, grep, find, ls]
 ---

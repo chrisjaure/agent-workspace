@@ -23,6 +23,7 @@ A ──delegate_agent (HTTP SendMessage)──► B (stacked pane in A's tab, l
   - `name`: stable identifier, matches the filename. Also used as the pane name (`new-pane --name`), even if two instances of the same agent exist.
   - `description`: one-line summary for pickers and help output.
   - `model`: concrete Pi model ID per agent (for example `opencode-go/muse-ember-1.1`). Logical model tiers are deferred until a second harness exists.
+- `thinking`: optional Pi thinking level (`off|minimal|low|medium|high|xhigh`), passed as `--thinking` at launch; omit for the Pi default. Added in slice 2 as the first effort knob (see Known follow-ups).
   - `mode`: `persistent` or `ephemeral` lifecycle default (see lifecycle decisions below).
   - `tools`: explicit Pi tool allowlist per agent, enforced at launch. If omitted, Pi defaults are inherited.
   - Body: the agent's instructions, appended to the system prompt (`--append-system-prompt` semantics). Harness instructions and `AGENTS.md` discovery still apply.
@@ -94,6 +95,12 @@ Implemented in-repo: `agents/reviewer.md` (read-only demo definition), `bin/benc
 
 End-to-end verification: `bench launch` lists definitions; `bench launch reviewer --json --no-focus` spawned the reviewer pane and returned its endpoint; a second launch returned `reused: true` with the same pane; the depth refusal fired under `AGENT_DEPTH=1`; the reviewer session record's tool list was exactly `read,grep,find,ls`; and a root test session's `delegate_agent` call both reused the running reviewer and, after the reviewer was closed, spawned it fresh (resuming its `agent-reviewer` session) and returned the exact task titles. Caller-side permission approvals for the new tools remain the noted slice-4 item.
 
+## Slice 2 results (ephemeral mode, port race fix, thinking knob)
+
+`bench launch --context <id>` ensures an ephemeral instance keyed by agent + context: per-instance registry and lock (`<name>--<context>.env`), session ID `agent-<name>-<context>`, and pane label `<name>-<context>`. Persistent launches are unchanged (singleton keyed by name, context ignored). The launcher reaps ephemeral registries idle over 120s on every invocation (registry mtime; the receiver touches it on each task and heartbeats every 30s while a task runs, so active instances are never reaped), closing the pane and deleting the registry; the next launch for that context respawns on the same session ID and resumes. Port allocation now runs under a global allocation lock and reserves the port in the instance registry before spawning, readiness and reuse verify the Agent Card name matches the definition, and the receiver reports `listen` errors instead of hanging; a failed readiness check closes the pane and removes the reservation. `delegate_agent` generates a contextId (`ctx-<ts>-<rand>`) when none is supplied and passes it to the launcher as `--context`, so for ephemeral definitions each new delegation is an isolated instance and a follow-up with the returned contextId resumes it; `ensure_agent` gained an optional contextId. There is still no caller-facing mode parameter. New demo definition `agents/asker.md` (ephemeral, read-only, `thinking: low`) exercises the path and proves the new `thinking` definition field compiles to `--thinking` (session record shows `thinkingLevel: low`).
+
+End-to-end verification: two concurrent launches of different ephemeral contexts received distinct ports (9923/9924) with no collision; parallel stores of different codewords in two instances recalled correctly on follow-up (`alpha-731` vs `beta-284`); after backdating one registry past the idle window, the next launch reaped its pane and registry, and relaunching that context resumed the session and recalled its codeword; a throwaway driver pane using the real `delegate_agent` tool created an ephemeral instance whose registry name matched the returned contextId and recalled its codeword (`gamma-555`) on a follow-up call. Persistent reviewer reuse still returns `reused: true` on the same pane.
+
 ## Reversal trigger: adopt pi-a2a for full protocol support
 
 Slice 1 deliberately does not ship pi-a2a: our receiver (`pi/extensions/agent-receiver.ts`) and the `delegate_agent` tool's internal client implement only Agent Card plus sync `SendMessage`, and pi-a2a was removed from `pi/settings.json` packages (one-line revert; package files remain under `pi/npm/`). Revisit and adopt pi-a2a (keeping it out of launched agents, or vendoring it with host-session dispatch) when any of these triggers fires:
@@ -107,15 +114,15 @@ Slice 1 deliberately does not ship pi-a2a: our receiver (`pi/extensions/agent-re
 
 Fixed immediately: the registered-port skip list in `bin/bench-commands/launch` (newline-separated ports never matched the space-padded `case` pattern) and the documentation drift noted above. Queued for hardening (slice 6 unless pulled earlier):
 
-- Cross-agent port race: per-agent locks plus check-then-bind allocation can give two agents the same port; readiness and reuse should verify Agent Card identity, and the receiver needs a `listen` error handler.
+- Cross-agent port race: fixed in slice 2 (global allocation lock, reservation before spawn, Agent Card identity on readiness/reuse, receiver `listen` error handler).
 - Reply correlation bound to job identity, including aborted settles, instead of latest-assistant-text at settle.
 - Timeout and cancellation semantics: queue wait counts toward the deadline, and disconnects cancel queued jobs before they run tools.
-- Partial-launch cleanup: empty pane IDs and readiness timeouts must not leave duplicate processes sharing one session ID.
+- Partial-launch cleanup: fixed in slice 2 (empty-PANE_ID reservations are never reused, and readiness failure closes the pane and removes the registry).
 - Registry keyed by workspace and cwd, not agent name alone.
 - Stale-lock recovery (ownership/TTL metadata) and a true wall-clock lock deadline.
 - Client response validation (IDs, status, shape) and receiver error responses echoing the request ID.
 - Receiver authentication and request-body size limits; reuse should detect definition changes (model, tools, instructions).
-- Effort and turn budgets per agent/job. Evidence: the first real reviewer delegation (review of commit `39fdc83`, prompted by a plan to replace the pi-advisor plugin with this primitive) ran 17 assistant turns and 57 tool calls (81 messages, 615,889 tokens, $0.51) where the advisor spends one turn. Definitions need an effort knob (for example a `thinking` level passed at launch) and/or a receiver-enforced per-job turn/tool budget; task-prompt scoping alone did not bound it.
+- Effort and turn budgets per agent/job. Evidence: the first real reviewer delegation (review of commit `39fdc83`, prompted by a plan to replace the pi-advisor plugin with this primitive) ran 17 assistant turns and 57 tool calls (81 messages, 615,889 tokens, $0.51) where the advisor spends one turn. Slice 2 added the definition-level `thinking` knob; a receiver-enforced per-job turn/tool budget is still queued, since task-prompt scoping alone did not bound it.
 - Per-agent permission pre-approval for declared tools. Evidence: the read-only reviewer still prompted for tool approvals in its pane (for example `find`), because the workspace permission config defaults unlisted tools to `ask` and the launcher does not compile the definition's declared `tools` into an allow entry. A definition's declared tools should run unattended within that agent's pane (slice 4 policy work), instead of requiring a human watching the pane to approve routine read-only calls.
 
 ## Out of scope for the POC

@@ -7,6 +7,7 @@
 // This extension auto-loads in every session but stays inert unless the
 // launcher set AGENT_A2A_PORT (owning allocation; caller environment from a
 // calling agent is never trusted for the port).
+import { utimesSync } from "node:fs";
 import { createServer } from "node:http";
 
 export default function (pi: any) {
@@ -14,6 +15,16 @@ export default function (pi: any) {
 	if (!port) return;
 	const name = process.env.AGENT_NAME || "agent";
 	const description = process.env.AGENT_DESCRIPTION || "";
+	// Launcher registry file for ephemeral instances: touched on each task
+	// (and heartbeat while a task runs) so the launcher's lazy reap only
+	// closes panes that are genuinely idle.
+	const lastSeenFile = process.env.AGENT_LAST_SEEN_FILE || "";
+	const touchLastSeen = () => {
+		if (!lastSeenFile) return;
+		try {
+			utimesSync(lastSeenFile, new Date(), new Date());
+		} catch {}
+	};
 	let ctxRef: any = null;
 	let server: any = null;
 	let settledResolve: (() => void) | null = null;
@@ -80,17 +91,24 @@ export default function (pi: any) {
 				}
 				ctx.ui.notify(`${name}: task received via HTTP :${port}`, "info");
 				const run = async (): Promise<string> => {
-					const settled = new Promise<void>((r) => {
-						settledResolve = r;
-					});
-					pi.sendUserMessage(text, { deliverAs: "followUp" });
-					await Promise.race([
-						settled,
-						new Promise((_, rej) =>
-							setTimeout(() => rej(new Error("timeout waiting for settled")), 240_000),
-						),
-					]);
-					return lastAssistantText(ctxRef);
+					touchLastSeen();
+					const heartbeat = setInterval(touchLastSeen, 30_000);
+					try {
+						const settled = new Promise<void>((r) => {
+							settledResolve = r;
+						});
+						pi.sendUserMessage(text, { deliverAs: "followUp" });
+						await Promise.race([
+							settled,
+							new Promise((_, rej) =>
+								setTimeout(() => rej(new Error("timeout waiting for settled")), 240_000),
+							),
+						]);
+						return lastAssistantText(ctxRef);
+					} finally {
+						clearInterval(heartbeat);
+						touchLastSeen();
+					}
 				};
 				const queued = chain.then(run, run);
 				chain = queued.then(
@@ -118,7 +136,22 @@ export default function (pi: any) {
 				});
 			}
 		});
-		await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+		try {
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(port, "127.0.0.1", resolve);
+			});
+		} catch (err: any) {
+			ctx.ui.notify(
+				`${name}: receiver failed to listen on 127.0.0.1:${port}: ${err?.message || err}`,
+				"error",
+			);
+			console.error(`${name}: receiver listen failed on :${port}`, err);
+			return;
+		}
+		server.on("error", (err: any) => {
+			console.error(`${name}: receiver error`, err);
+		});
 		ctx.ui.notify(`${name}: agent receiver listening on 127.0.0.1:${port}`, "info");
 	});
 

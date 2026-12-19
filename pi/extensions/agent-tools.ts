@@ -41,12 +41,16 @@ function listAgents(): string {
 	return "(no agent definitions found)";
 }
 
-async function ensure(name: string): Promise<any> {
-	const { stdout } = await execFileAsync(
-		benchPath(),
-		["launch", name, "--json", "--no-focus"],
-		{ timeout: 120_000, cwd: process.cwd(), env: process.env },
-	);
+async function ensure(name: string, contextId?: string): Promise<any> {
+	const args = ["launch", name, "--json", "--no-focus"];
+	// The context identifies the ephemeral instance to ensure/resume;
+	// persistent definitions ignore it (singleton keyed by name).
+	if (contextId) args.push("--context", contextId);
+	const { stdout } = await execFileAsync(benchPath(), args, {
+		timeout: 120_000,
+		cwd: process.cwd(),
+		env: process.env,
+	});
 	const lines = stdout.trim().split("\n").filter(Boolean);
 	return JSON.parse(lines[lines.length - 1]);
 }
@@ -103,14 +107,24 @@ export default function (pi: any) {
 	pi.registerTool({
 		name: "ensure_agent",
 		label: "Ensure Agent",
-		description: `Ensure a named agent is running in a visible stacked pane (spawning it via the launcher if needed) and return its endpoint and mode.\nAvailable agents:\n${catalog}`,
+		description: `Ensure a named agent is running in a visible stacked pane (spawning it via the launcher if needed) and return its endpoint, mode, and context. For ephemeral agents, pass contextId from a previous delegate_agent reply to resume that instance; omit it to start a new one.\nAvailable agents:\n${catalog}`,
 		parameters: {
 			type: "object",
-			properties: { name: { type: "string", description: "Agent name" } },
+			properties: {
+				name: { type: "string", description: "Agent name" },
+				contextId: {
+					type: "string",
+					description:
+						"Optional contextId for ephemeral agents: resume that instance instead of starting a new one",
+				},
+			},
 			required: ["name"],
 		},
 		async execute(_id: any, params: any) {
-			const info = await ensure(String(params.name));
+			const info = await ensure(
+				String(params.name),
+				params.contextId ? String(params.contextId) : undefined,
+			);
 			return { content: [{ type: "text", text: JSON.stringify(info) }], details: info };
 		},
 	});
@@ -118,7 +132,7 @@ export default function (pi: any) {
 	pi.registerTool({
 		name: "delegate_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named agent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for workspace agents.\nAvailable agents:\n${catalog}`,
+		description: `Delegate a task to a named agent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for workspace agents. For ephemeral-mode agents each new contextId is an isolated instance (parallel-safe); pass a previous contextId to continue that conversation.\nAvailable agents:\n${catalog}`,
 		parameters: {
 			type: "object",
 			properties: {
@@ -133,8 +147,10 @@ export default function (pi: any) {
 			required: ["name", "task"],
 		},
 		async execute(_id: any, params: any) {
-			const info = await ensure(String(params.name));
-			const contextId = params.contextId ? String(params.contextId) : `ctx-${Date.now()}`;
+			const contextId = params.contextId
+				? String(params.contextId)
+				: `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+			const info = await ensure(String(params.name), contextId);
 			const reply = await sendMessage(info.endpoint, String(params.task), contextId);
 			const out = { reply, contextId, endpoint: info.endpoint, mode: info.mode };
 			return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };

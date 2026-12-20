@@ -1,23 +1,35 @@
 // Agent tool for root (depth-0) agents: delegate_agent. It goes through
-// the workspace launcher (`bench launch`): ensure the target is
-// running, deliver
-// the task over A2A HTTP, return the reply plus a context handle. There is
-// deliberately no mode parameter: every delegation is a context-addressed
-// instance (fresh unless the caller threads a previous contextId). Spawning for
-// human visibility/interjection is `bench launch` itself, not a model tool:
-// an endpoint without the instance token is not callable, so a standalone
-// ensure tool would be a dead end for models.
+// the workspace launcher (`bench launch`): ensure the target is running,
+// deliver the task over A2A HTTP (async dispatch + getTask polling via
+// @a2a-js/sdk), return the reply plus a context handle. Caller abort
+// (Ctrl+C in the root session) or the overall deadline issues a
+// best-effort cancelTask with a fresh signal, so the subagent turn
+// actually stops instead of being orphaned. There is deliberately no
+// mode parameter: every delegation is a context-addressed instance
+// (fresh unless the caller threads a previous contextId). Spawning for
+// human visibility/interjection is `bench launch` itself, not a model
+// tool: an endpoint without the instance token is not callable, so a
+// standalone ensure tool would be a dead end for models.
 //
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { request } from "node:http";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+	createSubagentClient,
+	isTerminalTaskState,
+	replyText,
+	taskFailure,
+	userTextMessage,
+	TaskState,
+	type Client,
+	type Task,
+} from "./lib/subagent/client.ts";
 
 type DelegateErrorKind =
 	| "aborted"
@@ -59,15 +71,6 @@ function retryableFor(kind: DelegateErrorKind): boolean {
 
 function errMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
-}
-
-function kindForHttp(status: number, rpcCode: unknown): DelegateErrorKind {
-	if (rpcCode === -32002 || status === 429) return "budget_exceeded";
-	if (rpcCode === -32000 || status === 504) return "timeout";
-	if (rpcCode === -32001 || status === 499) return "aborted";
-	if (rpcCode === -32004 || status === 401) return "unauthorized";
-	if (rpcCode === -32003 || status === 502) return "empty_reply";
-	return "agent_error";
 }
 
 interface DelegateDetails {
@@ -184,171 +187,225 @@ async function ensure(name: string, contextId?: string, signal?: AbortSignal): P
 	return info;
 }
 
-function sendMessage(
+// --- A2A delegation client ---
+//
+// Async flow: sendMessage(returnImmediately) acknowledges with a working
+// task; getTask polls until a terminal state. One monotonic deadline
+// (overall, env-overridable only so tests can exercise it without waiting
+// 260s) covers card fetch, dispatch, and polling. Caller abort and
+// deadline both issue a best-effort cancelTask under a fresh short signal:
+// the SDK handler blocks cancelTask until the task is terminal, so it is
+// raced with a timeout and never allowed to hold the result hostage; the
+// receiver stops the subagent turn server-side regardless.
+const POLL_INTERVAL_MS = 200;
+const CANCEL_TIMEOUT_MS = 5_000;
+
+interface SdkErrorShape {
+	reason?: unknown;
+	envelopeCode?: unknown;
+	status?: unknown;
+	cause?: { code?: unknown; message?: unknown };
+}
+
+function classifyDelegateError(
+	err: unknown,
 	endpoint: string,
+	callerSignal: AbortSignal | undefined,
+	deadlineAt: number,
+	timeoutError: () => DelegateError,
+): DelegateError {
+	const name = err instanceof Error ? err.name : "";
+	if (callerSignal?.aborted) return new DelegateError("aborted", abortError().message);
+	if (performance.now() >= deadlineAt || name === "TimeoutError") return timeoutError();
+	if (name === "AbortError") return new DelegateError("aborted", abortError().message);
+	const msg = errMessage(err);
+	const rec = err as SdkErrorShape | null;
+	const causeText = `${msg} ${String(rec?.cause?.code ?? "")} ${String(rec?.cause?.message ?? "")}`;
+	if (rec?.envelopeCode === -32004 || rec?.status === 401 || /unauthorized/i.test(msg)) {
+		return new DelegateError("unauthorized", `agent '${endpoint}' returned unauthorized: ${msg}`);
+	}
+	if (rec?.reason === "TASK_NOT_FOUND" || /task not found/i.test(msg)) {
+		return new DelegateError(
+			"agent_error",
+			`subagent task not found (receiver may have restarted): ${msg}`,
+		);
+	}
+	if (rec?.cause?.code === "ECONNREFUSED" || /ECONNREFUSED|connection refused/i.test(causeText)) {
+		return new DelegateError(
+			"transport_error",
+			`connection refused (endpoint unreachable; retry re-ensures the instance): ${msg}`,
+		);
+	}
+	return new DelegateError("agent_error", msg);
+}
+
+/** Signal that fires on caller abort or at the overall deadline, whichever first. */
+function delegateSignal(callerSignal: AbortSignal | undefined, deadlineAt: number): AbortSignal {
+	const remaining = Math.max(0, Math.ceil(deadlineAt - performance.now()));
+	const timeout = AbortSignal.timeout(remaining);
+	return callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+}
+
+async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
+	try {
+		await client.cancelTask(
+			{ id: taskId, tenant: "", metadata: {} },
+			{ signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) },
+		);
+	} catch {
+		// Best effort only: the caller-abort/deadline result must not wait
+		// on a wedged receiver. The receiver-side cancel (executor hook)
+		// fires as soon as the request lands, before any handler wait.
+	}
+}
+
+function pollSleep(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) return resolve();
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+function terminalFailure(task: Task): DelegateError {
+	const state = task.status?.state;
+	const failure = taskFailure(task);
+	const detail = failure.detail ?? "agent task failed";
+	if (state === TaskState.TASK_STATE_CANCELED || failure.errorKind === "cancelled") {
+		return new DelegateError("aborted", `subagent task cancelled: ${detail}`);
+	}
+	if (state === TaskState.TASK_STATE_FAILED) {
+		switch (failure.errorKind) {
+			case "timeout":
+				return new DelegateError("timeout", detail);
+			case "budget_exceeded":
+				return new DelegateError("budget_exceeded", detail);
+			case "empty_reply":
+				return new DelegateError("empty_reply", detail);
+			case "unauthorized":
+				return new DelegateError("unauthorized", detail);
+			default:
+				return new DelegateError("agent_error", detail);
+		}
+	}
+	return new DelegateError("agent_error", `subagent task ended in state ${String(state)}: ${detail}`);
+}
+
+async function delegateViaA2a(
+	info: LaunchInfo,
 	text: string,
 	contextId: string,
-	token?: string,
-	signal?: AbortSignal,
+	callerSignal?: AbortSignal,
 ): Promise<{ reply: string; contextId: string }> {
-	if (signal?.aborted) return Promise.reject(new DelegateError("aborted", abortError().message));
-	return new Promise((resolve, reject) => {
-		const requestId = `delegate-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
-		const body = JSON.stringify({
-			jsonrpc: "2.0",
-			id: requestId,
-			method: "SendMessage",
-			params: {
-				message: { role: "ROLE_USER", parts: [{ kind: "text", text }] },
-				contextId,
-			},
+	const endpoint = info.endpoint;
+	const deadlineMs = Number(process.env.AGENT_DELEGATE_DEADLINE_MS || 260_000);
+	const deadlineAt = performance.now() + deadlineMs;
+	const timeoutError = () =>
+		new DelegateError("timeout", `delegate request timed out (overall deadline ${deadlineMs}ms)`);
+	if (callerSignal?.aborted) throw new DelegateError("aborted", abortError().message);
+
+	let client: Client;
+	try {
+		client = await createSubagentClient({
+			baseUrl: endpoint,
+			token: info.token,
+			// Card fetch has no per-call signal option, so synthesize a
+			// deadline signal when the SDK passes none. When a per-call
+			// signal exists (dispatch/poll: caller+deadline; cancel: fresh
+			// timeout), pass it through untouched: composing caller/deadline
+			// here would immediately abort the cancel-on-abort request.
+			fetchImpl: (input, init) =>
+				fetch(input, {
+					...init,
+					signal:
+						init?.signal ??
+						AbortSignal.timeout(Math.max(0, Math.ceil(deadlineAt - performance.now()))),
+				}),
 		});
-		// Caller abort destroys the socket; the receiver treats the
-		// disconnect as cancellation (queued job dropped, running job aborted).
-		// Deadline is env-overridable only so tests can exercise the
-		// trickle case without waiting 260s.
-		const deadlineMs = Number(process.env.AGENT_DELEGATE_DEADLINE_MS || 260_000);
-		let req: ReturnType<typeof request>;
-		const onAbort = () => req.destroy(abortError());
-		let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-		const cleanup = () => {
-			signal?.removeEventListener("abort", onAbort);
-			if (deadlineTimer) clearTimeout(deadlineTimer);
-		};
-		// Single settlement path: destroying the request after response
-		// headers arrive surfaces errors on the response stream, not the
-		// request, so every failure route funnels here and the abort
-		// listener is always removed exactly once.
-		let settled = false;
-		const fail = (err: unknown) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			if (err instanceof DelegateError) return reject(err);
-			if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
-				return reject(new DelegateError("aborted", abortError().message));
-			}
-			const msg = errMessage(err);
-			if (/timed out/i.test(msg)) return reject(new DelegateError("timeout", msg));
-			const code = (err as { code?: unknown } | null)?.code;
-			// Connection refused means nothing accepted the request (stale
-			// endpoint, process exited): re-running ensure() respawns it, so
-			// this is retryable. Mid-request resets stay agent_error: the job
-			// may already have run, so blind retry could duplicate it.
-			if (code === "ECONNREFUSED") {
-				return reject(new DelegateError("transport_error", `connection refused (endpoint unreachable; retry re-ensures the instance): ${msg}`));
-			}
-			reject(new DelegateError("agent_error", msg));
-		};
-		const succeed = (value: { reply: string; contextId: string }) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			resolve(value);
-		};
-		req = request(
-			endpoint,
+	} catch (err) {
+		throw classifyDelegateError(err, endpoint, callerSignal, deadlineAt, timeoutError);
+	}
+
+	let taskId: string | undefined;
+	let cancelAttempted = false;
+	const cancelOnce = async () => {
+		if (!taskId || cancelAttempted) return;
+		cancelAttempted = true;
+		await bestEffortCancel(client, taskId);
+	};
+	try {
+		const ack = await client.sendMessage(
 			{
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"Content-Length": Buffer.byteLength(body),
-					...(token ? { Authorization: `Bearer ${token}` } : {}),
+				tenant: "",
+				metadata: {},
+				message: userTextMessage(text, { contextId }),
+				configuration: {
+					returnImmediately: true,
+					acceptedOutputModes: ["text/plain"],
+					taskPushNotificationConfig: undefined,
 				},
-				timeout: deadlineMs,
 			},
-			(res) => {
-				let raw = "";
-				res.on("data", (c: Buffer) => (raw += c.toString("utf8")));
-				res.on("error", fail);
-				res.on("aborted", () =>
-					fail(
-						signal?.aborted
-							? abortError()
-							: new DelegateError("malformed_response", "delegate response aborted by peer before completion"),
-					),
-				);
-				res.on("close", () => {
-					if (!settled) fail(new DelegateError("malformed_response", "delegate response closed before completion"));
-				});
-				res.on("end", () => {
-					try {
-						let parsed: unknown;
-						try {
-							parsed = JSON.parse(raw);
-						} catch {
-							parsed = undefined;
-						}
-						const rec = asRecord(parsed);
-						const errorRec = asRecord(rec?.error);
-						const errorMessage = asString(errorRec?.message);
-						// Status decides the kind even when the body is not JSON:
-						// a plain-text 429 is still budget_exceeded, not malformed.
-						if (res.statusCode !== 200) {
-							fail(new DelegateError(kindForHttp(res.statusCode ?? 0, errorRec?.code), `agent '${endpoint}' returned HTTP ${res.statusCode}: ${errorMessage ?? raw.slice(0, 200)}`));
-							return;
-						}
-						if (parsed === undefined) {
-							fail(new DelegateError("malformed_response", `bad response: ${raw.slice(0, 200)}`));
-							return;
-						}
-						if (rec?.error) {
-							fail(new DelegateError(kindForHttp(res.statusCode ?? 0, errorRec?.code), errorMessage ?? JSON.stringify(rec.error)));
-							return;
-						}
-						if (rec?.id !== requestId) {
-							fail(new DelegateError("malformed_response", `response id mismatch: sent '${requestId}', got '${String(rec?.id)}' (reply may belong to another job)`));
-							return;
-						}
-						if (rec?.jsonrpc !== "2.0") {
-							fail(new DelegateError("malformed_response", `malformed response (jsonrpc field missing or not 2.0): ${raw.slice(0, 200)}`));
-							return;
-						}
-						const resultRec = asRecord(rec?.result);
-						const message = asRecord(resultRec?.message);
-						const role = asString(message?.role);
-						if (role && role !== "ROLE_AGENT") {
-							fail(new DelegateError("malformed_response", `malformed response (unexpected message role '${role}')`));
-							return;
-						}
-						const serverContextId = asString(resultRec?.contextId);
-						if (serverContextId !== contextId) {
-							fail(new DelegateError("malformed_response", `contextId mismatch: sent '${contextId}', got '${String(serverContextId)}'`));
-							return;
-						}
-						const parts = message?.parts;
-						if (!Array.isArray(parts)) {
-							fail(new DelegateError("malformed_response", `malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
-							return;
-						}
-						const reply = parts.map((p: unknown) => asString(asRecord(p)?.text) ?? "").filter(Boolean).join("\n");
-						if (!reply) {
-							fail(new DelegateError("empty_reply", "agent returned an empty reply"));
-							return;
-						}
-						succeed({ reply, contextId: serverContextId });
-					} catch {
-						fail(new DelegateError("malformed_response", `bad response: ${raw.slice(0, 200)}`));
-					}
-				});
-			},
+			{ signal: delegateSignal(callerSignal, deadlineAt) },
 		);
-		// Overall deadline, independent of socket inactivity: a peer
-		// trickling response bytes must not hold the promise indefinitely.
-		// Destroy the request (not just fail the promise) so the socket
-		// and the peer's job actually end; a retry must not overlap a
-		// still-running original.
-		deadlineTimer = setTimeout(() => {
-			req.destroy(
-				new DelegateError("timeout", `delegate request timed out (overall deadline ${deadlineMs}ms)`),
+		if (!("id" in ack)) {
+			// A server that answers with a bare message instead of a task.
+			const reply = replyText(ack);
+			if (!reply) throw new DelegateError("empty_reply", "agent returned an empty reply");
+			return { reply, contextId: ack.contextId || contextId };
+		}
+		taskId = ack.id;
+		if (ack.contextId && ack.contextId !== contextId) {
+			await cancelOnce();
+			throw new DelegateError(
+				"malformed_response",
+				`contextId mismatch: sent '${contextId}', got '${ack.contextId}'`,
 			);
-		}, deadlineMs);
-		deadlineTimer.unref?.();
-		signal?.addEventListener("abort", onAbort, { once: true });
-		req.on("timeout", () => req.destroy(new Error("delegate request timed out")));
-		req.on("error", fail);
-		req.end(body);
-	});
+		}
+		let task: Task = ack;
+		let state = task.status?.state;
+		while (state === undefined || !isTerminalTaskState(state)) {
+			if (callerSignal?.aborted) {
+				await cancelOnce();
+				throw new DelegateError("aborted", abortError().message);
+			}
+			if (performance.now() >= deadlineAt) {
+				await cancelOnce();
+				throw timeoutError();
+			}
+			await pollSleep(POLL_INTERVAL_MS, callerSignal);
+			if (callerSignal?.aborted || performance.now() >= deadlineAt) continue;
+			task = await client.getTask(
+				{ id: taskId, tenant: "" },
+				{ signal: delegateSignal(callerSignal, deadlineAt) },
+			);
+			state = task.status?.state;
+		}
+		if (task.contextId && task.contextId !== contextId) {
+			throw new DelegateError(
+				"malformed_response",
+				`contextId mismatch: sent '${contextId}', got '${task.contextId}'`,
+			);
+		}
+		if (state === TaskState.TASK_STATE_COMPLETED) {
+			const reply = replyText(task);
+			if (!reply) throw new DelegateError("empty_reply", "agent returned an empty reply");
+			return { reply, contextId: task.contextId };
+		}
+		throw terminalFailure(task);
+	} catch (err) {
+		if (err instanceof DelegateError) throw err;
+		if (taskId && (callerSignal?.aborted || performance.now() >= deadlineAt)) {
+			await cancelOnce();
+		}
+		throw classifyDelegateError(err, endpoint, callerSignal, deadlineAt, timeoutError);
+	}
 }
 
 export default function (pi: ExtensionAPI) {
@@ -375,11 +432,10 @@ export default function (pi: ExtensionAPI) {
 			try {
 				const info = await ensure(params.name, contextId, signal);
 				endpoint = info.endpoint;
-				const { reply, contextId: serverContextId } = await sendMessage(
-					info.endpoint,
+				const { reply, contextId: serverContextId } = await delegateViaA2a(
+					info,
 					params.task,
 					contextId,
-					info.token,
 					signal,
 				);
 				const out = { reply, contextId: serverContextId, endpoint: info.endpoint };

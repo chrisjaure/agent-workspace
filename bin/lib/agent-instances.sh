@@ -64,15 +64,52 @@ surface_pane_exists() {
 }
 
 # surface_open_stacked <name> <cwd> <cmd...>: prints the new pane id.
+# Zellij stacks a new pane onto the focused pane's group, so the Zellij
+# branch first focuses the topmost visible terminal pane in the current
+# tab (the large upper pane in the workspace layouts) and stacks there
+# regardless of which pane had focus at launch time. Focus after spawn is
+# left to the caller: Zellij focuses the new pane, and launch's --no-focus
+# path restores the caller's pane. On spawn failure the previously focused
+# pane is restored.
 surface_open_stacked() {
 	_surface_name=$1
 	_surface_cwd=$2
 	shift 2
 	if [ -n "${SURFACE_BIN:-}" ]; then
 		"$SURFACE_BIN" open-stacked "$_surface_name" "$_surface_cwd" "$@"
-	else
-		zellij action new-pane --stacked --name "$_surface_name" --cwd "$_surface_cwd" -- "$@"
+		return $?
 	fi
+	_surface_focus_state=$(zellij action list-panes --json 2>/dev/null | awk '
+		/^  \{$/ { id=""; plugin=1; floating=1; suppressed=1; focused=0; y=0; rows=0; next }
+		/^    "id":/ { v=$2; sub(/,/, "", v); id=v; next }
+		/^    "is_plugin":/ { plugin=($2 ~ /true/) ? 1 : 0; next }
+		/^    "is_floating":/ { floating=($2 ~ /true/) ? 1 : 0; next }
+		/^    "is_suppressed":/ { suppressed=($2 ~ /true/) ? 1 : 0; next }
+		/^    "is_focused":/ { focused=($2 ~ /true/) ? 1 : 0; next }
+		/^    "pane_y":/ { v=$2; sub(/,/, "", v); y=v; next }
+		/^    "pane_rows":/ { v=$2; sub(/,/, "", v); rows=v; next }
+		/^  \},?$/ {
+			if (id != "" && !plugin) {
+				if (focused) focus_id=id;
+				if (!floating && !suppressed && (best_id == "" || y < best_y || (y == best_y && rows > best_rows))) {
+					best_id=id; best_y=y; best_rows=rows;
+				}
+			}
+		}
+		END { print focus_id, best_id }
+	')
+	_surface_prev_focus=$(printf '%s\n' "$_surface_focus_state" | awk '{print $1}')
+	_surface_target=$(printf '%s\n' "$_surface_focus_state" | awk '{print $2}')
+	if [ -n "$_surface_target" ] && [ "$_surface_target" != "$_surface_prev_focus" ]; then
+		zellij action focus-pane-id "terminal_$_surface_target" >/dev/null 2>&1 || true
+	fi
+	_surface_out=$(zellij action new-pane --stacked --name "$_surface_name" --cwd "$_surface_cwd" -- "$@")
+	_surface_status=$?
+	if [ "$_surface_status" -ne 0 ] && [ -n "$_surface_prev_focus" ]; then
+		zellij action focus-pane-id "terminal_$_surface_prev_focus" >/dev/null 2>&1 || true
+	fi
+	printf '%s\n' "$_surface_out"
+	return "$_surface_status"
 }
 
 agent_state_dir() {

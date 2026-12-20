@@ -149,7 +149,10 @@ Slice 1 deliberately does not ship pi-a2a: our receiver (`pi/extensions/agent-re
 
 ## Known follow-ups
 
-- Effort calibration: `thinking` (slice 2) and the per-job `max_turns` budget (slice 6) exist, but no defaults are calibrated yet. Evidence: the first real reviewer delegation ran 17 assistant turns and 57 tool calls (615,889 tokens, $0.51) where the advisor spends one turn. Tool calls within a single turn are not separately counted; the budget bounds assistant rounds.
+- Effort calibration: `thinking` (slice 2) and the per-job `max_turns` budget (slice 6) exist, but no defaults are calibrated yet and neither shipped definition sets `max_turns`, so the unbounded-effort failure mode is still possible by default. Evidence: the first real reviewer delegation ran 17 assistant turns and 57 tool calls (615,889 tokens, $0.51) where the advisor spends one turn. Tool calls within a single turn are not separately counted; the budget bounds assistant rounds.
+- `delegate_agent` is sync and blocking: the caller idles up to the 260s request timeout. Adequate for review-sized tasks; parallelism works only by firing concurrent calls at ephemeral contexts. Revisit if dogfooding shows sync waits hurting (async job handle plus a wait/poll step).
+- `delegate_agent` context plumbing is manual: the model copies `contextId` between calls, and a wrong ID silently continues the wrong conversation. Consider named conversation handles resolved by the tool, or validating the ID against stored instances.
+- `delegate_agent` errors are opaque: HTTP 429 (budget), 401, timeout, and empty reply all surface as plain tool exceptions with no retryable/respawn/fatal signal; the model may retry blindly. Return a structured error kind in the result.
 - MCP server-level isolation: scoped `mcp:` filters callable tools only. Unselected servers still connect and appear in the prompt's MCP/codemode section, and the shared MCP resource tools (`list_mcp_resources` etc.) are not scoped per server. True isolation needs a materialized per-instance agent dir with a scoped `mcp.json` (see slice 3 results).
 
 ## Out of scope for the POC

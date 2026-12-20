@@ -29,7 +29,7 @@ A candidate persona should pass all of these before you write a definition. They
 4. **Non-duplication:** the rules are not already stated in the global `AGENTS.md` or the target repository's `AGENTS.md`. A "docs writer" persona for this workspace failed here: its style rules already live in those files.
 5. **Delegation fit:** tasks are scoped, the result can be checked without watching every step, and parallel or unattended execution is welcome. Work you co-design interactively in the main session is that session's job, not a persona's.
 
-The existing definitions show the two portable shapes: [`reviewer`](../../agents/reviewer.md) is persistent and read-only for code and document review; [`asker`](../../agents/asker.md) is ephemeral, read-only, and low-thinking for short lookups.
+The existing definitions show the portable shapes: [`reviewer`](../../agents/reviewer.md) is persistent and read-only for code and document review; [`architect`](../../agents/architect.md) is ephemeral, read-only, and high-thinking, judging direction against whichever repository it is launched in.
 
 ## Create the definition
 

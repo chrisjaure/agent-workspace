@@ -142,7 +142,6 @@ const ENV_KEYS = [
 	"AGENT_DESCRIPTION",
 	"AGENT_TOKEN",
 	"AGENT_JOB_TIMEOUT_MS",
-	"AGENT_ABORT_GRACE_MS",
 	"AGENT_MAX_TURNS",
 	"AGENT_TOOLS",
 ] as const;
@@ -385,21 +384,26 @@ describe("agent-receiver: timeout", () => {
 				AGENT_NAME: "slow",
 				AGENT_TOKEN: TOKEN,
 				AGENT_JOB_TIMEOUT_MS: "300",
-				AGENT_ABORT_GRACE_MS: "1000",
 			},
-			{ silent: true },
+			// Silent until aborted; the abort wind-down settles the turn
+			// (the receiver now waits for that real settle after aborting).
+			{ silent: true, abortSettleDelayMs: 50, abortReply: "never answers" },
 		);
 		try {
 			const res = await post(h.base, sendBody("never answers"), TOKEN);
 			assert.equal(res.status, 504);
 			assert.ok(h.host.aborts >= 1, "timeout abort reached the host context");
-			// The timed-out job settles late; the next job must still get its
-			// own reply, not "late reply".
+			// A stray late settle arriving while the next job is in flight
+			// must not steal it: the next job still gets its own reply.
+			Object.assign(h.host.behavior, {
+				silent: false,
+				replyDelayMs: 200,
+				abortSettleDelayMs: undefined,
+			});
+			const next = post(h.base, sendBody("answers now"), TOKEN);
+			await waitFor(() => h.host.sent.includes("answers now"));
 			h.host.lateSettle();
-			h.host.behavior.silent = false;
-			h.host.behavior.replyDelayMs = 10;
-			const next = await post(h.base, sendBody("answers now"), TOKEN);
-			assert.equal(await replyOf(next), "reply:answers now");
+			assert.equal(await replyOf(await next), "reply:answers now");
 		} finally {
 			await h.stop();
 		}
@@ -415,7 +419,6 @@ describe("agent-receiver: settle-after-abort race", () => {
 				AGENT_NAME: "racey",
 				AGENT_TOKEN: TOKEN,
 				AGENT_JOB_TIMEOUT_MS: "5000",
-				AGENT_ABORT_GRACE_MS: "2000",
 				AGENT_MAX_TURNS: "2",
 			},
 			{ silent: true },
@@ -458,6 +461,47 @@ describe("agent-receiver: settle-after-abort race", () => {
 		}
 	});
 
+	test("budget-aborted job holds the queue until its turn settles", async () => {
+		const port = await freePort();
+		const h = await startReceiver(
+			{
+				AGENT_A2A_PORT: String(port),
+				AGENT_NAME: "racey3",
+				AGENT_TOKEN: TOKEN,
+				AGENT_JOB_TIMEOUT_MS: "5000",
+				AGENT_MAX_TURNS: "2",
+			},
+			{ silent: true, abortSettleDelayMs: 250, turnEndsOnAbort: 0, abortReply: "budget partial" },
+		);
+		try {
+			const first = post(h.base, sendBody("first budget task"), TOKEN);
+			await waitFor(() => h.host.sent.includes("first budget task"));
+			const second = post(h.base, sendBody("second clean task"), TOKEN);
+			await waitFor(() => h.host.notices.filter((n) => n.includes("task received")).length >= 2);
+			// Trip the budget: the receiver aborts, but the turn only
+			// settles ~250ms later; the queued job must wait for that.
+			h.host.emit("turn_end");
+			h.host.emit("turn_end");
+			await new Promise((r) => setTimeout(r, 100));
+			assert.ok(
+				!h.host.sent.includes("second clean task"),
+				"queued job dispatched before the budget-aborted turn settled",
+			);
+			Object.assign(h.host.behavior, {
+				silent: false,
+				replyDelayMs: 10,
+				abortSettleDelayMs: undefined,
+			});
+			const firstRes = await first;
+			assert.equal(firstRes.status, 429);
+			const secondRes = await second;
+			assert.equal(secondRes.status, 200);
+			assert.equal(await replyOf(secondRes), "reply:second clean task");
+		} finally {
+			await h.stop();
+		}
+	});
+
 	test("timeout-aborted job settles before a later job dispatches", async () => {
 		const port = await freePort();
 		const h = await startReceiver(
@@ -466,7 +510,6 @@ describe("agent-receiver: settle-after-abort race", () => {
 				AGENT_NAME: "racey2",
 				AGENT_TOKEN: TOKEN,
 				AGENT_JOB_TIMEOUT_MS: "300",
-				AGENT_ABORT_GRACE_MS: "2000",
 			},
 			{
 				silent: true,

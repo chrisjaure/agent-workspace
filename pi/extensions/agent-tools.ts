@@ -41,6 +41,18 @@ class DelegateError extends Error {
 	}
 }
 
+// Deterministic launcher failures (definition/argument validation in
+// bin/bench-commands/launch): retrying the same launch cannot succeed,
+// so these are not retryable. Patterns mirror the launcher's validation
+// messages; anything else (lock waits, readiness, spawn failures) stays
+// retryable by default.
+const PERMANENT_LAUNCHER_FAILURE =
+	/--mode was removed|--context needs a value|invalid --context|--context is too long|--context <id> is required|unknown option|unexpected argument|invalid agent name|an agent name is required|subagents cannot launch|AGENT_WORKSPACE_DIR is not set|no agent definition at agents\/|does not match filename|has no model|removed mode field|invalid thinking level|invalid max_turns|names unknown skill|declares mcp servers but .* is missing|cannot parse|names unknown MCP server/;
+
+function permanentLauncherFailure(text: string): boolean {
+	return PERMANENT_LAUNCHER_FAILURE.test(text);
+}
+
 function retryableFor(kind: DelegateErrorKind): boolean {
 	return kind === "budget_exceeded" || kind === "timeout" || kind === "empty_reply" || kind === "launcher_error" || kind === "transport_error";
 }
@@ -131,8 +143,17 @@ async function ensure(name: string, contextId?: string, signal?: AbortSignal): P
 			throw new DelegateError("aborted", "delegate_agent aborted (caller cancelled)");
 		}
 		const msg = errMessage(err);
-		if (/timed out/i.test(msg)) throw new DelegateError("timeout", msg);
-		throw new DelegateError("launcher_error", `launcher failed for agent '${name}': ${msg}`);
+		// A killed child means the exec timeout fired, with or without
+		// "timed out" text in the message.
+		if ((err as { killed?: unknown } | null)?.killed || /timed out/i.test(msg)) {
+			throw new DelegateError("timeout", msg);
+		}
+		const stderr = asString((err as { stderr?: unknown } | null)?.stderr) ?? "";
+		throw new DelegateError(
+			"launcher_error",
+			`launcher failed for agent '${name}': ${msg}`,
+			permanentLauncherFailure(`${msg}\n${stderr}`) ? false : undefined,
+		);
 	}
 	const lines = stdout.trim().split("\n").filter(Boolean);
 	let parsed: unknown;
@@ -184,6 +205,9 @@ function sendMessage(
 		});
 		// Caller abort destroys the socket; the receiver treats the
 		// disconnect as cancellation (queued job dropped, running job aborted).
+		// Deadline is env-overridable only so tests can exercise the
+		// trickle case without waiting 260s.
+		const deadlineMs = Number(process.env.AGENT_DELEGATE_DEADLINE_MS || 260_000);
 		let req: ReturnType<typeof request>;
 		const onAbort = () => req.destroy(abortError());
 		let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -231,7 +255,7 @@ function sendMessage(
 					"Content-Length": Buffer.byteLength(body),
 					...(token ? { Authorization: `Bearer ${token}` } : {}),
 				},
-				timeout: 260_000,
+				timeout: deadlineMs,
 			},
 			(res) => {
 				let raw = "";
@@ -311,10 +335,14 @@ function sendMessage(
 		);
 		// Overall deadline, independent of socket inactivity: a peer
 		// trickling response bytes must not hold the promise indefinitely.
-		deadlineTimer = setTimeout(
-			() => fail(new DelegateError("timeout", "delegate request timed out (overall deadline 260s)")),
-			260_000,
-		);
+		// Destroy the request (not just fail the promise) so the socket
+		// and the peer's job actually end; a retry must not overlap a
+		// still-running original.
+		deadlineTimer = setTimeout(() => {
+			req.destroy(
+				new DelegateError("timeout", `delegate request timed out (overall deadline ${deadlineMs}ms)`),
+			);
+		}, deadlineMs);
 		deadlineTimer.unref?.();
 		signal?.addEventListener("abort", onAbort, { once: true });
 		req.on("timeout", () => req.destroy(new Error("delegate request timed out")));

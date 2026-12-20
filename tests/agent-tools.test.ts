@@ -30,6 +30,7 @@ fs.appendFileSync(path.join(dir, "bench.argv.log"), process.argv.slice(2).join("
 const scenario = JSON.parse(fs.readFileSync(path.join(dir, "scenario.json"), "utf8"));
 if (scenario.garbage) { console.log("hello not json"); process.exit(0); }
 if (scenario.execFail) { console.error("spawn boom"); process.exit(3); }
+if (scenario.execFailText) { console.error(scenario.execFailText); process.exit(3); }
 console.log(JSON.stringify({
 	name: scenario.name,
 	endpoint: scenario.endpoint,
@@ -40,7 +41,7 @@ console.log(JSON.stringify({
 );
 chmodSync(path.join(tmp, "bin", "bench"), 0o755);
 
-type StubMode = "ok" | "http401" | "idMismatch" | "ctxMismatch" | "badJsonrpc" | "emptyReply" | "hang" | "streamHang" | "budget" | "timeout" | "plain429" | "truncate";
+type StubMode = "ok" | "http401" | "idMismatch" | "ctxMismatch" | "badJsonrpc" | "emptyReply" | "hang" | "streamHang" | "budget" | "timeout" | "plain429" | "truncate" | "trickle";
 let stubMode: StubMode = "ok";
 let httpHits = 0;
 let lastAuth = "";
@@ -79,6 +80,15 @@ const server: Server = createServer((req, res) => {
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.write('{"partial"');
 			setTimeout(() => res.socket?.destroy(), 20); // peer aborts mid-body
+			return;
+		}
+		if (stubMode === "trickle") {
+			res.writeHead(200, { "Content-Type": "application/json" });
+			const timer = setInterval(() => res.write("x"), 15); // bytes keep arriving
+			res.on("close", () => {
+				hangClosed = true;
+				clearInterval(timer);
+			});
 			return;
 		}
 		if (stubMode === "streamHang") {
@@ -125,6 +135,7 @@ interface Scenario {
 	token?: string;
 	garbage?: boolean;
 	execFail?: boolean;
+	execFailText?: string;
 }
 function setScenario(over: Partial<Scenario> = {}) {
 	const scenario: Scenario = {
@@ -231,6 +242,17 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		setScenario();
 	});
 
+	test("permanent launcher validation failure returns launcher_error (not retryable)", async () => {
+		setScenario({
+			execFailText: "launch: invalid max_turns 0 in definition tester (positive integer, at most 999999)",
+		});
+		const before = httpHits;
+		const out = expectErrorKind(await tool.execute("t4b2", { name: "tester", task: "x" }), "launcher_error", false);
+		assert.match(out.error.message, /invalid max_turns 0/);
+		assert.equal(httpHits, before);
+		setScenario();
+	});
+
 	test("connection refused returns transport_error (retryable via re-ensure)", async () => {
 		setScenario({ endpoint: "http://127.0.0.1:1" });
 		const out = expectErrorKind(await tool.execute("t4c", { name: "tester", task: "x" }), "transport_error", true);
@@ -332,6 +354,23 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
 		assert.ok(hangClosed, "server saw the client disconnect");
 		stubMode = "ok";
+	});
+
+	test("overall deadline destroys a trickling response and returns timeout", async () => {
+		stubMode = "trickle";
+		hangClosed = false;
+		process.env.AGENT_DELEGATE_DEADLINE_MS = "250";
+		try {
+			const startedAt = Date.now();
+			const out = expectErrorKind(await tool.execute("t14", { name: "tester", task: "slow trickle" }), "timeout", true);
+			assert.match(out.error.message, /overall deadline/);
+			assert.ok(Date.now() - startedAt < 5000, "deadline fired promptly despite arriving bytes");
+			for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
+			assert.ok(hangClosed, "server saw the client destroy the trickling socket");
+		} finally {
+			delete process.env.AGENT_DELEGATE_DEADLINE_MS;
+			stubMode = "ok";
+		}
 	});
 
 	test("already-aborted signal returns aborted before any HTTP call", async () => {

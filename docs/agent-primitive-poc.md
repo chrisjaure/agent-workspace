@@ -147,21 +147,10 @@ Slice 1 deliberately does not ship pi-a2a: our receiver (`pi/extensions/agent-re
 - Interop failure in either direction (our client against a stock pi-a2a server is untested; stock client against our receiver is proven only for sync `SendMessage`).
 - Our receiver/client grow a second hand-written copy of a feature pi-a2a already provides (the signal to stop maintaining the subset).
 
-## Known follow-ups (from reviewer review of slice 1)
+## Known follow-ups
 
-Fixed immediately: the registered-port skip list in `bin/bench-commands/launch` (newline-separated ports never matched the space-padded `case` pattern) and the documentation drift noted above. Queued for hardening (slice 6 unless pulled earlier):
-
-- Cross-agent port race: fixed in slice 2 (global allocation lock, reservation before spawn, Agent Card identity on readiness/reuse, receiver `listen` error handler).
-- Reply correlation bound to job identity, including aborted settles, instead of latest-assistant-text at settle: fixed in slice 6 (branch-snapshot binding; settles that cannot belong to the active job are ignored).
-- Timeout and cancellation semantics: queue wait counts toward the deadline, and disconnects cancel queued jobs before they run tools: fixed in slice 6 (deadline starts at enqueue; disconnect cancels queued jobs and aborts running turns).
-- Partial-launch cleanup: fixed in slice 2 (empty-PANE_ID reservations are never reused, and readiness failure closes the pane and removes the registry).
-- Registry keyed by workspace and cwd, not agent name alone: fixed in slice 6 (workspace-keyed state dir; cwd is inherited from the caller pane and intentionally not part of the key).
-- Stale-lock recovery (ownership/TTL metadata) and a true wall-clock lock deadline: fixed in slice 6, hardened after dogfood review in slice 6.1 (30s wall-clock waits; takeover requires both age past the holder bound and a dead/absent lock owner pid; release is token-checked).
-- Client response validation (IDs, status, shape) and receiver error responses echoing the request ID: fixed in slice 6.
-- Receiver authentication and request-body size limits; reuse should detect definition changes (model, tools, instructions): fixed in slice 6 (per-instance bearer token, 1 MiB body cap, definition checksum on reuse).
-- Effort and turn budgets per agent/job. Evidence: the first real reviewer delegation (review of commit `39fdc83`, prompted by a plan to replace the pi-advisor plugin with this primitive) ran 17 assistant turns and 57 tool calls (81 messages, 615,889 tokens, $0.51) where the advisor spends one turn. Slice 2 added the definition-level `thinking` knob; slice 6 added the receiver-enforced per-job turn budget (`max_turns`, aborting via `ctx.abort()`), since task-prompt scoping alone did not bound it. Tool calls within a single turn are not separately counted; the budget bounds assistant rounds.
+- Effort calibration: `thinking` (slice 2) and the per-job `max_turns` budget (slice 6) exist, but no defaults are calibrated yet. Evidence: the first real reviewer delegation ran 17 assistant turns and 57 tool calls (615,889 tokens, $0.51) where the advisor spends one turn. Tool calls within a single turn are not separately counted; the budget bounds assistant rounds.
 - MCP server-level isolation: scoped `mcp:` filters callable tools only. Unselected servers still connect and appear in the prompt's MCP/codemode section, and the shared MCP resource tools (`list_mcp_resources` etc.) are not scoped per server. True isolation needs a materialized per-instance agent dir with a scoped `mcp.json` (see slice 3 results).
-- Per-agent permission pre-approval for declared tools: fixed in slice 4 (the `agent-definition` authorizer link allows declared-tool asks in launched panes; ephemeral agents fail fast instead of prompting on the rest).
 
 ## Out of scope for the POC
 

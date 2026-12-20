@@ -20,7 +20,22 @@
 // always defers, so root-session behavior is unchanged.
 import { timingSafeEqual } from "node:crypto";
 import { utimesSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+type SessionEntry = ReturnType<ExtensionContext["sessionManager"]["getBranch"]>[number];
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
+}
+
+function asString(value: unknown): string | undefined {
+	return typeof value === "string" ? value : undefined;
+}
+
+function errorMessage(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
 
 // --- agent-definition authorizer link (slice 4) ---
 // Per-agent permission scoping through pi-permission-system's authorizer
@@ -54,12 +69,23 @@ function isPathFamilySurface(surface: string | undefined): boolean {
 	);
 }
 
-async function agentDefinitionAuthorize(details: any): Promise<any> {
+interface AuthorizerDetails {
+	toolName?: unknown;
+	surface?: unknown;
+	accessIntent?: { surface?: unknown };
+}
+
+type AuthorizerDecision =
+	| { kind: "allow" }
+	| { kind: "defer" }
+	| { kind: "deny"; reason: string };
+
+async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<AuthorizerDecision> {
 	if (!process.env.AGENT_A2A_PORT) return { kind: "defer" };
 	const ephemeral = process.env.AGENT_MODE === "ephemeral";
-	const toolName: string = details?.toolName ?? "";
+	const toolName: string = asString(details?.toolName) ?? "";
 	const surface: string | undefined =
-		details?.accessIntent?.surface ?? details?.surface ?? undefined;
+		asString(details?.accessIntent?.surface) ?? asString(details?.surface);
 	if (isPathFamilySurface(surface)) {
 		if (!ephemeral) return { kind: "defer" };
 		return {
@@ -83,27 +109,51 @@ async function agentDefinitionAuthorize(details: any): Promise<any> {
 }
 
 let authorizerRegistered = false;
-function registerAgentDefinitionLink(pi: any) {
-	pi.events.on("permissions:ready", async (data: any) => {
+interface PermissionServiceLike {
+	registerAuthorizer: (
+		name: string,
+		fn: (details: AuthorizerDetails) => Promise<AuthorizerDecision>,
+	) => void;
+}
+
+function asPermissionService(value: unknown): PermissionServiceLike | undefined {
+	const record = asRecord(value);
+	return record && typeof record.registerAuthorizer === "function"
+		? (value as PermissionServiceLike)
+		: undefined;
+}
+
+function registerAgentDefinitionLink(pi: ExtensionAPI) {
+	pi.events.on("permissions:ready", async (data: unknown) => {
 		if (authorizerRegistered) return;
-		const sessionId = data?.sessionId;
+		const sessionId = asString(asRecord(data)?.sessionId);
 		if (!sessionId) return;
-		let service: any = null;
+		let service: PermissionServiceLike | undefined;
 		try {
-			const mod = await import("@gotgenes/pi-permission-system");
-			service = mod.getPermissionsService?.(sessionId);
+			// Non-literal specifier: the package lives in the npm extensions
+			// tree, not in this agent dir's resolution path (runtime loads
+			// it from pi's own module resolution).
+			const specifier: string = "@gotgenes/pi-permission-system";
+			const mod: unknown = await import(specifier);
+			const getter = asRecord(mod)?.getPermissionsService;
+			if (typeof getter === "function") {
+				service = asPermissionService((getter as (id: string) => unknown)(sessionId));
+			}
 		} catch {}
 		if (!service) {
 			try {
-				const registry: any = (globalThis as any)[
+				const registry: unknown = (globalThis as Record<symbol, unknown>) [
 					Symbol.for("@gotgenes/pi-permission-system:session-services")
 				];
-				service =
-					registry?.get?.(sessionId) ??
-					(typeof registry === "object" ? registry?.[sessionId] : undefined);
+				const getFn = asRecord(registry)?.get;
+				service = asPermissionService(
+					typeof getFn === "function"
+						? (getFn as (id: string) => unknown).call(registry, sessionId)
+						: asRecord(registry)?.[sessionId],
+				);
 			} catch {}
 		}
-		if (typeof service?.registerAuthorizer !== "function") return;
+		if (!service) return;
 		try {
 			service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
 			authorizerRegistered = true;
@@ -143,7 +193,7 @@ interface Job {
 	settledPromise: Promise<void>;
 }
 
-export default function (pi: any) {
+export default function (pi: ExtensionAPI) {
 	registerAgentDefinitionLink(pi);
 	const port = Number(process.env.AGENT_A2A_PORT || 0);
 	if (!port) return;
@@ -160,12 +210,12 @@ export default function (pi: any) {
 			utimesSync(lastSeenFile, new Date(), new Date());
 		} catch {}
 	};
-	let ctxRef: any = null;
-	let server: any = null;
+	let ctxRef: ExtensionContext | null = null;
+	let server: Server | null = null;
 	let activeJob: Job | null = null;
 	let chain: Promise<void> = Promise.resolve();
 
-	function branch(): any[] {
+	function branch(): SessionEntry[] {
 		try {
 			return ctxRef?.sessionManager?.getBranch?.() ?? [];
 		} catch {
@@ -173,14 +223,16 @@ export default function (pi: any) {
 		}
 	}
 
-	function entryText(e: any): string {
-		const content = e?.message?.content;
+	function entryText(e: SessionEntry): string {
+		if (e.type !== "message") return "";
+		const content: unknown = asRecord(e.message)?.content;
+		if (typeof content === "string") return content;
 		if (Array.isArray(content)) {
 			return content
-				.map((c: any) => (typeof c === "string" ? c : c?.text ?? ""))
+				.map((c: unknown) => (typeof c === "string" ? c : asString(asRecord(c)?.text) ?? ""))
 				.join("\n");
 		}
-		return String(content ?? "");
+		return content == null ? "" : String(content);
 	}
 
 	// Index of the job's own user entry: the first user entry at or after
@@ -221,7 +273,7 @@ export default function (pi: any) {
 		return job.turns > 0 || job.budgetExceeded || jobReply(job) !== "";
 	}
 
-	pi.on("turn_end", (_event: any, ctx: any) => {
+	pi.on("turn_end", (_event, ctx) => {
 		if (!activeJob) return;
 		activeJob.turns++;
 		if (MAX_TURNS > 0 && activeJob.turns >= MAX_TURNS && !activeJob.budgetExceeded) {
@@ -244,9 +296,10 @@ export default function (pi: any) {
 		r();
 	});
 
-	function extractText(body: any): string {
-		const parts = body?.params?.message?.parts ?? [];
-		return parts.map((p: any) => p.text ?? "").filter(Boolean).join("\n");
+	function extractText(body: unknown): string {
+		const parts = asRecord(asRecord(asRecord(body)?.params)?.message)?.parts;
+		if (!Array.isArray(parts)) return "";
+		return parts.map((p: unknown) => asString(asRecord(p)?.text) ?? "").filter(Boolean).join("\n");
 	}
 
 	function tokenMatches(provided: string): boolean {
@@ -306,12 +359,12 @@ export default function (pi: any) {
 		}
 	};
 
-	pi.on("session_start", async (_event: any, ctx: any) => {
+	pi.on("session_start", async (_event, ctx) => {
 		ctxRef = ctx;
-		server = createServer(async (req: any, res: any) => {
-			let requestId: any = null;
+		const createdServer = createServer(async (req, res) => {
+			let requestId: unknown = null;
 			let job: Job | null = null;
-			const send = (code: number, obj: any) => {
+			const send = (code: number, obj: unknown) => {
 				if (job) job.responded = true;
 				if (res.writableEnded || res.destroyed) return;
 				res.writeHead(code, { "Content-Type": "application/json" });
@@ -359,13 +412,13 @@ export default function (pi: any) {
 					}
 					chunks.push(buf);
 				}
-				let body: any;
+				let body: unknown;
 				try {
 					body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 				} catch {
 					return sendError(400, -32700, "parse error");
 				}
-				requestId = body?.id ?? null;
+				requestId = asRecord(body)?.id ?? null;
 				const text = extractText(body);
 				if (!text) return sendError(400, -32602, "no text parts");
 
@@ -414,7 +467,7 @@ export default function (pi: any) {
 					jsonrpc: "2.0",
 					id: requestId,
 					result: {
-						contextId: body?.params?.contextId ?? `ctx-${Date.now()}`,
+						contextId: asRecord(asRecord(body)?.params)?.contextId ?? `ctx-${Date.now()}`, 
 						message: {
 							messageId: `${name}-${Date.now()}`,
 							role: "ROLE_AGENT",
@@ -422,33 +475,35 @@ export default function (pi: any) {
 						},
 					},
 				});
-			} catch (err: any) {
+			} catch (err: unknown) {
 				if (err instanceof JobError) {
 					return sendError(err.httpStatus, err.code, err.message);
 				}
-				return sendError(500, -32603, String(err?.message || err));
+				return sendError(500, -32603, errorMessage(err));
 			}
 		});
+		server = createdServer;
 		try {
 			await new Promise<void>((resolve, reject) => {
-				server.once("error", reject);
-				server.listen(port, "127.0.0.1", resolve);
+				createdServer.once("error", reject);
+				createdServer.listen(port, "127.0.0.1", resolve);
 			});
-		} catch (err: any) {
+		} catch (err: unknown) {
 			ctx.ui.notify(
-				`${name}: receiver failed to listen on 127.0.0.1:${port}: ${err?.message || err}`,
+				`${name}: receiver failed to listen on 127.0.0.1:${port}: ${errorMessage(err)}`,
 				"error",
 			);
 			console.error(`${name}: receiver listen failed on :${port}`, err);
 			return;
 		}
-		server.on("error", (err: any) => {
+		createdServer.on("error", (err: Error) => {
 			console.error(`${name}: receiver error`, err);
 		});
 		ctx.ui.notify(`${name}: agent receiver listening on 127.0.0.1:${port}`, "info");
 	});
 
 	pi.on("session_shutdown", async () => {
-		if (server) await new Promise<void>((r) => server.close(() => r()));
+		const current = server;
+		if (current) await new Promise<void>((r) => current.close(() => r()));
 	});
 }

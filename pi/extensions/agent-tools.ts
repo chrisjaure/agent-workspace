@@ -14,6 +14,26 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+interface LaunchInfo {
+	name: string;
+	endpoint: string;
+	mode: "persistent" | "ephemeral";
+	context?: string;
+	pane?: number | null;
+	reused?: boolean;
+	token?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
+}
+
+function asString(value: unknown): string | undefined {
+	return typeof value === "string" ? value : undefined;
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -41,7 +61,7 @@ function listAgents(): string {
 	return "(no agent definitions found)";
 }
 
-async function ensure(name: string, contextId?: string): Promise<any> {
+async function ensure(name: string, contextId?: string): Promise<LaunchInfo> {
 	const args = ["launch", name, "--json", "--no-focus"];
 	// The context identifies the ephemeral instance to ensure/resume;
 	// persistent definitions ignore it (singleton keyed by name).
@@ -52,24 +72,35 @@ async function ensure(name: string, contextId?: string): Promise<any> {
 		env: process.env,
 	});
 	const lines = stdout.trim().split("\n").filter(Boolean);
-	let info: any;
+	let parsed: unknown;
 	try {
-		info = JSON.parse(lines[lines.length - 1] ?? "null");
+		parsed = JSON.parse(lines[lines.length - 1] ?? "null");
 	} catch {
 		throw new Error(`launcher returned unparseable output for agent '${name}': ${stdout.slice(0, 200)}`);
 	}
 	// Validate before trusting: a stale or foreign process answering the
 	// launcher's port scan must never silently become this delegation's
-	// endpoint.
-	if (!info || typeof info.endpoint !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(info.endpoint)) {
-		throw new Error(`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(info)?.slice(0, 200)}`);
+	// endpoint. Rebuild a typed object from validated fields only.
+	const infoRec = asRecord(parsed);
+	const endpoint = asString(infoRec?.endpoint);
+	if (!endpoint || !/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) {
+		throw new Error(`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(parsed)?.slice(0, 200)}`);
 	}
-	if (info.name !== name) {
-		throw new Error(`launcher returned agent '${info.name}' for requested '${name}' (endpoint identity mismatch)`);
+	if (infoRec?.name !== name) {
+		throw new Error(`launcher returned agent '${String(infoRec?.name)}' for requested '${name}' (endpoint identity mismatch)`);
 	}
-	if (info.mode !== "persistent" && info.mode !== "ephemeral") {
-		throw new Error(`launcher returned invalid mode for agent '${name}': ${JSON.stringify(info?.mode)}`);
+	const mode = asString(infoRec?.mode);
+	if (mode !== "persistent" && mode !== "ephemeral") {
+		throw new Error(`launcher returned invalid mode for agent '${name}': ${JSON.stringify(infoRec?.mode)}`);
 	}
+	const info: LaunchInfo = { name, endpoint, mode };
+	const context = asString(infoRec?.context);
+	if (context !== undefined) info.context = context;
+	const pane = infoRec?.pane;
+	if (typeof pane === "number" || pane === null) info.pane = pane;
+	if (typeof infoRec?.reused === "boolean") info.reused = infoRec.reused;
+	const token = asString(infoRec?.token);
+	if (token !== undefined) info.token = token;
 	return info;
 }
 
@@ -103,45 +134,39 @@ function sendMessage(
 			},
 			(res) => {
 				let raw = "";
-				res.on("data", (c) => (raw += c));
+				res.on("data", (c: Buffer) => (raw += c.toString("utf8")));
 				res.on("end", () => {
 					try {
-						const parsed = JSON.parse(raw);
+						const parsed: unknown = JSON.parse(raw);
+						const rec = asRecord(parsed);
+						const errorRec = asRecord(rec?.error);
+						const errorMessage = asString(errorRec?.message);
 						if (res.statusCode !== 200) {
-							reject(
-								new Error(
-									`agent '${endpoint}' returned HTTP ${res.statusCode}: ${parsed?.error?.message ?? raw.slice(0, 200)}`,
-								),
-							);
+							reject(new Error(`agent '${endpoint}' returned HTTP ${res.statusCode}: ${errorMessage ?? raw.slice(0, 200)}`));
 							return;
 						}
-						if (parsed?.error) {
-							reject(new Error(parsed.error.message ?? JSON.stringify(parsed.error)));
+						if (rec?.error) {
+							reject(new Error(errorMessage ?? JSON.stringify(rec.error)));
 							return;
 						}
-						if (parsed?.id !== requestId) {
-							reject(
-								new Error(
-									`response id mismatch: sent '${requestId}', got '${parsed?.id}' (reply may belong to another job)`,
-								),
-							);
+						if (rec?.id !== requestId) {
+							reject(new Error(`response id mismatch: sent '${requestId}', got '${String(rec?.id)}' (reply may belong to another job)`));
 							return;
 						}
-						if (parsed?.jsonrpc !== "2.0") {
+						if (rec?.jsonrpc !== "2.0") {
 							reject(new Error(`malformed response (jsonrpc field missing or not 2.0): ${raw.slice(0, 200)}`));
 							return;
 						}
-						const message = parsed?.result?.message;
-						if (message?.role && message.role !== "ROLE_AGENT") {
-							reject(new Error(`malformed response (unexpected message role '${message.role}')`));
+						const resultRec = asRecord(rec?.result);
+						const message = asRecord(resultRec?.message);
+						const role = asString(message?.role);
+						if (role && role !== "ROLE_AGENT") {
+							reject(new Error(`malformed response (unexpected message role '${role}')`));
 							return;
 						}
-						if (parsed?.result?.contextId !== contextId) {
-							reject(
-								new Error(
-									`contextId mismatch: sent '${contextId}', got '${parsed?.result?.contextId}'`,
-								),
-							);
+						const serverContextId = asString(resultRec?.contextId);
+						if (serverContextId !== contextId) {
+							reject(new Error(`contextId mismatch: sent '${contextId}', got '${String(serverContextId)}'`));
 							return;
 						}
 						const parts = message?.parts;
@@ -149,12 +174,12 @@ function sendMessage(
 							reject(new Error(`malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
 							return;
 						}
-						const reply = parts.map((p: any) => p.text ?? "").filter(Boolean).join("\n");
+						const reply = parts.map((p: unknown) => asString(asRecord(p)?.text) ?? "").filter(Boolean).join("\n");
 						if (!reply) {
 							reject(new Error("agent returned an empty reply"));
 							return;
 						}
-						resolve({ reply, contextId: parsed.result.contextId });
+						resolve({ reply, contextId: serverContextId });
 					} catch {
 						reject(new Error(`bad response: ${raw.slice(0, 200)}`));
 					}
@@ -167,7 +192,7 @@ function sendMessage(
 	});
 }
 
-export default function (pi: any) {
+export default function (pi: ExtensionAPI) {
 	if (process.env.AGENT_DEPTH === "1") return;
 	const catalog = listAgents();
 
@@ -175,23 +200,17 @@ export default function (pi: any) {
 		name: "ensure_agent",
 		label: "Ensure Agent",
 		description: `Ensure a named agent is running in a visible stacked pane (spawning it via the launcher if needed) and return its endpoint, mode, and context. For ephemeral agents, pass contextId from a previous delegate_agent reply to resume that instance; omit it to start a new one.\nAvailable agents:\n${catalog}`,
-		parameters: {
-			type: "object",
-			properties: {
-				name: { type: "string", description: "Agent name" },
-				contextId: {
-					type: "string",
+		parameters: Type.Object({
+			name: Type.String({ description: "Agent name" }),
+			contextId: Type.Optional(
+				Type.String({
 					description:
 						"Optional contextId for ephemeral agents: resume that instance instead of starting a new one",
-				},
-			},
-			required: ["name"],
-		},
-		async execute(_id: any, params: any) {
-			const info = await ensure(
-				String(params.name),
-				params.contextId ? String(params.contextId) : undefined,
-			);
+				}),
+			),
+		}),
+		async execute(_id, params) {
+			const info = await ensure(params.name, params.contextId);
 			// The instance token is a credential for the calling process,
 			// not model-visible output: never put it in tool result text
 			// or details (both land in the transcript).
@@ -205,27 +224,22 @@ export default function (pi: any) {
 		name: "delegate_agent",
 		label: "Delegate Agent",
 		description: `Delegate a task to a named agent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for workspace agents. For ephemeral-mode agents each new contextId is an isolated instance (parallel-safe); pass a previous contextId to continue that conversation.\nAvailable agents:\n${catalog}`,
-		parameters: {
-			type: "object",
-			properties: {
-				name: { type: "string", description: "Agent name" },
-				task: { type: "string", description: "Task text for the agent" },
-				contextId: {
-					type: "string",
+		parameters: Type.Object({
+			name: Type.String({ description: "Agent name" }),
+			task: Type.String({ description: "Task text for the agent" }),
+			contextId: Type.Optional(
+				Type.String({
 					description:
 						"Optional contextId from a previous delegate_agent reply to continue that conversation",
-				},
-			},
-			required: ["name", "task"],
-		},
-		async execute(_id: any, params: any) {
-			const contextId = params.contextId
-				? String(params.contextId)
-				: `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
-			const info = await ensure(String(params.name), contextId);
+				}),
+			),
+		}),
+		async execute(_id, params) {
+			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+			const info = await ensure(params.name, contextId);
 			const { reply, contextId: serverContextId } = await sendMessage(
 				info.endpoint,
-				String(params.task),
+				params.task,
 				contextId,
 				info.token,
 			);

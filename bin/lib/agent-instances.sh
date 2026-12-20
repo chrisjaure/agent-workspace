@@ -64,15 +64,67 @@ surface_pane_exists() {
 }
 
 # surface_open_stacked <name> <cwd> <cmd...>: prints the new pane id.
+#
+# WORKAROUND, not a permanent design: Zellij (0.46.1) cannot create a
+# stacked pane in a chosen group. `new-pane --stacked` always stacks onto
+# the currently focused pane; `--pane-id` exists only for `--in-place`,
+# and no other action targets a stack host. So the Zellij branch steers
+# placement the only way available: focus the desired host pane first,
+# then spawn. The desired host is the topmost visible terminal pane in
+# the current tab (the large upper pane in the workspace layouts);
+# without this, launching from the small lower shell pane stacks the
+# agent into that strip. Focus after spawn is left to the caller:
+# Zellij focuses the new pane, and launch's --no-focus path restores the
+# caller's pane. On spawn failure the previously focused pane is
+# restored.
+#
+# Revisit when Zellij supports targeting a stack directly (e.g. a
+# `--pane-id` for `--stacked`): then delete the focus choreography and
+# the pane-list selection below, and spawn with the target in one call.
 surface_open_stacked() {
 	_surface_name=$1
 	_surface_cwd=$2
 	shift 2
 	if [ -n "${SURFACE_BIN:-}" ]; then
 		"$SURFACE_BIN" open-stacked "$_surface_name" "$_surface_cwd" "$@"
-	else
-		zellij action new-pane --stacked --name "$_surface_name" --cwd "$_surface_cwd" -- "$@"
+		return $?
 	fi
+	# Node is already a launcher dependency (bench-requires), so parse the
+	# JSON properly instead of matching serializer indentation. Output:
+	# "<focused pane id> <target pane id>", either possibly empty; target is
+	# the topmost visible terminal pane (smallest pane_y, tallest on ties).
+	_surface_focus_state=$(zellij action list-panes --json 2>/dev/null | node -e '
+		let s = "";
+		process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+			let panes;
+			try { panes = JSON.parse(s); } catch { console.log(" "); return; }
+			let focused = "", best = null;
+			for (const p of panes) {
+				if (p.is_plugin) continue;
+				if (p.is_focused) focused = String(p.id);
+				if (p.is_floating || p.is_suppressed) continue;
+				if (typeof p.pane_y !== "number") continue;
+				if (!best || p.pane_y < best.pane_y || (p.pane_y === best.pane_y && (p.pane_rows || 0) > (best.pane_rows || 0))) best = p;
+			}
+			console.log(focused + (best ? " " + best.id : ""));
+		});
+	')
+	_surface_prev_focus=$(printf '%s\n' "$_surface_focus_state" | awk '{print $1}')
+	_surface_target=$(printf '%s\n' "$_surface_focus_state" | awk '{print $2}')
+	if [ -z "$_surface_target" ]; then
+		printf 'surface: could not determine a stack target pane from zellij pane list\n' >&2
+		return 1
+	fi
+	if [ "$_surface_target" != "$_surface_prev_focus" ]; then
+		zellij action focus-pane-id "terminal_$_surface_target" >/dev/null 2>&1 || return 1
+	fi
+	_surface_status=0
+	_surface_out=$(zellij action new-pane --stacked --name "$_surface_name" --cwd "$_surface_cwd" -- "$@") || _surface_status=$?
+	if [ "$_surface_status" -ne 0 ] && [ -n "$_surface_prev_focus" ]; then
+		zellij action focus-pane-id "terminal_$_surface_prev_focus" >/dev/null 2>&1 || true
+	fi
+	printf '%s\n' "$_surface_out"
+	return "$_surface_status"
 }
 
 agent_state_dir() {

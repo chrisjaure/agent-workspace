@@ -1,7 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/gotgenes/pi-packages/main/packages/pi-permission-system/schemas/permissions.schema.json",
+  "authorizerChain": ["agent-definition"],
   "permission": {
     "*": "ask",
+    "delegate_agent": "allow",
     "read": "allow",
     "edit": "allow",
     "write": "allow",

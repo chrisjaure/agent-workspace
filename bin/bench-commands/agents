@@ -1,0 +1,214 @@
+#!/bin/sh
+# bench-description: List, stop, and reap launched agent instances.
+# bench-requires: zellij curl
+set -eu
+
+usage() {
+	printf 'Usage: bench agents [--json]\n' >&2
+	printf '       bench agents stop <instance>|<pane-id>|--all\n' >&2
+	printf '       bench agents reap\n' >&2
+}
+
+workspace_dir=${AGENT_WORKSPACE_DIR:-}
+if [ -z "$workspace_dir" ]; then
+	printf 'agents: AGENT_WORKSPACE_DIR is not set; run through bench\n' >&2
+	exit 1
+fi
+
+# shellcheck source=../lib/agent-instances.sh
+. "$workspace_dir/bin/lib/agent-instances.sh"
+
+state_dir=$(agent_state_dir)
+mkdir -p "$state_dir"
+
+subcommand=${1-}
+case $subcommand in
+	list | --json) ;;
+	stop | reap)
+		# Lifecycle mutations are human-only, like --mode overrides.
+		if [ "${AGENT_DEPTH:-}" = "1" ]; then
+			printf 'agents: subagents cannot stop or reap agent instances (depth cap 1)\n' >&2
+			exit 1
+		fi
+		;;
+	'')
+		subcommand=list
+		;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	*)
+		printf 'agents: unknown subcommand %s\n' "$subcommand" >&2
+		usage
+		exit 2
+		;;
+esac
+
+pane_snapshot=$(zellij action list-panes 2>/dev/null || true)
+
+pane_exists() {
+	[ -n "$1" ] && printf '%s\n' "$pane_snapshot" | awk '{print $1}' | grep -qx "$1"
+}
+
+card_matches() {
+	# $1 port, $2 expected agent name
+	[ -n "$1" ] || return 1
+	_card=$(curl -fsS -m 2 "http://127.0.0.1:$1/.well-known/agent-card.json" 2>/dev/null) || return 1
+	_card_name=$(printf '%s' "$_card" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+	[ "$_card_name" = "$2" ]
+}
+
+instance_status() {
+	if ! pane_exists "$ai_pane"; then
+		printf 'stale'
+	elif card_matches "$ai_port" "$ai_name"; then
+		printf 'running'
+	else
+		printf 'starting'
+	fi
+}
+
+human_idle() {
+	# $1 registry file; prints seconds like 45s, 3m, 2h
+	_age=$(( $(date +%s) - $(stat -c %Y "$1" 2>/dev/null || date +%s) ))
+	[ "$_age" -lt 0 ] && _age=0
+	if [ "$_age" -lt 60 ]; then
+		printf '%ss' "$_age"
+	elif [ "$_age" -lt 3600 ]; then
+		printf '%sm' $((_age / 60))
+	else
+		printf '%sh' $((_age / 3600))
+	fi
+}
+
+json_escape() {
+	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+list_instances() {
+	_json=${1-}
+	_now_file=""
+	_first=1
+	[ -n "$_json" ] && printf '['
+	for _f in "$state_dir"/*.env; do
+		[ -f "$_f" ] || continue
+		parse_instance_file "$_f"
+		_status=$(instance_status)
+		_idle=$(human_idle "$_f")
+		if [ -n "$_json" ]; then
+			[ "$_first" = "1" ] || printf ','
+			_first=0
+			printf '{"instance":"%s","label":"%s","name":"%s","mode":"%s","context":"%s","port":"%s","pane":"%s","idle":"%s","status":"%s"}' \
+				"$(json_escape "$ai_key")" "$(json_escape "$ai_label")" "$(json_escape "$ai_name")" \
+				"$(json_escape "$ai_mode")" "$(json_escape "$ai_context")" "$(json_escape "$ai_port")" \
+				"$(json_escape "$ai_pane")" "$_idle" "$_status"
+		else
+			printf '%-34s %-18s %-11s %-30s %-5s %-10s %-5s %s\n' \
+				"$ai_key" "$ai_label" "$ai_mode" "$ai_context" "$ai_port" "${ai_pane:-none}" "$_idle" "$_status"
+		fi
+		_now_file=$_f
+	done
+	[ -n "$_json" ] && printf ']\n'
+	if [ -z "$_json" ] && [ -z "$_now_file" ]; then
+		printf 'No agent instances registered. Launch one with: bench launch <agent>\n'
+	fi
+	return 0
+}
+
+stop_one() {
+	# $1 registry file
+	parse_instance_file "$1"
+	stop_instance_file "$1"
+	printf 'stopped %s (%s)\n' "$ai_label" "$ai_key"
+}
+
+case $subcommand in
+	list)
+		if [ "${2-}" = "--json" ] || [ "${1-}" = "--json" ]; then
+			list_instances --json
+		elif [ "$#" -gt 1 ]; then
+			usage
+			exit 2
+		else
+			printf '%-34s %-18s %-11s %-30s %-5s %-10s %-5s %s\n' \
+				'INSTANCE' 'LABEL' 'MODE' 'CONTEXT' 'PORT' 'PANE' 'IDLE' 'STATUS'
+			list_instances
+		fi
+		;;
+	--json)
+		list_instances --json
+		;;
+	stop)
+		shift
+		if [ "$#" -ne 1 ]; then
+			usage
+			exit 2
+		fi
+		target=$1
+		case $target in
+			--all)
+				_found=0
+				for _f in "$state_dir"/*.env; do
+					[ -f "$_f" ] || continue
+					_found=1
+					stop_one "$_f"
+				done
+				[ "$_found" = "1" ] || printf 'No agent instances registered.\n'
+				exit 0
+				;;
+		esac
+		# Resolve: pane id, exact instance key, or unique agent name.
+		_match=""
+		_matches=0
+		for _f in "$state_dir"/*.env; do
+			[ -f "$_f" ] || continue
+			parse_instance_file "$_f"
+			_hit=0
+			case $target in
+				terminal_*) [ "$ai_pane" = "$target" ] && _hit=1 ;;
+				*) [ "$ai_key" = "$target" ] && _hit=1 ;;
+			esac
+			if [ "$_hit" = "1" ]; then
+				_match=$_f
+				_matches=$((_matches + 1))
+			fi
+		done
+		if [ "$_matches" -eq 0 ]; then
+			for _f in "$state_dir"/*.env; do
+				[ -f "$_f" ] || continue
+				parse_instance_file "$_f"
+				if [ "$ai_name" = "$target" ]; then
+					_match=$_f
+					_matches=$((_matches + 1))
+				fi
+			done
+		fi
+		if [ "$_matches" -eq 0 ]; then
+			printf 'agents: no instance matches %s\n' "$target" >&2
+			exit 1
+		fi
+		if [ "$_matches" -gt 1 ]; then
+			printf 'agents: %s matches multiple instances; name one precisely:\n' "$target" >&2
+			for _f in "$state_dir"/*.env; do
+				[ -f "$_f" ] || continue
+				parse_instance_file "$_f"
+				[ "$ai_name" = "$target" ] && printf '  %s\n' "$ai_key" >&2
+			done
+			exit 2
+		fi
+		stop_one "$_match"
+		;;
+	reap)
+		if [ "$#" -ne 1 ]; then
+			usage
+			exit 2
+		fi
+		_reaped=$(reap_idle_ephemeral "$state_dir" 120)
+		if [ -n "$_reaped" ]; then
+			printf '%s\n' "$_reaped" | sed 's/^/reaped /'
+		else
+			printf 'No idle ephemeral instances to reap.\n'
+		fi
+		;;
+esac

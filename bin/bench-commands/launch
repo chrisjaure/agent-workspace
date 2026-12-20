@@ -1,0 +1,731 @@
+#!/bin/sh
+# bench-description: Launch a named agent in a stacked pane, or ensure it is running.
+# bench-requires: zellij curl node
+# bench-requires-optional: mise fzf
+set -eu
+
+usage() {
+	printf 'Usage: bench launch <agent> [--json] [--no-focus] [--mode <mode>] [--context <id>]\n' >&2
+	printf 'With no agent, lists definitions from agents/.\n' >&2
+}
+
+agent_name=""
+json_output=""
+no_focus=""
+mode_override=""
+context_override=""
+
+while [ "$#" -gt 0 ]; do
+	case $1 in
+		-h|--help)
+			usage
+			exit 0
+			;;
+		--json)
+			json_output=1
+			shift
+			;;
+		--no-focus)
+			no_focus=1
+			shift
+			;;
+		--mode)
+			[ "$#" -ge 2 ] || {
+				printf 'launch: --mode needs a value\n' >&2
+				exit 2
+			}
+			mode_override=$2
+			shift 2
+			;;
+		--context)
+			[ "$#" -ge 2 ] || {
+				printf 'launch: --context needs a value\n' >&2
+				exit 2
+			}
+			context_override=$2
+			shift 2
+			;;
+		-*)
+			printf 'launch: unknown option %s\n' "$1" >&2
+			usage
+			exit 2
+			;;
+		*)
+			if [ -n "$agent_name" ]; then
+				printf 'launch: unexpected argument %s\n' "$1" >&2
+				exit 2
+			fi
+			agent_name=$1
+			shift
+			;;
+	esac
+done
+
+# Depth cap: launched agents run with AGENT_DEPTH=1 and must not launch others.
+if [ "${AGENT_DEPTH:-}" = "1" ]; then
+	printf 'launch: subagents cannot launch agents (depth cap 1)\n' >&2
+	exit 1
+fi
+# Port/name allocation is launcher-owned. Caller environment (for example a
+# calling agent running its own receiver) must never leak into these values.
+unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION AGENT_LAST_SEEN_FILE AGENT_TOOLS AGENT_MODE AGENT_TOKEN AGENT_MAX_TURNS AGENT_JOB_TIMEOUT_MS
+# Launched panes adjudicate permissions locally (their agent-definition
+# authorizer link); inheriting a forwarding marker from a calling session
+# would relay asks to that session and bypass fail-fast/per-agent policy.
+unset PI_SUBAGENT_PARENT_SESSION PI_IS_SUBAGENT PI_SUBAGENT_CHILD PI_SUBAGENT_NAME
+
+workspace_dir=${AGENT_WORKSPACE_DIR:-}
+if [ -z "$workspace_dir" ]; then
+	printf 'launch: AGENT_WORKSPACE_DIR is not set; run through bench\n' >&2
+	exit 1
+fi
+
+agents_dir="$workspace_dir/agents"
+
+list_agents() {
+	for _def in "$agents_dir"/*.md; do
+		[ -f "$_def" ] || continue
+		_base=${_def##*/}
+		_desc=$(sed -n 's/^description:[[:space:]]*//p' "$_def" | head -n 1)
+		_mode=$(sed -n 's/^mode:[[:space:]]*//p' "$_def" | head -n 1)
+		[ -n "$_mode" ] || _mode=persistent
+		printf '  %-16s %-11s %s\n' "${_base%.md}" "$_mode" "$_desc"
+	done
+}
+
+if [ -z "$agent_name" ]; then
+	# Bare launch: interactive picker for humans on a terminal; anything
+	# else (agent callers, pipes, --json) just lists definitions. Flags
+	# already parsed (--mode/--context) carry into the picked launch, so
+	# the human-only mode override surface works from the picker too.
+	if [ -n "$json_output" ] || [ ! -t 0 ] || [ ! -t 2 ]; then
+		printf 'Available agents:\n' >&2
+		list_agents >&2
+		usage
+		exit 2
+	fi
+	_entries_tmp=$(mktemp)
+	for _def in "$agents_dir"/*.md; do
+		[ -f "$_def" ] || continue
+		_base=${_def##*/}
+		_desc=$(sed -n 's/^description:[[:space:]]*//p' "$_def" | head -n 1)
+		_mode=$(sed -n 's/^mode:[[:space:]]*//p' "$_def" | head -n 1)
+		[ -n "$_mode" ] || _mode=persistent
+		printf '%s\t%s\t%s\n' "${_base%.md}" "$_mode" "$_desc" >> "$_entries_tmp"
+	done
+	if [ ! -s "$_entries_tmp" ]; then
+		rm -f "$_entries_tmp"
+		printf 'launch: no agent definitions in agents/\n' >&2
+		exit 1
+	fi
+	if command -v fzf >/dev/null 2>&1; then
+		if ! _selection=$(fzf --delimiter="$(printf '\t')" --with-nth=1,2,3 --accept-nth=1 --layout=reverse --prompt='agent> ' < "$_entries_tmp"); then
+			rm -f "$_entries_tmp"
+			exit 0
+		fi
+	else
+		_i=0
+		printf 'Available agents:\n' >&2
+		while IFS="$(printf '\t')" read -r _n _m _d; do
+			_i=$((_i + 1))
+			printf '  %s) %-16s %-11s %s\n' "$_i" "$_n" "$_m" "$_d" >&2
+		done < "$_entries_tmp"
+		printf 'Pick a number: ' >&2
+		if ! IFS= read -r _choice; then
+			rm -f "$_entries_tmp"
+			exit 0
+		fi
+		case $_choice in
+			''|*[!0-9]*)
+				rm -f "$_entries_tmp"
+				printf 'launch: not a number: %s\n' "$_choice" >&2
+				exit 2
+				;;
+		esac
+		_selection=$(sed -n "${_choice}p" "$_entries_tmp" | cut -f1)
+		if [ -z "$_selection" ]; then
+			rm -f "$_entries_tmp"
+			printf 'launch: no agent numbered %s\n' "$_choice" >&2
+			exit 2
+		fi
+	fi
+	rm -f "$_entries_tmp"
+	agent_name=$_selection
+fi
+
+case $agent_name in
+	''|*[!a-z0-9_-]*)
+		printf 'launch: invalid agent name: %s\n' "$agent_name" >&2
+		exit 2
+		;;
+esac
+
+definition="$agents_dir/$agent_name.md"
+if [ ! -f "$definition" ]; then
+	printf 'launch: no agent definition at agents/%s.md\n' "$agent_name" >&2
+	list_agents >&2
+	exit 2
+fi
+
+# Parse frontmatter (name/description/model/mode/tools/harness_override) and
+# body. List values may be inline ([a, b]) or block (-) style. Each
+# harness_override item is one raw CLI token.
+parsed_tmp=$(mktemp)
+body_tmp=$(mktemp)
+override_tmp=$(mktemp)
+skills_tmp=$(mktemp)
+trap 'rm -f "$parsed_tmp" "$body_tmp" "$override_tmp" "$skills_tmp"' EXIT
+
+awk -v bodyfile="$body_tmp" '
+	function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+	function unquote(s) { sub(/^"/, "", s); sub(/"$/, "", s); sub(/^'\''/, "", s); sub(/'\''$/, "", s); return s }
+	function clean_list(s,    n, parts, i, out) {
+		sub(/^\[/, "", s); sub(/\]$/, "", s)
+		n = split(s, parts, ",")
+		out = ""
+		for (i = 1; i <= n; i++) {
+			parts[i] = unquote(trim(parts[i]))
+			if (parts[i] != "") out = (out == "" ? parts[i] : out "," parts[i])
+		}
+		return out
+	}
+	BEGIN { state = 0; inlist = "" }
+	NR == 1 && $0 == "---" { state = 1; next }
+	state == 1 && $0 == "---" { state = 2; next }
+	state == 2 { print > bodyfile; next }
+	state == 1 {
+		if ($0 ~ /^(name|description|model|mode|thinking|max_turns|tools|skills|mcp|harness_override):/) {
+			key = $0; sub(/:.*/, "", key)
+			val = substr($0, length(key) + 2)
+			val = trim(val)
+			inlist = ""
+			if (key == "tools" || key == "skills" || key == "mcp") {
+				print key "_present\t1"
+				if (val == "") inlist = key
+				else print key "\t" clean_list(val)
+			} else if (key == "harness_override") {
+				if (val == "") inlist = "harness_override"
+				else {
+					n = split(clean_list(val), parts, ",")
+					for (i = 1; i <= n; i++) if (parts[i] != "") print "override\t" parts[i]
+				}
+			} else {
+				if (val == "") inlist = key
+				else print key "\t" unquote(val)
+			}
+			next
+		}
+		if (inlist != "" && $0 ~ /^[ \t]*-[ \t]+/) {
+			item = $0
+			sub(/^[ \t]*-[ \t]+/, "", item)
+			item = unquote(trim(item))
+			if (item != "") print (inlist == "harness_override" ? "override" : inlist) "\t" item
+			next
+		}
+		if ($0 ~ /^[ \t]/) next
+		inlist = ""
+	}
+' "$definition" > "$parsed_tmp"
+
+def_name=""
+def_description=""
+def_model=""
+def_mode="persistent"
+def_thinking=""
+def_max_turns=""
+tools_csv=""
+skills_csv=""
+mcp_csv=""
+skills_present=0
+mcp_present=0
+while IFS="$(printf '\t')" read -r _key _val; do
+	case $_key in
+		name) def_name=$_val ;;
+		description) def_description=$_val ;;
+		model) def_model=$_val ;;
+		mode) [ -n "$_val" ] && def_mode=$_val ;;
+		thinking) def_thinking=$_val ;;
+		max_turns) def_max_turns=$_val ;;
+		tools)
+			if [ -n "$_val" ]; then
+				if [ -n "$tools_csv" ]; then tools_csv="$tools_csv,$_val"; else tools_csv=$_val; fi
+			fi
+			;;
+		skills_present) skills_present=1 ;;
+		mcp_present) mcp_present=1 ;;
+		skills)
+			if [ -n "$_val" ]; then
+				if [ -n "$skills_csv" ]; then skills_csv="$skills_csv,$_val"; else skills_csv=$_val; fi
+			fi
+			;;
+		mcp)
+			if [ -n "$_val" ]; then
+				if [ -n "$mcp_csv" ]; then mcp_csv="$mcp_csv,$_val"; else mcp_csv=$_val; fi
+			fi
+			;;
+		override) printf '%s\n' "$_val" >> "$override_tmp" ;;
+	esac
+done < "$parsed_tmp"
+
+if [ "$def_name" != "$agent_name" ]; then
+	printf 'launch: definition name %s does not match filename %s\n' "${def_name:-<missing>}" "$agent_name" >&2
+	exit 1
+fi
+if [ -z "$def_model" ]; then
+	printf 'launch: definition %s has no model\n' "$agent_name" >&2
+	exit 1
+fi
+if [ -n "$mode_override" ]; then
+	def_mode=$mode_override
+fi
+case $def_mode in
+	persistent | ephemeral) ;;
+	*)
+		printf 'launch: invalid mode %s in definition %s\n' "$def_mode" "$agent_name" >&2
+		exit 1
+		;;
+esac
+case $def_thinking in
+	'' | off | minimal | low | medium | high | xhigh) ;;
+	*)
+		printf 'launch: invalid thinking level %s in definition %s\n' "$def_thinking" "$agent_name" >&2
+		exit 1
+		;;
+esac
+case $def_max_turns in
+	'') ;;
+	*[!0-9]*)
+		printf 'launch: invalid max_turns %s in definition %s (positive integer)\n' "$def_max_turns" "$agent_name" >&2
+		exit 1
+		;;
+esac
+if [ -n "$def_max_turns" ]; then
+	if [ "${#def_max_turns}" -gt 6 ] || [ "$def_max_turns" -eq 0 ]; then
+		printf 'launch: invalid max_turns %s in definition %s (positive integer, at most 999999)\n' "$def_max_turns" "$agent_name" >&2
+		exit 1
+	fi
+fi
+# Definition checksum: recorded in the registry so a later launch can
+# detect definition changes and respawn instead of reusing a pane that
+# still runs the old model/tools/instructions.
+if command -v sha256sum >/dev/null 2>&1; then
+	def_hash=$(sha256sum "$definition" | cut -c1-32)
+else
+	def_hash=$(cksum "$definition" | cut -d' ' -f1,2 | tr -d ' ')
+fi
+case $context_override in
+	'' ) ;;
+	*[!A-Za-z0-9_-]*)
+		printf 'launch: invalid --context %s (letters, digits, _ and - only)\n' "$context_override" >&2
+		exit 2
+		;;
+esac
+if [ "${#context_override}" -gt 64 ]; then
+	printf 'launch: --context is too long (max 64 characters)\n' >&2
+	exit 2
+fi
+
+# Skills scoping: when the definition declares `skills:` (even empty), skill
+# discovery is disabled and only the named skills are loaded. Bare names
+# resolve under pi/skills/; values containing / resolve from the workspace
+# root. Unknown skills fail fast instead of silently loading nothing.
+if [ "$skills_present" = "1" ] && [ -n "$skills_csv" ]; then
+	for _skill in $(printf '%s' "$skills_csv" | tr ',' ' '); do
+		case $_skill in
+			*/*) _skill_path="$workspace_dir/$_skill" ;;
+			*) _skill_path="$workspace_dir/pi/skills/$_skill" ;;
+		esac
+		if [ ! -e "$_skill_path" ]; then
+			printf 'launch: definition %s names unknown skill %s (%s)\n' "$agent_name" "$_skill" "$_skill_path" >&2
+			exit 1
+		fi
+		printf '%s\n' "$_skill_path" >> "$skills_tmp"
+	done
+fi
+
+# MCP scoping: when the definition declares `mcp:` (even empty), only the
+# named servers (validated against pi/mcp.json) stay reachable. Server tool
+# names normalize - to _, hence the mcp__<server>__* patterns. With a tools
+# allowlist, appending a selected pattern filters MCP tools to it (Pi
+# documented behavior); without one, unselected servers are excluded by
+# pattern instead. An empty list disables MCP entirely.
+mcp_no_mcp=""
+mcp_exclude_csv=""
+if [ "$mcp_present" = "1" ]; then
+	if [ -z "$mcp_csv" ]; then
+		mcp_no_mcp=1
+	else
+		_mcp_config="$workspace_dir/pi/mcp.json"
+		if [ ! -f "$_mcp_config" ]; then
+			printf 'launch: definition %s declares mcp servers but %s is missing\n' "$agent_name" "$_mcp_config" >&2
+			exit 1
+		fi
+		_known_servers=$(node -e 'const fs = require("fs"); const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); console.log(Object.keys(d.mcpServers || {}).join(" "))' "$_mcp_config") || {
+			printf 'launch: cannot parse %s\n' "$_mcp_config" >&2
+			exit 1
+		}
+		_mcp_via_tools=0
+		[ -n "$tools_csv" ] && _mcp_via_tools=1
+		for _server in $(printf '%s' "$mcp_csv" | tr ',' ' '); do
+			case " $_known_servers " in
+				*" $_server "*) ;;
+				*)
+					printf 'launch: definition %s names unknown MCP server %s (known: %s)\n' "$agent_name" "$_server" "$_known_servers" >&2
+					exit 1
+					;;
+			esac
+			if [ "$_mcp_via_tools" = "1" ]; then
+				_norm=$(printf '%s' "$_server" | tr '-' '_')
+				tools_csv="$tools_csv,mcp__${_norm}__*"
+			fi
+		done
+		if [ "$_mcp_via_tools" != "1" ]; then
+			for _known in $_known_servers; do
+				case " $(printf '%s' "$mcp_csv" | tr ',' ' ') " in
+					*" $_known "*) ;;
+					*)
+						_norm=$(printf '%s' "$_known" | tr '-' '_')
+						if [ -n "$mcp_exclude_csv" ]; then mcp_exclude_csv="$mcp_exclude_csv,mcp__${_norm}__*"; else mcp_exclude_csv="mcp__${_norm}__*"; fi
+						;;
+				esac
+			done
+		fi
+	fi
+fi
+
+# shellcheck source=../lib/agent-instances.sh
+. "$workspace_dir/bin/lib/agent-instances.sh"
+state_dir=$(agent_state_dir)
+mkdir -p "$state_dir"
+
+# Instance identity: persistent agents are singletons keyed by name;
+# ephemeral agents are keyed by name + context, so parallel instances of
+# the same definition get distinct registries, locks, ports, and sessions.
+instance_key=""
+registry="$state_dir/$agent_name.env"
+lock_dir="$state_dir/$agent_name.lock.d"
+alloc_lock_dir="$state_dir/.alloc.lock.d"
+session_id="agent-$agent_name"
+pane_label=$agent_name
+if [ "$def_mode" = "ephemeral" ]; then
+	instance_key=${context_override:-manual-$(date +%s)-$$}
+	session_id="agent-$agent_name-$instance_key"
+	registry="$state_dir/$agent_name--$instance_key.env"
+	lock_dir="$state_dir/$agent_name--$instance_key.lock.d"
+	pane_label="$agent_name-$instance_key"
+fi
+
+lock_acquired=""
+alloc_lock_acquired=""
+instance_lock_token=""
+alloc_lock_token=""
+# Lock dirs carry an owner file ("<pid> <token>"). Release only removes
+# the dir when the stored token is ours, so a stale takeover can never
+# let the original holder delete the replacement holder's lock.
+release_lock_dir() {
+	[ -d "$1" ] || return 0
+	if [ "$(cat "$1/owner" 2>/dev/null || true)" = "$$ $2" ]; then
+		rm -f "$1/owner"
+		rmdir "$1" 2>/dev/null || true
+	fi
+}
+# True when the lock has no owner file or its owner pid is not alive.
+lock_owner_dead() {
+	_owner_pid=$(cat "$1/owner" 2>/dev/null | cut -d' ' -f1)
+	case $_owner_pid in
+	'' | *[!0-9]*) return 0 ;;
+	esac
+	! kill -0 "$_owner_pid" 2>/dev/null
+}
+cleanup() {
+	[ -n "$lock_acquired" ] && release_lock_dir "$lock_dir" "$instance_lock_token"
+	[ -n "$alloc_lock_acquired" ] && release_lock_dir "$alloc_lock_dir" "$alloc_lock_token"
+	rm -f "$parsed_tmp" "$body_tmp" "$override_tmp" "$skills_tmp"
+}
+trap cleanup EXIT
+
+# Lazy reap: ephemeral instances idle for over 120s (registry mtime, touched
+# by the receiver on each task and heartbeat while a task runs) lose their
+# pane and registry. The session file persists, so a later launch for the
+# same context respawns and resumes. Runs on every launch; no daemon needed.
+reap_idle_ephemeral "$state_dir" 120 >/dev/null || true
+
+card_url=""
+card_ready() {
+	curl -fsS -m 2 "$card_url" >/dev/null 2>&1
+}
+
+# Readiness means OUR agent answers on this port, not just any agent that
+# won a port race: the Agent Card name must match the definition name.
+card_matches() {
+	_card=$(curl -fsS -m 2 "$card_url" 2>/dev/null) || return 1
+	_card_name=$(printf '%s' "$_card" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+	[ "$_card_name" = "$agent_name" ]
+}
+
+port_free() {
+	node -e 'const net = require("net"); const p = Number(process.argv[1]); const s = net.createServer(); s.once("error", () => process.exit(1)); s.listen(p, "127.0.0.1", () => s.close(() => process.exit(0)))' "$1" >/dev/null 2>&1
+}
+
+registry_value() {
+	if [ -f "$registry" ]; then
+		sed -n "s/^$1=//p" "$registry" | head -n 1
+	fi
+}
+
+pane_exists() {
+	[ -n "$1" ] && zellij action list-panes 2>/dev/null | awk '{print $1}' | grep -qx "$1"
+}
+
+print_result() {
+	# $1 reused (0/1), $2 pane id (may be empty)
+	if [ -n "$json_output" ]; then
+		if [ -n "$2" ]; then _pane_json="\"$2\""; else _pane_json="null"; fi
+		printf '{"name":"%s","endpoint":"http://127.0.0.1:%s","mode":"%s","context":"%s","pane":%s,"reused":%s,"token":"%s"}\n' \
+			"$agent_name" "$port" "$def_mode" "$instance_key" "$_pane_json" "$([ "$1" = "1" ] && printf true || printf false)" "$(registry_value TOKEN)"
+	else
+		if [ "$1" = "1" ]; then _verb="already running"; else _verb="launched"; fi
+		_ctx_suffix=""
+		[ "$def_mode" = "ephemeral" ] && _ctx_suffix=" (context $instance_key)"
+		printf '%s %s on http://127.0.0.1:%s (pane %s)%s\n' "$agent_name" "$_verb" "$port" "${2:-unknown}" "$_ctx_suffix"
+	fi
+}
+
+# Definition change: a registry written for different definition
+# content must not be reused (its pane still runs old model/tools/
+# instructions). Close it and fall through to a fresh spawn. Skipped
+# while another launcher holds this instance's lock: that reservation
+# is in flight, not stale. Registries predating DEF_HASH respawn once.
+if [ ! -d "$lock_dir" ] && [ -f "$registry" ]; then
+	if [ "$(registry_value DEF_HASH)" != "$def_hash" ]; then
+		_old_pane=$(registry_value PANE_ID)
+		if [ -n "$_old_pane" ]; then
+			zellij action close-pane -p "$_old_pane" >/dev/null 2>&1 || true
+		fi
+		rm -f "$registry"
+		printf 'launch: definition %s changed; restarting %s\n' "$agent_name" "$agent_name" >&2
+	fi
+fi
+
+# Reuse path: registered port answers and its pane is alive.
+port=$(registry_value PORT)
+pane_id=$(registry_value PANE_ID)
+if [ -n "$port" ]; then
+	card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+	if card_matches && pane_exists "$pane_id"; then
+		if [ -z "$no_focus" ] && [ -n "$pane_id" ]; then
+			zellij action focus-pane-id "$pane_id" >/dev/null 2>&1 || true
+		fi
+		print_result 1 "$pane_id"
+		exit 0
+	fi
+fi
+
+# Serialize concurrent launchers for the same agent.
+lock_acquired=""
+_lock_deadline=$(( $(date +%s) + 30 ))
+while [ "$(date +%s)" -lt "$_lock_deadline" ]; do
+	if mkdir "$lock_dir" 2>/dev/null; then
+		lock_acquired=1
+		instance_lock_token="$$-$(date +%s)-$def_hash"
+		printf '%s %s\n' "$$" "$instance_lock_token" > "$lock_dir/owner"
+		break
+	fi
+	# Stale-lock recovery: a launcher killed mid-launch leaves its lock
+	# dir behind. Take over only when the lock is older than the
+	# holder's longest section (120s vs 60s readiness) AND its owner pid
+	# is dead or absent, so a merely slow live holder keeps exclusion.
+	if [ -d "$lock_dir" ]; then
+		_lock_age=$(( $(date +%s) - $(stat -c %Y "$lock_dir" 2>/dev/null || date +%s) ))
+		if [ "$_lock_age" -gt 120 ] && lock_owner_dead "$lock_dir"; then
+			rm -f "$lock_dir/owner"
+			rmdir "$lock_dir" 2>/dev/null || true
+			continue
+		fi
+	fi
+	sleep 1
+	port=$(registry_value PORT)
+	pane_id=$(registry_value PANE_ID)
+	if [ -n "$port" ]; then
+		card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+		if card_matches && pane_exists "$pane_id" && [ "$(registry_value DEF_HASH)" = "$def_hash" ]; then
+			print_result 1 "$pane_id"
+			exit 0
+		fi
+	fi
+done
+if [ -z "$lock_acquired" ]; then
+	printf 'launch: timed out waiting for the %s launch lock\n' "$agent_name" >&2
+	exit 1
+fi
+
+# Definition-change re-check under the lock: the pre-lock cleanup is
+# skipped while an instance lock exists, so a launcher that waited on
+# a lock must compare hashes here before reusing.
+if [ -f "$registry" ] && [ "$(registry_value DEF_HASH)" != "$def_hash" ]; then
+	_old_pane=$(registry_value PANE_ID)
+	if [ -n "$_old_pane" ]; then
+		zellij action close-pane -p "$_old_pane" >/dev/null 2>&1 || true
+	fi
+	rm -f "$registry"
+	printf 'launch: definition %s changed; restarting %s\n' "$agent_name" "$agent_name" >&2
+fi
+
+# Re-check under the lock (another launcher may have just started it).
+port=$(registry_value PORT)
+pane_id=$(registry_value PANE_ID)
+if [ -n "$port" ]; then
+	card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+	if card_matches && pane_exists "$pane_id" && [ "$(registry_value DEF_HASH)" = "$def_hash" ]; then
+		print_result 1 "$pane_id"
+		exit 0
+	fi
+fi
+
+# Allocate a port under a global allocation lock, then reserve it in this
+# instance's registry BEFORE spawning: concurrent launchers for other
+# agents skip registered ports, so two launches cannot claim one port.
+# Prefer the registered port when free, else scan upward.
+_alloc_deadline=$(( $(date +%s) + 30 ))
+while [ "$(date +%s)" -lt "$_alloc_deadline" ]; do
+	if mkdir "$alloc_lock_dir" 2>/dev/null; then
+		alloc_lock_acquired=1
+		alloc_lock_token="$$-$(date +%s)-$def_hash"
+		printf '%s %s\n' "$$" "$alloc_lock_token" > "$alloc_lock_dir/owner"
+		break
+	fi
+	# Allocation holders are brief (port scan only). Take over only
+	# when older than the wait deadline itself AND the owner is dead.
+	if [ -d "$alloc_lock_dir" ]; then
+		_alloc_age=$(( $(date +%s) - $(stat -c %Y "$alloc_lock_dir" 2>/dev/null || date +%s) ))
+		if [ "$_alloc_age" -gt 30 ] && lock_owner_dead "$alloc_lock_dir"; then
+			rm -f "$alloc_lock_dir/owner"
+			rmdir "$alloc_lock_dir" 2>/dev/null || true
+			continue
+		fi
+	fi
+	sleep 1
+done
+if [ -z "$alloc_lock_acquired" ]; then
+	printf 'launch: timed out waiting for the port allocation lock\n' >&2
+	exit 1
+fi
+if [ -z "$port" ] || ! port_free "$port"; then
+	_used_ports=$(grep -h '^PORT=' "$state_dir"/*.env 2>/dev/null | cut -d= -f2 | sort -u | tr '\n' ' ')
+	port=""
+	_candidate=9921
+	while [ "$_candidate" -le 9999 ]; do
+		case " $_used_ports " in
+			*" $_candidate "*) ;;
+			*)
+				if port_free "$_candidate"; then
+					port=$_candidate
+					break
+				fi
+				;;
+		esac
+		_candidate=$((_candidate + 1))
+	done
+fi
+if [ -z "$port" ]; then
+	printf 'launch: no free agent port found\n' >&2
+	exit 1
+fi
+agent_token=$(head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+if [ -z "$agent_token" ]; then
+	# Never fall back to a guessable token: fail the launch instead
+	# (the EXIT trap releases both locks token-checked).
+	printf 'launch: failed to generate instance token from /dev/urandom\n' >&2
+	exit 1
+fi
+printf 'PORT=%s\nPANE_ID=\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$agent_name" "$def_mode" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
+chmod 600 "$registry.tmp" 2>/dev/null || true
+mv "$registry.tmp" "$registry"
+release_lock_dir "$alloc_lock_dir" "$alloc_lock_token"
+alloc_lock_acquired=""
+card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
+
+# Compile the definition to Pi flags.
+set -- pi --session-id "$session_id" --model "$def_model"
+if [ -n "$def_thinking" ]; then
+	set -- "$@" --thinking "$def_thinking"
+fi
+if [ "$skills_present" = "1" ]; then
+	set -- "$@" --no-skills
+	while IFS= read -r _skill_path; do
+		[ -n "$_skill_path" ] && set -- "$@" --skill "$_skill_path"
+	done < "$skills_tmp"
+fi
+if [ -n "$mcp_no_mcp" ]; then
+	set -- "$@" --no-mcp
+fi
+if [ -n "$tools_csv" ]; then
+	set -- "$@" --tools "$tools_csv"
+fi
+_body_text=$(cat "$body_tmp")
+if [ -n "$_body_text" ]; then
+	set -- "$@" --append-system-prompt "$_body_text"
+fi
+while IFS= read -r _token; do
+	[ -n "$_token" ] && set -- "$@" "$_token"
+done < "$override_tmp"
+# Depth-1 at the tool layer, regardless of definition tools: launched agents
+# never get agent-calling or tool-discovery tools.
+_exclude_tools="delegate_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode"
+if [ -n "$mcp_exclude_csv" ]; then
+	_exclude_tools="$_exclude_tools,$mcp_exclude_csv"
+fi
+set -- "$@" --exclude-tools "$_exclude_tools"
+set -- "$@" -e "$workspace_dir/pi/extensions/agent-receiver.ts"
+
+caller_pane=${ZELLIJ_PANE_ID:-}
+if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
+	zellij action focus-pane-id "$caller_pane" >/dev/null 2>&1 || true
+fi
+
+if command -v mise >/dev/null 2>&1; then
+	pane_out=$(zellij action new-pane --stacked --name "$pane_label" --cwd "$PWD" -- \
+		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
+		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
+		"AGENT_LAST_SEEN_FILE=$registry" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
+		mise exec -- "$@" 2>&1)
+else
+	pane_out=$(zellij action new-pane --stacked --name "$pane_label" --cwd "$PWD" -- \
+		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
+		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
+		"AGENT_LAST_SEEN_FILE=$registry" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
+		"$@" 2>&1)
+fi
+pane_id=$(printf '%s\n' "$pane_out" | tail -n 1 | tr -d ' \r')
+case $pane_id in
+	terminal_*) ;;
+	*) pane_id="" ;;
+esac
+
+if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
+	zellij action focus-pane-id "$caller_pane" >/dev/null 2>&1 || true
+fi
+
+_deadline=$(( $(date +%s) + 60 ))
+while [ "$(date +%s)" -lt "$_deadline" ]; do
+	if card_matches; then
+		break
+	fi
+	sleep 1
+done
+if ! card_matches; then
+	printf 'launch: agent %s did not become ready on port %s\n' "$agent_name" "$port" >&2
+	if [ -n "$pane_id" ]; then
+		zellij action close-pane -p "$pane_id" >/dev/null 2>&1 || true
+	fi
+	rm -f "$registry"
+	exit 1
+fi
+
+printf 'PORT=%s\nPANE_ID=%s\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$pane_id" "$agent_name" "$def_mode" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
+chmod 600 "$registry.tmp" 2>/dev/null || true
+mv "$registry.tmp" "$registry"
+
+print_result 0 "$pane_id"

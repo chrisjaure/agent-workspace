@@ -15,10 +15,6 @@ After using it for a couple days, I found the current pi permission plugin to be
 
 I want to expose the user to each layer successively so they can see why each layer is necessary for themselves and only proceed when they're ready. This will help them gain intellectual control over the system. I know this is vague. Needs more thought.
 
-## a9bc2321-1d40-40a3-b08c-83f3def880a0: Agent primitive -- 2026-12-11
-
-Pi has no concept of agents (harness with isolated context and specialized instructions that can communicate with other agents), but agents have become a primitive compositional element in today's ecosystem used to unlock more capabilities. There are plugins for Pi but they seem to bake in a lot of assumptions, for example, around specific agents or agent coordination. It also adds a lot of complexity in terms of UI. I can get by without one, but then I become a meatbag transmitting messages between Pi sessions. A simple solution needs more thought to define attributes of a good primitive and nothing more.
-
 ## 996319e6-2685-4284-a05d-6f4485a26d16: Agent effort control -- 2026-12-20
 
 The intent is to control how much effort (tokens, cost, wall-clock) a delegated agent spends on a task. Evidence motivating it: the first real reviewer delegation ran 17 assistant turns and 57 tool calls (615,889 tokens, $0.51) where the advisor spends one turn. `max_turns` (agent primitive slice 6) is a poor proxy: it counts assistant rounds only (tool calls within a turn are not counted), so turns of wildly different token cost count equally, and the agent is never told its budget.

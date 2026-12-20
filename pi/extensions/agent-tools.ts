@@ -73,7 +73,12 @@ async function ensure(name: string, contextId?: string): Promise<any> {
 	return info;
 }
 
-function sendMessage(endpoint: string, text: string, contextId: string, token?: string): Promise<string> {
+function sendMessage(
+	endpoint: string,
+	text: string,
+	contextId: string,
+	token?: string,
+): Promise<{ reply: string; contextId: string }> {
 	return new Promise((resolve, reject) => {
 		const requestId = `delegate-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 		const body = JSON.stringify({
@@ -122,7 +127,24 @@ function sendMessage(endpoint: string, text: string, contextId: string, token?: 
 							);
 							return;
 						}
-						const parts = parsed?.result?.message?.parts;
+						if (parsed?.jsonrpc !== "2.0") {
+							reject(new Error(`malformed response (jsonrpc field missing or not 2.0): ${raw.slice(0, 200)}`));
+							return;
+						}
+						const message = parsed?.result?.message;
+						if (message?.role && message.role !== "ROLE_AGENT") {
+							reject(new Error(`malformed response (unexpected message role '${message.role}')`));
+							return;
+						}
+						if (parsed?.result?.contextId !== contextId) {
+							reject(
+								new Error(
+									`contextId mismatch: sent '${contextId}', got '${parsed?.result?.contextId}'`,
+								),
+							);
+							return;
+						}
+						const parts = message?.parts;
 						if (!Array.isArray(parts)) {
 							reject(new Error(`malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
 							return;
@@ -132,7 +154,7 @@ function sendMessage(endpoint: string, text: string, contextId: string, token?: 
 							reject(new Error("agent returned an empty reply"));
 							return;
 						}
-						resolve(reply);
+						resolve({ reply, contextId: parsed.result.contextId });
 					} catch {
 						reject(new Error(`bad response: ${raw.slice(0, 200)}`));
 					}
@@ -170,7 +192,12 @@ export default function (pi: any) {
 				String(params.name),
 				params.contextId ? String(params.contextId) : undefined,
 			);
-			return { content: [{ type: "text", text: JSON.stringify(info) }], details: info };
+			// The instance token is a credential for the calling process,
+			// not model-visible output: never put it in tool result text
+			// or details (both land in the transcript).
+			const publicInfo = { ...info };
+			delete publicInfo.token;
+			return { content: [{ type: "text", text: JSON.stringify(publicInfo) }], details: publicInfo };
 		},
 	});
 
@@ -196,8 +223,13 @@ export default function (pi: any) {
 				? String(params.contextId)
 				: `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 			const info = await ensure(String(params.name), contextId);
-			const reply = await sendMessage(info.endpoint, String(params.task), contextId, info.token);
-			const out = { reply, contextId, endpoint: info.endpoint, mode: info.mode };
+			const { reply, contextId: serverContextId } = await sendMessage(
+				info.endpoint,
+				String(params.task),
+				contextId,
+				info.token,
+			);
+			const out = { reply, contextId: serverContextId, endpoint: info.endpoint, mode: info.mode };
 			return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
 		},
 	});

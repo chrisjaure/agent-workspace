@@ -18,7 +18,11 @@ agent_state_dir() {
 	# The workspace root comes from AGENT_WORKSPACE_DIR (set by bench);
 	# $PWD is only a fallback for direct sourcing.
 	_ws=${AGENT_WORKSPACE_DIR:-$PWD}
-	_hash=$(printf '%s' "$_ws" | cksum | cut -d' ' -f1)
+	if command -v sha256sum >/dev/null 2>&1; then
+		_hash=$(printf '%s' "$_ws" | sha256sum | cut -c1-16)
+	else
+		_hash=$(printf '%s' "$_ws" | cksum | cut -d' ' -f1,2 | tr -d ' ')
+	fi
 	printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/agent-workspace/agents/ws-$_hash"
 }
 

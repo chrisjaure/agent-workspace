@@ -183,15 +183,21 @@ export default function (pi: any) {
 		return String(content ?? "");
 	}
 
-	function hasUserAfter(index: number, text: string): boolean {
+	// Index of the job's own user entry: the first user entry at or after
+	// the dispatch snapshot whose text contains the job text. Replies and
+	// settle checks are measured from this index, not the snapshot, so a
+	// human message appended while the job was queued cannot be mistaken
+	// for the job (or vice versa). Falls back to the snapshot when no
+	// matching entry is found yet (job not delivered).
+	function userIndexAfter(job: Job): number {
 		const b = branch();
-		for (let i = index; i < b.length; i++) {
+		for (let i = job.snapshotIndex; i < b.length; i++) {
 			const e = b[i];
-			if (e?.type === "message" && e.message?.role === "user" && entryText(e).includes(text)) {
-				return true;
+			if (e?.type === "message" && e.message?.role === "user" && entryText(e).includes(job.text)) {
+				return i;
 			}
 		}
-		return false;
+		return -1;
 	}
 
 	function lastAssistantAfter(index: number): string {
@@ -205,15 +211,20 @@ export default function (pi: any) {
 		return "";
 	}
 
+	function jobReply(job: Job): string {
+		const idx = userIndexAfter(job);
+		return lastAssistantAfter(idx >= 0 ? idx : job.snapshotIndex);
+	}
+
 	function jobSettleBelongsTo(job: Job): boolean {
-		if (!hasUserAfter(job.snapshotIndex, job.text)) return false;
-		return job.turns > 0 || job.budgetExceeded || lastAssistantAfter(job.snapshotIndex) !== "";
+		if (userIndexAfter(job) < 0) return false;
+		return job.turns > 0 || job.budgetExceeded || jobReply(job) !== "";
 	}
 
 	pi.on("turn_end", (_event: any, ctx: any) => {
 		if (!activeJob) return;
 		activeJob.turns++;
-		if (MAX_TURNS > 0 && activeJob.turns > MAX_TURNS && !activeJob.budgetExceeded) {
+		if (MAX_TURNS > 0 && activeJob.turns >= MAX_TURNS && !activeJob.budgetExceeded) {
 			activeJob.budgetExceeded = true;
 			try {
 				ctx?.abort?.();
@@ -263,10 +274,17 @@ export default function (pi: any) {
 			await Promise.race([
 				job.settledPromise,
 				new Promise((_, rej) =>
-					setTimeout(
-						() => rej(new JobError("timeout waiting for agent to settle", -32000, 504)),
-						remaining,
-					),
+					setTimeout(() => {
+						// Abort the still-running turn so a timed-out job
+						// cannot keep producing turns that pollute the
+						// next job's settle/budget attribution.
+						if (activeJob === job) {
+							try {
+								ctxRef?.abort?.();
+							} catch {}
+						}
+						rej(new JobError("timeout waiting for agent to settle", -32000, 504));
+					}, remaining),
 				),
 			]);
 			if (job.budgetExceeded) {
@@ -276,7 +294,7 @@ export default function (pi: any) {
 					429,
 				);
 			}
-			const reply = lastAssistantAfter(job.snapshotIndex);
+			const reply = jobReply(job);
 			if (!reply) {
 				throw new JobError("agent produced no reply (aborted or errored)", -32003, 502);
 			}
@@ -370,10 +388,18 @@ export default function (pi: any) {
 				res.once("close", () => {
 					if (thisJob.responded) return;
 					thisJob.cancelled = true;
-					if (thisJob.dispatched && ctxRef?.abort) {
+					// Only abort when this job is the running one: a late
+					// close from a finished/timed-out job must not abort a
+					// later job's turn. Wake the waiter so an aborted job
+					// with no qualifying turn does not block the queue
+					// until its deadline.
+					if (thisJob.dispatched && activeJob === thisJob) {
 						try {
-							ctxRef.abort();
+							ctxRef?.abort?.();
 						} catch {}
+						const r = thisJob.resolveSettled;
+						thisJob.resolveSettled = null;
+						r?.();
 					}
 				});
 

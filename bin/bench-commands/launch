@@ -299,10 +299,20 @@ case $def_max_turns in
 		exit 1
 		;;
 esac
+if [ -n "$def_max_turns" ]; then
+	if [ "${#def_max_turns}" -gt 6 ] || [ "$def_max_turns" -eq 0 ]; then
+		printf 'launch: invalid max_turns %s in definition %s (positive integer, at most 999999)\n' "$def_max_turns" "$agent_name" >&2
+		exit 1
+	fi
+fi
 # Definition checksum: recorded in the registry so a later launch can
 # detect definition changes and respawn instead of reusing a pane that
 # still runs the old model/tools/instructions.
-def_hash=$(cksum "$definition" | cut -d' ' -f1)
+if command -v sha256sum >/dev/null 2>&1; then
+	def_hash=$(sha256sum "$definition" | cut -c1-32)
+else
+	def_hash=$(cksum "$definition" | cut -d' ' -f1,2 | tr -d ' ')
+fi
 case $context_override in
 	'' ) ;;
 	*[!A-Za-z0-9_-]*)
@@ -407,9 +417,29 @@ fi
 
 lock_acquired=""
 alloc_lock_acquired=""
+instance_lock_token=""
+alloc_lock_token=""
+# Lock dirs carry an owner file ("<pid> <token>"). Release only removes
+# the dir when the stored token is ours, so a stale takeover can never
+# let the original holder delete the replacement holder's lock.
+release_lock_dir() {
+	[ -d "$1" ] || return 0
+	if [ "$(cat "$1/owner" 2>/dev/null || true)" = "$$ $2" ]; then
+		rm -f "$1/owner"
+		rmdir "$1" 2>/dev/null || true
+	fi
+}
+# True when the lock has no owner file or its owner pid is not alive.
+lock_owner_dead() {
+	_owner_pid=$(cat "$1/owner" 2>/dev/null | cut -d' ' -f1)
+	case $_owner_pid in
+	'' | *[!0-9]*) return 0 ;;
+	esac
+	! kill -0 "$_owner_pid" 2>/dev/null
+}
 cleanup() {
-	[ -n "$lock_acquired" ] && rmdir "$lock_dir" 2>/dev/null || true
-	[ -n "$alloc_lock_acquired" ] && rmdir "$alloc_lock_dir" 2>/dev/null || true
+	[ -n "$lock_acquired" ] && release_lock_dir "$lock_dir" "$instance_lock_token"
+	[ -n "$alloc_lock_acquired" ] && release_lock_dir "$alloc_lock_dir" "$alloc_lock_token"
 	rm -f "$parsed_tmp" "$body_tmp" "$override_tmp" "$skills_tmp"
 }
 trap cleanup EXIT
@@ -497,14 +527,18 @@ _lock_deadline=$(( $(date +%s) + 30 ))
 while [ "$(date +%s)" -lt "$_lock_deadline" ]; do
 	if mkdir "$lock_dir" 2>/dev/null; then
 		lock_acquired=1
+		instance_lock_token="$$-$(date +%s)-$def_hash"
+		printf '%s %s\n' "$$" "$instance_lock_token" > "$lock_dir/owner"
 		break
 	fi
 	# Stale-lock recovery: a launcher killed mid-launch leaves its lock
-	# dir behind. The holder's longest locked section is spawn readiness
-	# (60s), so anything older than 120s cannot be a live holder.
+	# dir behind. Take over only when the lock is older than the
+	# holder's longest section (120s vs 60s readiness) AND its owner pid
+	# is dead or absent, so a merely slow live holder keeps exclusion.
 	if [ -d "$lock_dir" ]; then
 		_lock_age=$(( $(date +%s) - $(stat -c %Y "$lock_dir" 2>/dev/null || date +%s) ))
-		if [ "$_lock_age" -gt 120 ]; then
+		if [ "$_lock_age" -gt 120 ] && lock_owner_dead "$lock_dir"; then
+			rm -f "$lock_dir/owner"
 			rmdir "$lock_dir" 2>/dev/null || true
 			continue
 		fi
@@ -514,7 +548,7 @@ while [ "$(date +%s)" -lt "$_lock_deadline" ]; do
 	pane_id=$(registry_value PANE_ID)
 	if [ -n "$port" ]; then
 		card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
-		if card_matches && pane_exists "$pane_id"; then
+		if card_matches && pane_exists "$pane_id" && [ "$(registry_value DEF_HASH)" = "$def_hash" ]; then
 			print_result 1 "$pane_id"
 			exit 0
 		fi
@@ -525,12 +559,24 @@ if [ -z "$lock_acquired" ]; then
 	exit 1
 fi
 
+# Definition-change re-check under the lock: the pre-lock cleanup is
+# skipped while an instance lock exists, so a launcher that waited on
+# a lock must compare hashes here before reusing.
+if [ -f "$registry" ] && [ "$(registry_value DEF_HASH)" != "$def_hash" ]; then
+	_old_pane=$(registry_value PANE_ID)
+	if [ -n "$_old_pane" ]; then
+		zellij action close-pane -p "$_old_pane" >/dev/null 2>&1 || true
+	fi
+	rm -f "$registry"
+	printf 'launch: definition %s changed; restarting %s\n' "$agent_name" "$agent_name" >&2
+fi
+
 # Re-check under the lock (another launcher may have just started it).
 port=$(registry_value PORT)
 pane_id=$(registry_value PANE_ID)
 if [ -n "$port" ]; then
 	card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
-	if card_matches && pane_exists "$pane_id"; then
+	if card_matches && pane_exists "$pane_id" && [ "$(registry_value DEF_HASH)" = "$def_hash" ]; then
 		print_result 1 "$pane_id"
 		exit 0
 	fi
@@ -544,13 +590,16 @@ _alloc_deadline=$(( $(date +%s) + 30 ))
 while [ "$(date +%s)" -lt "$_alloc_deadline" ]; do
 	if mkdir "$alloc_lock_dir" 2>/dev/null; then
 		alloc_lock_acquired=1
+		alloc_lock_token="$$-$(date +%s)-$def_hash"
+		printf '%s %s\n' "$$" "$alloc_lock_token" > "$alloc_lock_dir/owner"
 		break
 	fi
-	# Allocation holders are brief (port scan only); a lock older than
-	# the wait deadline itself is stale and safe to take over.
+	# Allocation holders are brief (port scan only). Take over only
+	# when older than the wait deadline itself AND the owner is dead.
 	if [ -d "$alloc_lock_dir" ]; then
 		_alloc_age=$(( $(date +%s) - $(stat -c %Y "$alloc_lock_dir" 2>/dev/null || date +%s) ))
-		if [ "$_alloc_age" -gt 30 ]; then
+		if [ "$_alloc_age" -gt 30 ] && lock_owner_dead "$alloc_lock_dir"; then
+			rm -f "$alloc_lock_dir/owner"
 			rmdir "$alloc_lock_dir" 2>/dev/null || true
 			continue
 		fi
@@ -584,12 +633,15 @@ if [ -z "$port" ]; then
 fi
 agent_token=$(head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
 if [ -z "$agent_token" ]; then
-	agent_token="tok-$(date +%s)-$$-$def_hash"
+	# Never fall back to a guessable token: fail the launch instead
+	# (the EXIT trap releases both locks token-checked).
+	printf 'launch: failed to generate instance token from /dev/urandom\n' >&2
+	exit 1
 fi
 printf 'PORT=%s\nPANE_ID=\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$agent_name" "$def_mode" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
 chmod 600 "$registry.tmp" 2>/dev/null || true
 mv "$registry.tmp" "$registry"
-rmdir "$alloc_lock_dir" 2>/dev/null || true
+release_lock_dir "$alloc_lock_dir" "$alloc_lock_token"
 alloc_lock_acquired=""
 card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
 

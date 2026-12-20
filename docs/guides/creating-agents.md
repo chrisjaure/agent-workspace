@@ -62,14 +62,14 @@ Failures come back as a result value, not a thrown exception: `{ "error": { "kin
 
 | `kind`               | Meaning                                                                                          | Retryable                            |
 | -------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| `budget_exceeded`    | Job hit the definition's `max_turns` (HTTP 429)                                                  | Yes: fresh context or a smaller task |
+| `budget_exceeded`    | Job hit the definition's `max_turns`                                                             | Yes: fresh context or a smaller task |
 | `timeout`            | Job or request exceeded its deadline                                                             | Yes                                  |
 | `empty_reply`        | Subagent settled with no reply text                                                              | Yes                                  |
 | `launcher_error`     | Transient spawn failure                                                                          | Yes                                  |
 | `launcher_error`     | Definition invalid / identity mismatch (message says which)                                      | No: fix the definition               |
 | `transport_error`    | Endpoint refused the connection (stale subagent); re-ensuring respawns it                        | Yes                                  |
 | `unauthorized`       | Subagent instance token rejected (HTTP 401)                                                      | No: configuration problem            |
-| `malformed_response` | Reply failed protocol validation (id, jsonrpc, role, contextId) or was truncated                 | No                                   |
+| `malformed_response` | Returned `contextId` did not match the context sent with the task                                | No                                   |
 | `aborted`            | The root agent was interrupted; the subagent job was cancelled                                   | No (deliberate cancel)               |
 | `agent_error`        | Any other subagent-side failure, including mid-request resets where the job may already have run | No: retry could duplicate work       |
 

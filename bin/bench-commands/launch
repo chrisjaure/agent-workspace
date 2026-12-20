@@ -87,15 +87,70 @@ list_agents() {
 		[ -f "$_def" ] || continue
 		_base=${_def##*/}
 		_desc=$(sed -n 's/^description:[[:space:]]*//p' "$_def" | head -n 1)
-		printf '  %-16s %s\n' "${_base%.md}" "$_desc"
+		_mode=$(sed -n 's/^mode:[[:space:]]*//p' "$_def" | head -n 1)
+		[ -n "$_mode" ] || _mode=persistent
+		printf '  %-16s %-11s %s\n' "${_base%.md}" "$_mode" "$_desc"
 	done
 }
 
 if [ -z "$agent_name" ]; then
-	printf 'Available agents:\n' >&2
-	list_agents >&2
-	usage
-	exit 2
+	# Bare launch: interactive picker for humans on a terminal; anything
+	# else (agent callers, pipes, --json) just lists definitions. Flags
+	# already parsed (--mode/--context) carry into the picked launch, so
+	# the human-only mode override surface works from the picker too.
+	if [ -n "$json_output" ] || [ ! -t 0 ] || [ ! -t 2 ]; then
+		printf 'Available agents:\n' >&2
+		list_agents >&2
+		usage
+		exit 2
+	fi
+	_entries_tmp=$(mktemp)
+	for _def in "$agents_dir"/*.md; do
+		[ -f "$_def" ] || continue
+		_base=${_def##*/}
+		_desc=$(sed -n 's/^description:[[:space:]]*//p' "$_def" | head -n 1)
+		_mode=$(sed -n 's/^mode:[[:space:]]*//p' "$_def" | head -n 1)
+		[ -n "$_mode" ] || _mode=persistent
+		printf '%s\t%s\t%s\n' "${_base%.md}" "$_mode" "$_desc" >> "$_entries_tmp"
+	done
+	if [ ! -s "$_entries_tmp" ]; then
+		rm -f "$_entries_tmp"
+		printf 'launch: no agent definitions in agents/\n' >&2
+		exit 1
+	fi
+	if command -v fzf >/dev/null 2>&1; then
+		if ! _selection=$(fzf --delimiter="$(printf '\t')" --with-nth=1,2,3 --accept-nth=1 --layout=reverse --prompt='agent> ' < "$_entries_tmp"); then
+			rm -f "$_entries_tmp"
+			exit 0
+		fi
+	else
+		_i=0
+		printf 'Available agents:\n' >&2
+		while IFS="$(printf '\t')" read -r _n _m _d; do
+			_i=$((_i + 1))
+			printf '  %s) %-16s %-11s %s\n' "$_i" "$_n" "$_m" "$_d" >&2
+		done < "$_entries_tmp"
+		printf 'Pick a number: ' >&2
+		if ! IFS= read -r _choice; then
+			rm -f "$_entries_tmp"
+			exit 0
+		fi
+		case $_choice in
+			''|*[!0-9]*)
+				rm -f "$_entries_tmp"
+				printf 'launch: not a number: %s\n' "$_choice" >&2
+				exit 2
+				;;
+		esac
+		_selection=$(sed -n "${_choice}p" "$_entries_tmp" | cut -f1)
+		if [ -z "$_selection" ]; then
+			rm -f "$_entries_tmp"
+			printf 'launch: no agent numbered %s\n' "$_choice" >&2
+			exit 2
+		fi
+	fi
+	rm -f "$_entries_tmp"
+	agent_name=$_selection
 fi
 
 case $agent_name in
@@ -315,8 +370,9 @@ if [ "$mcp_present" = "1" ]; then
 	fi
 fi
 
-state_base=${XDG_STATE_HOME:-$HOME/.local/state}
-state_dir="$state_base/agent-workspace/agents"
+# shellcheck source=../lib/agent-instances.sh
+. "$workspace_dir/bin/lib/agent-instances.sh"
+state_dir=$(agent_state_dir)
 mkdir -p "$state_dir"
 
 # Instance identity: persistent agents are singletons keyed by name;
@@ -349,22 +405,7 @@ trap cleanup EXIT
 # by the receiver on each task and heartbeat while a task runs) lose their
 # pane and registry. The session file persists, so a later launch for the
 # same context respawns and resumes. Runs on every launch; no daemon needed.
-reap_stale_ephemeral() {
-	_now=$(date +%s)
-	for _f in "$state_dir"/*--*.env; do
-		[ -f "$_f" ] || continue
-		_base=${_f%.env}
-		[ -d "$_base.lock.d" ] && continue
-		_mtime=$(stat -c %Y "$_f" 2>/dev/null || echo "$_now")
-		[ $((_now - _mtime)) -le 120 ] && continue
-		_pane=$(sed -n 's/^PANE_ID=//p' "$_f" | head -n 1)
-		if [ -n "$_pane" ]; then
-			zellij action close-pane -p "$_pane" >/dev/null 2>&1 || true
-		fi
-		rm -f "$_f"
-	done
-}
-reap_stale_ephemeral
+reap_idle_ephemeral "$state_dir" 120 >/dev/null || true
 
 card_url=""
 card_ready() {
@@ -494,7 +535,7 @@ if [ -z "$port" ]; then
 	printf 'launch: no free agent port found\n' >&2
 	exit 1
 fi
-printf 'PORT=%s\nPANE_ID=\n' "$port" > "$registry.tmp"
+printf 'PORT=%s\nPANE_ID=\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\n' "$port" "$agent_name" "$def_mode" "$instance_key" "$pane_label" > "$registry.tmp"
 mv "$registry.tmp" "$registry"
 rmdir "$alloc_lock_dir" 2>/dev/null || true
 alloc_lock_acquired=""
@@ -579,7 +620,7 @@ if ! card_matches; then
 	exit 1
 fi
 
-printf 'PORT=%s\nPANE_ID=%s\n' "$port" "$pane_id" > "$registry.tmp"
+printf 'PORT=%s\nPANE_ID=%s\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\n' "$port" "$pane_id" "$agent_name" "$def_mode" "$instance_key" "$pane_label" > "$registry.tmp"
 mv "$registry.tmp" "$registry"
 
 print_result 0 "$pane_id"

@@ -1,0 +1,93 @@
+# shellcheck shell=sh
+# Shared helpers for launcher instance registries.
+#
+# A registry is one file per running (or once-running) agent instance under
+# the launcher state dir: `<name>.env` for persistent singletons,
+# `<name>--<context>.env` for ephemeral instances. Keys: PORT, PANE_ID,
+# NAME, MODE, CONTEXT, LABEL. Registries written before NAME/MODE/CONTEXT/
+# LABEL existed are inferred from the filename and the definition file.
+# The registry mtime is the instance's last-seen time (the receiver touches
+# it on each task and heartbeats while a task runs), so idle age is
+# computed from stat, never from file contents.
+#
+# This file is sourced, not executed.
+
+agent_state_dir() {
+	printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/agent-workspace/agents"
+}
+
+registry_get() {
+	# $1 registry file, $2 key
+	[ -f "$1" ] || return 0
+	sed -n "s/^$2=//p" "$1" | head -n 1
+}
+
+# parse_instance_file <file>
+# Sets globals: ai_key ai_name ai_context ai_mode ai_label ai_port ai_pane
+# shellcheck disable=SC2034
+parse_instance_file() {
+	_base=${1##*/}
+	ai_key=${_base%.env}
+	ai_name=$(registry_get "$1" NAME)
+	ai_context=$(registry_get "$1" CONTEXT)
+	if [ -z "$ai_context" ]; then
+		case $ai_key in
+			*--*) ai_context=${ai_key#*--} ;;
+		esac
+	fi
+	if [ -z "$ai_name" ]; then
+		case $ai_key in
+			*--*) ai_name=${ai_key%%--*} ;;
+			*) ai_name=$ai_key ;;
+		esac
+	fi
+	ai_mode=$(registry_get "$1" MODE)
+	if [ -z "$ai_mode" ] && [ -n "${AGENT_WORKSPACE_DIR:-}" ]; then
+		_def="$AGENT_WORKSPACE_DIR/agents/$ai_name.md"
+		if [ -f "$_def" ]; then
+			ai_mode=$(sed -n 's/^mode:[[:space:]]*//p' "$_def" | head -n 1)
+		fi
+	fi
+	[ -n "$ai_mode" ] || ai_mode=unknown
+	ai_label=$(registry_get "$1" LABEL)
+	if [ -z "$ai_label" ]; then
+		if [ -n "$ai_context" ]; then
+			ai_label="$ai_name-$ai_context"
+		else
+			ai_label="$ai_name"
+		fi
+	fi
+	ai_port=$(registry_get "$1" PORT)
+	ai_pane=$(registry_get "$1" PANE_ID)
+}
+
+# reap_idle_ephemeral <state_dir> <max_idle_seconds>
+# Closes panes and removes registries for ephemeral instances idle longer
+# than the limit (instances with a live launch lock are skipped). Prints
+# the key of each reaped instance, one per line.
+reap_idle_ephemeral() {
+	_now=$(date +%s)
+	for _f in "$1"/*--*.env; do
+		[ -f "$_f" ] || continue
+		_base=${_f%.env}
+		[ -d "$_base.lock.d" ] && continue
+		_mtime=$(stat -c %Y "$_f" 2>/dev/null || echo "$_now")
+		[ $((_now - _mtime)) -le "$2" ] && continue
+		_pane=$(registry_get "$_f" PANE_ID)
+		if [ -n "$_pane" ]; then
+			zellij action close-pane -p "$_pane" >/dev/null 2>&1 || true
+		fi
+		rm -f "$_f"
+		printf '%s\n' "${_f##*/}" | sed 's/\.env$//'
+	done
+}
+
+# stop_instance_file <file>
+# Closes the instance pane (if any) and removes its registry.
+stop_instance_file() {
+	parse_instance_file "$1"
+	if [ -n "$ai_pane" ]; then
+		zellij action close-pane -p "$ai_pane" >/dev/null 2>&1 || true
+	fi
+	rm -f "$1"
+}

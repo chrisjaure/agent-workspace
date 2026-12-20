@@ -17,7 +17,7 @@ A ──delegate_agent (HTTP SendMessage)──► B (stacked pane in A's tab, l
 
 ## Decisions
 
-- Invocation: same primitive for human and agent callers. Human entry point is `bench launch <name>`. Bare `bench launch` currently lists definitions and exits 2; an interactive picker is deferred to slice 5.
+- Invocation: same primitive for human and agent callers. Human entry point is `bench launch <name>`, or bare `bench launch` on a terminal for an interactive picker (fzf when available, numbered fallback otherwise; non-terminal callers still get the definition list and exit 2). Flags parsed before the picker (`--mode`, `--context`) carry into the picked launch. Instance lifecycle for humans: `bench agents` lists instances, `stop` closes one (by instance key, pane id, unique agent name, or `--all`), and `reap` reaps idle ephemeral instances on demand; `stop`/`reap` refuse at depth 1.
 - Agent definitions live only in workspace-root `agents/<name>.md`. No per-project definitions. This does not by itself prevent self-modification: definitions live in the workspace root, which write-capable agents can edit. V1 enforcement is the tool allowlist plus depth-1 exclusions, not definition location.
 - Definition contract (v1):
   - `name`: stable identifier, matches the filename. Also used as the pane name (`new-pane --name`), even if two instances of the same agent exist.
@@ -115,6 +115,16 @@ Three mechanisms, all through the workspace permission system (`@gotgenes/pi-per
 
 End-to-end verification (permission review log plus replies): an ephemeral asker's ask-gated `find` call was approved by the link (`decidedBy: authorizer agent-definition allow`) and completed unattended; a temporary ephemeral definition with no declared tools had both an undeclared `bash` ask and an `external_directory_read` ask denied by the link with reasons, returning in seconds; a fresh driver session with no `--auto-approve` ran two `delegate_agent` calls (store plus recall, `delta-999`) with no human approval; a respawned persistent reviewer on the new code auto-approved its declared `find`, while its external-path read deferred to a real `Permission Required` prompt in its pane (denied from the keyboard, agent recovered cleanly). Note: sessions already running at config-change time keep the old loaded code and log one unregistered-link warning per ask until reloaded (fail-safe skip; behavior unchanged).
 
+## Slice 5 results (lifecycle and UX)
+
+Bare `bench launch` on a terminal now picks a definition interactively: entries show name, mode, and description; `fzf` is used when available (same pattern as bare `bench`), with a numbered prompt as fallback. Non-terminal and `--json` bare launches keep the slice 1 behavior (list to stderr, exit 2), so agent callers are unaffected. Parsed flags carry through the picker, which keeps `--mode`/`--context` a human-only surface: agent tools never expose them, and the picker shows the mode it will honor.
+
+The new `bench agents` command surfaces launcher state: `bench agents` (or `--json`) lists every registered instance with its label (pane name), mode, context, port, pane id, idle age, and a status (`running` when the pane is alive and its Agent Card name matches, `starting` when no card answers yet, `stale` when the pane is gone). `bench agents stop <instance>` closes the pane and removes the registry; the target resolves as pane id, then exact instance key, then unique agent name (an ambiguous name lists the candidate keys and exits 2), and `stop --all` stops everything. `bench agents reap` runs the same 120s idle reap the launcher does lazily on every launch. Both mutations refuse under `AGENT_DEPTH=1`; listing stays readable.
+
+Registry and reap logic shared by `launch` and `agents` now lives in `bin/lib/agent-instances.sh` (registry parsing with filename/definition inference for pre-slice-5 registries, idle reap, stop). New registries record `NAME`/`MODE`/`CONTEXT`/`LABEL` alongside `PORT`/`PANE_ID`; the recorded mode is the effective launch mode, so a human `--mode` override shows up correctly in listings.
+
+End-to-end verification: listing rendered pre-slice-5 registries by inference (the slice 4 temp instances showed as `stale` with correct labels and modes); a picker run over a pseudo-TTY selected `asker` in fzf and launched it; a bare picker launch with `--mode persistent` produced a persistent singleton whose registry mode recorded `persistent`; `stop` worked by exact key and refused an ambiguous agent name with both candidate keys; `stop --all` and a by-name `stop reviewer` closed panes and removed registries; backdating an ephemeral registry past 120s made `bench agents reap` close its pane; `AGENT_DEPTH=1 bench agents stop --all` refused; and a `delegate_agent` regression call to the reviewer still returned its reply after the launcher refactor. `shellcheck` clean; `tests/check.sh` passes.
+
 ## Reversal trigger: adopt pi-a2a for full protocol support
 
 Slice 1 deliberately does not ship pi-a2a: our receiver (`pi/extensions/agent-receiver.ts`) and the `delegate_agent` tool's internal client implement only Agent Card plus sync `SendMessage`, and pi-a2a was removed from `pi/settings.json` packages (one-line revert; package files remain under `pi/npm/`). Revisit and adopt pi-a2a (keeping it out of launched agents, or vendoring it with host-session dispatch) when any of these triggers fires:
@@ -142,5 +152,5 @@ Fixed immediately: the registered-port skip list in `bin/bench-commands/launch` 
 
 ## Out of scope for the POC
 
-- Slice 1 shipped the `bench launch` implementation (stacked-pane spawning, lazy wake via `delegate_agent`); the interactive picker is deferred to slice 5.
+- Slice 1 shipped the `bench launch` implementation (stacked-pane spawning, lazy wake via `delegate_agent`); slice 5 added the interactive picker and `bench agents` lifecycle surface.
 - Model tiers, `role`, sandbox profiles, root `skills/` and `mcp/` catalogs.

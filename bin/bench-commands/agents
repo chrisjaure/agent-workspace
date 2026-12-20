@@ -1,5 +1,5 @@
 #!/bin/sh
-# bench-description: List launched agent instances (observation only).
+# bench-description: List launched subagent instances (observation only).
 # bench-requires: zellij curl
 set -eu
 
@@ -26,7 +26,7 @@ case ${1-} in
 		exit 0
 		;;
 	*)
-		printf 'agents: unknown subcommand %s (only list is supported; instances are reaped lazily by the launcher)\n' "$1" >&2
+		printf 'agents: unknown subcommand %s (only list is supported; subagents are reaped lazily by the launcher)\n' "$1" >&2
 		usage
 		exit 2
 		;;
@@ -98,7 +98,7 @@ list_instances() {
 	done
 	[ -n "$_json" ] && printf ']\n'
 	if [ -z "$_json" ] && [ -z "$_now_file" ]; then
-		printf 'No agent instances registered.\n'
+		printf 'No subagent instances registered.\n'
 	fi
 	return 0
 }
@@ -110,6 +110,6 @@ elif [ "$#" -gt 1 ]; then
 	exit 2
 else
 	printf '%-34s %-18s %-30s %-5s %-10s %-5s %s\n' \
-		'INSTANCE' 'LABEL' 'CONTEXT' 'PORT' 'PANE' 'IDLE' 'STATUS'
+		'SUBAGENT' 'LABEL' 'CONTEXT' 'PORT' 'PANE' 'IDLE' 'STATUS'
 	list_instances
 fi

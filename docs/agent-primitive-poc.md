@@ -1,15 +1,17 @@
 # Agent primitive: POC plan
 
+> Current status: this is the POC and slice history for the shipped mechanism. Current terms and contract live in the [glossary](glossary.md) (root agent and subagent) and the [creating agents guide](guides/creating-agents.md). Older labels below ("agent primitive", persistent/ephemeral modes, `ensure_agent`, manual launching) describe shapes tested or shipped at the time, not the current contract; read the slice narratives as history.
+
 POC for [TODO a9bc2321-1d40-40a3-b08c-83f3def880a0](../TODO.md): an agent primitive where invoking an agent is the same operation for a human and for another agent. The only difference is the caller. Communication uses the [A2A protocol](https://a2a-protocol.org/latest/specification/). The POC tested the [@bacnh85/pi-a2a](https://pi.dev/packages/@bacnh85/pi-a2a) Pi extension ([source](https://github.com/bacnh85/pi-extensions/tree/main/pi-a2a)); slice 1 ships workspace-owned minimal equivalents instead (see Slice 1 results and the Reversal trigger section).
 
 ## Model
 
 ```
-A (root session) ──delegate_agent (bench launch + HTTP SendMessage)──► B (stacked pane in A's tab, lazy-spawned on first task)
+A (root agent) ──delegate_agent (bench launch + HTTP SendMessage)──► B (subagent, stacked pane in A's tab, lazy-spawned on first task)
 ```
 
-- "Parent" is relative: A is B's parent only because A invoked B. A is the user's root session.
-- Every agent runs visibly in a stacked pane sharing its parent's tab (`zellij action new-pane --stacked`), so the human can watch every tool call, interject, and flip between parent and subagent panes in place.
+- "Parent" is relative: A is B's parent only because A invoked B. A is a root agent (depth 0); B is its subagent (depth 1).
+- Every subagent runs visibly in a stacked pane sharing its root agent's tab (`zellij action new-pane --stacked`), so the human can watch every tool call, interject, and flip between root agent and subagent panes in place.
 - Depth is capped at 1: a subagent (B) cannot spawn its own subagents. Enforcement method is open (see POC questions).
 - A follow-up call in the same A2A context continues the same B pane and session.
 - B inherits A's working directory. A human-launched root inherits its pane's working directory.
@@ -34,7 +36,7 @@ A (root session) ──delegate_agent (bench launch + HTTP SendMessage)──►
 - Lifecycle is one mechanism for every definition: a fresh instance per A2A context, transient endpoint, isolated conversation, parallel instances of the same definition allowed. There is no singleton/persona identity and no mode field or override; continuity is entirely caller-managed by reusing a `contextId`.
 - Context idle teardown: instances close after 2 minutes without a message. Teardown is cheap because the launcher assigns a stable Pi session ID per context (`pi --session-id <agent>-<context>`, verified in Pi 1.10.0 CLI): the pane and process can die while the session file persists, and the next message for that context respawns the pane resuming the same session. The 2-minute value is a tuning knob (respawn latency vs idle processes in the stack), not an architectural choice.
 - The receiver extension (`pi/extensions/agent-receiver.ts`) auto-loads in every session but stays inert unless the launcher sets `AGENT_A2A_PORT`; when active it is an in-process Node stdlib HTTP server (no extra process, localhost bind), so idle cost is one listening socket. The earlier pi-a2a POC server had the same shape. Exact CPU/RSS numbers are unmeasured; measuring them is a POC check.
-- Inbound A2A tasks run in the receiving agent's visible TUI session itself, not in a hidden child session.
+- Inbound A2A tasks run in the receiving subagent's visible TUI session itself, not in a hidden child session.
 - Default call mode for the POC is sync (caller waits for the reply). Async dispatch (ack plus polling) is revisited if parallel fan-out becomes a real use.
 - POC runs in this workspace's real Pi config (`pi/`) so results are directly observable.
 

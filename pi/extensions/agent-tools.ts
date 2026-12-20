@@ -358,10 +358,10 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "delegate_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named agent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for workspace agents. Each new contextId is an isolated instance (parallel-safe); pass a previous contextId to continue that conversation.\nAvailable agents:\n${catalog}`,
+		description: `Delegate a task to a named subagent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for root agents. Each new contextId is an isolated subagent instance (parallel-safe); pass a previous contextId to continue that conversation.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
-			name: Type.String({ description: "Agent name" }),
-			task: Type.String({ description: "Task text for the agent" }),
+			name: Type.String({ description: "Subagent name (agent definition name)" }),
+			task: Type.String({ description: "Task text for the subagent" }),
 			contextId: Type.Optional(
 				Type.String({
 					description:

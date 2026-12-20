@@ -1,5 +1,5 @@
 #!/bin/sh
-# bench-description: Launch a named agent in a stacked pane, or ensure it is running.
+# bench-description: Launch a named subagent in a stacked pane, or ensure it is running.
 # bench-requires: zellij curl node
 # bench-requires-optional: mise
 set -eu

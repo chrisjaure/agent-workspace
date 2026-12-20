@@ -89,7 +89,7 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 		return {
 			kind: "deny",
 			reason:
-				"path/external-directory access needs human approval, and launched agents fail fast instead of prompting (the caller is blocked waiting for a reply)",
+				"path/external-directory access needs human approval, and launched subagents fail fast instead of prompting (the caller is blocked waiting for a reply)",
 		};
 	}
 	const declared = (process.env.AGENT_TOOLS || "")
@@ -101,7 +101,7 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 	}
 	return {
 		kind: "deny",
-		reason: `tool '${toolName || surface || "unknown"}' is not in this agent definition's tools, and launched agents fail fast instead of prompting`,
+		reason: `tool '${toolName || surface || "unknown"}' is not in this agent definition's tools, and launched subagents fail fast instead of prompting`,
 	};
 }
 

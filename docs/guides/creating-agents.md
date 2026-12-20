@@ -1,13 +1,13 @@
-# Create an agent
+# Create a subagent definition
 
 > [!NOTE]
 > Experimental. This guide may change!
 
-An agent definition in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `delegate_agent` from a root agent; the launcher (`bench launch`, invoked by that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
+An [agent definition](../glossary.md) in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `delegate_agent` from a root agent; the launcher (`bench launch`, invoked by that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
 
 ## The trigger
 
-Create an agent when you catch yourself setting up the same job for the third time: re-specifying the same tools or model, re-explaining the same background, or re-stating the same constraints (read-only, cite sources, never delegate) in session after session. The definition is where that repeated setup belongs.
+Create a subagent definition when you catch yourself setting up the same job for the third time: re-specifying the same tools or model, re-explaining the same background, or re-stating the same constraints (read-only, cite sources, never delegate) in session after session. The definition is where that repeated setup belongs.
 
 First check the alternatives, which often fit better:
 

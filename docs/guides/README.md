@@ -9,7 +9,7 @@ These task-oriented guides show users how to adapt the workspace: where a settin
 - [Git diff review](./git-tools.md)
 - [Change Pi agent permissions](./pi-permissions.md)
 - [Customize Pi with skills](./pi-skills.md)
-- [Create an agent](./creating-agents.md)
+- [Create a subagent definition](./creating-agents.md)
 - [Change the workspace theme](./workspace-theme.md)
 
 ## Malleability scorecard

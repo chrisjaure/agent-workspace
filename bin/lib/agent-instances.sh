@@ -11,6 +11,69 @@
 # computed from stat, never from file contents.
 #
 # This file is sourced, not executed.
+#
+# Surface seam (internal): all agent-path terminal-surface access goes
+# through the surface_* functions below, never direct Zellij calls, so
+# tests can fake the surface with one executable instead of emulating
+# Zellij verbs. Set SURFACE_BIN to an executable spoken to with a verb as
+# argv[1]: `current`, `focus <id>`, `close <id>`, `list` (pane ids, one per
+# line), `open-stacked <name> <cwd> <cmd...>` (prints the new pane id).
+# Deliberate trade-off: this is an internal seam, not a public primitive
+# like bin/workspace-open. A public workspace-pane primitive
+# (open/close/list/focus/current) is the cleaner long-term boundary if a
+# second surface appears or non-agent consumers need pane lifecycle;
+# revisit then. Until then SURFACE_BIN is test infrastructure, not a
+# supported interface, and Zellij remains the only real backend.
+
+surface_current_pane() {
+	if [ -n "${SURFACE_BIN:-}" ]; then
+		"$SURFACE_BIN" current
+	else
+		printf '%s\n' "${ZELLIJ_PANE_ID:-}"
+	fi
+}
+
+surface_focus_pane() {
+	[ -n "$1" ] || return 0
+	if [ -n "${SURFACE_BIN:-}" ]; then
+		"$SURFACE_BIN" focus "$1" >/dev/null 2>&1 || true
+	else
+		zellij action focus-pane-id "$1" >/dev/null 2>&1 || true
+	fi
+}
+
+surface_close_pane() {
+	[ -n "$1" ] || return 0
+	if [ -n "${SURFACE_BIN:-}" ]; then
+		"$SURFACE_BIN" close "$1" >/dev/null 2>&1 || true
+	else
+		zellij action close-pane -p "$1" >/dev/null 2>&1 || true
+	fi
+}
+
+surface_list_panes() {
+	if [ -n "${SURFACE_BIN:-}" ]; then
+		"$SURFACE_BIN" list
+	else
+		zellij action list-panes 2>/dev/null | awk '{print $1}'
+	fi
+}
+
+surface_pane_exists() {
+	[ -n "$1" ] && surface_list_panes | grep -qx "$1"
+}
+
+# surface_open_stacked <name> <cwd> <cmd...>: prints the new pane id.
+surface_open_stacked() {
+	_surface_name=$1
+	_surface_cwd=$2
+	shift 2
+	if [ -n "${SURFACE_BIN:-}" ]; then
+		"$SURFACE_BIN" open-stacked "$_surface_name" "$_surface_cwd" "$@"
+	else
+		zellij action new-pane --stacked --name "$_surface_name" --cwd "$_surface_cwd" -- "$@"
+	fi
+}
 
 agent_state_dir() {
 	# Registries are keyed by workspace: two workspaces defining an agent
@@ -85,7 +148,7 @@ reap_idle_ephemeral() {
 		[ $((_now - _mtime)) -le "$2" ] && continue
 		_pane=$(registry_get "$_f" PANE_ID)
 		if [ -n "$_pane" ]; then
-			zellij action close-pane -p "$_pane" >/dev/null 2>&1 || true
+			surface_close_pane "$_pane"
 		fi
 		rm -f "$_f"
 		printf '%s\n' "${_f##*/}" | sed 's/\.env$//'
@@ -97,7 +160,7 @@ reap_idle_ephemeral() {
 stop_instance_file() {
 	parse_instance_file "$1"
 	if [ -n "$ai_pane" ]; then
-		zellij action close-pane -p "$ai_pane" >/dev/null 2>&1 || true
+		surface_close_pane "$ai_pane"
 	fi
 	rm -f "$1"
 }

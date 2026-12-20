@@ -474,7 +474,7 @@ registry_value() {
 }
 
 pane_exists() {
-	[ -n "$1" ] && zellij action list-panes 2>/dev/null | awk '{print $1}' | grep -qx "$1"
+	surface_pane_exists "$1"
 }
 
 print_result() {
@@ -500,7 +500,7 @@ if [ ! -d "$lock_dir" ] && [ -f "$registry" ]; then
 	if [ "$(registry_value DEF_HASH)" != "$def_hash" ]; then
 		_old_pane=$(registry_value PANE_ID)
 		if [ -n "$_old_pane" ]; then
-			zellij action close-pane -p "$_old_pane" >/dev/null 2>&1 || true
+			surface_close_pane "$_old_pane"
 		fi
 		rm -f "$registry"
 		printf 'launch: definition %s changed; restarting %s\n' "$agent_name" "$agent_name" >&2
@@ -514,7 +514,7 @@ if [ -n "$port" ]; then
 	card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
 	if card_matches && pane_exists "$pane_id"; then
 		if [ -z "$no_focus" ] && [ -n "$pane_id" ]; then
-			zellij action focus-pane-id "$pane_id" >/dev/null 2>&1 || true
+			surface_focus_pane "$pane_id"
 		fi
 		print_result 1 "$pane_id"
 		exit 0
@@ -565,7 +565,7 @@ fi
 if [ -f "$registry" ] && [ "$(registry_value DEF_HASH)" != "$def_hash" ]; then
 	_old_pane=$(registry_value PANE_ID)
 	if [ -n "$_old_pane" ]; then
-		zellij action close-pane -p "$_old_pane" >/dev/null 2>&1 || true
+		surface_close_pane "$_old_pane"
 	fi
 	rm -f "$registry"
 	printf 'launch: definition %s changed; restarting %s\n' "$agent_name" "$agent_name" >&2
@@ -678,20 +678,20 @@ fi
 set -- "$@" --exclude-tools "$_exclude_tools"
 set -- "$@" -e "$workspace_dir/pi/extensions/agent-receiver.ts"
 
-caller_pane=${ZELLIJ_PANE_ID:-}
+caller_pane=$(surface_current_pane)
 if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
-	zellij action focus-pane-id "$caller_pane" >/dev/null 2>&1 || true
+	surface_focus_pane "$caller_pane"
 fi
 
 if command -v mise >/dev/null 2>&1; then
-	pane_out=$(zellij action new-pane --stacked --name "$pane_label" --cwd "$PWD" -- \
+	pane_out=$(surface_open_stacked "$pane_label" "$PWD" \
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
 		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
 		mise exec -- "$@" 2>&1)
 else
-	pane_out=$(zellij action new-pane --stacked --name "$pane_label" --cwd "$PWD" -- \
+	pane_out=$(surface_open_stacked "$pane_label" "$PWD" \
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
@@ -705,7 +705,7 @@ case $pane_id in
 esac
 
 if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
-	zellij action focus-pane-id "$caller_pane" >/dev/null 2>&1 || true
+	surface_focus_pane "$caller_pane"
 fi
 
 _deadline=$(( $(date +%s) + 60 ))
@@ -718,7 +718,7 @@ done
 if ! card_matches; then
 	printf 'launch: agent %s did not become ready on port %s\n' "$agent_name" "$port" >&2
 	if [ -n "$pane_id" ]; then
-		zellij action close-pane -p "$pane_id" >/dev/null 2>&1 || true
+		surface_close_pane "$pane_id"
 	fi
 	rm -f "$registry"
 	exit 1

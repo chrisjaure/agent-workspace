@@ -3,7 +3,7 @@
 > [!NOTE]
 > Experimental. This guide may change!
 
-An agent definition in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Agents are reached only through `delegate_agent` from a root session; the launcher (`bench launch`, invoked by that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched agent still reads from its working directory.
+An agent definition in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `delegate_agent` from a root agent; the launcher (`bench launch`, invoked by that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
 
 ## The trigger
 
@@ -16,7 +16,7 @@ First check the alternatives, which often fit better:
 | A one-off task                                                                                            | The prompt for the current session; no definition                                 |
 | Instructions the main session should follow                                                               | A skill (see [Customize Pi with skills](./pi-skills.md))                          |
 | A role only one repository needs                                                                          | That repository's `AGENTS.md` or `.pi/` config; the repo defines its single agent |
-| A sensitive change a human must supervise (for example permission policy)                                 | The supervised main session, or a skill; not an unattended agent                  |
+| A sensitive change a human must supervise (for example permission policy)                                 | The supervised main session, or a skill; not an unattended subagent               |
 | A recurring, scoped, checkable job with stable tool and model needs, usable from more than one repository | A new definition in `agents/` (this guide)                                        |
 
 ## Criteria
@@ -27,56 +27,56 @@ A candidate job should pass all of these before you write a definition. They com
 2. **Time spread:** those sessions span at least 2 distinct days, so one busy afternoon building a feature does not count as a recurring job.
 3. **Repo spread or portability:** the evidence comes from at least 2 repositories, or the job shape is portable and the definition body contains zero conventions from a single repository. Worked example: a notes-vault curator failed this test. The draft and terminology rules it would encode belong to the `notes` repository, so they belong in `notes/AGENTS.md`, not in a workspace-root definition.
 4. **Non-duplication:** the rules are not already stated in the global `AGENTS.md` or the target repository's `AGENTS.md`. A "docs writer" job for this workspace failed here: its style rules already live in those files.
-5. **Delegation fit:** tasks are scoped, the result can be checked without watching every step, and parallel or unattended execution is welcome. Work you co-design interactively in the main session is that session's job, not a delegated agent's.
+5. **Delegation fit:** tasks are scoped, the result can be checked without watching every step, and parallel or unattended execution is welcome. Work you co-design interactively in the main session is that session's job, not a subagent's.
 
 The existing definitions show the portable shapes: [`reviewer`](../../agents/reviewer.md) is read-only for code and document review; [`architect`](../../agents/architect.md) is read-only and high-thinking, judging direction against whichever repository it is launched in.
 
 ## Create the definition
 
-Create `agents/<name>.md`. The `name` must match the filename, and `model` is required; everything else has a default (omitting `tools` gives the agent Pi's default tools). There is no `mode` field: lifecycle is always per-context.
+Create `agents/<name>.md`. The `name` must match the filename, and `model` is required; everything else has a default (omitting `tools` gives the subagent Pi's default tools). There is no `mode` field: lifecycle is always per-context.
 
 ```markdown
 ---
 name: my-agent
-description: One line calling agents see.
+description: One line root agents see.
 model: provider/model-id
 tools: [read, grep, find, ls]
 ---
 
-Instructions appended to the agent's system prompt.
+Instructions appended to the subagent's system prompt.
 ```
 
-Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even empty, to scope what loads; undeclared means everything loads), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the agent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that agent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly.
+Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even empty, to scope what loads; undeclared means everything loads), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly.
 
 ## Check that it works
 
 1. Run `bench launch my-agent --context check-1` from a trusted session (this is the plumbing `delegate_agent` uses; output is JSON). Unknown skills or MCP servers, a missing model, and invalid field values fail here with a specific message.
 2. Open the pane and confirm the footer model and available tools match the definition.
-3. Observe instances with `bench agents` (list only; instances reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition edit is picked up on the next launch for a context: the launcher detects the change and respawns the pane, resuming that context's previous transcript. [`delegate_agent`](../../pi/extensions/agent-tools.ts) callers see a new or renamed agent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
+3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition edit is picked up on the next launch for a context: the launcher detects the change and respawns the pane, resuming that context's previous transcript. [`delegate_agent`](../../pi/extensions/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
 
-For contract details and known limitations, see the [agent primitive POC notes](../agent-primitive-poc.md).
+For contract details and known limitations, see the [agent POC notes](../agent-primitive-poc.md).
 
 ## Reading `delegate_agent` errors
 
-Failures come back as a result value, not a thrown exception: `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the instance launched). Reacting to `kind` beats retrying blindly:
+Failures come back as a result value, not a thrown exception: `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
 
-| `kind`               | Meaning                                                                                       | Retryable                            |
-| -------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `budget_exceeded`    | Job hit the definition's `max_turns` (HTTP 429)                                               | Yes: fresh context or a smaller task |
-| `timeout`            | Job or request exceeded its deadline                                                          | Yes                                  |
-| `empty_reply`        | Agent settled with no reply text                                                              | Yes                                  |
-| `launcher_error`     | Transient spawn failure                                                                       | Yes                                  |
-| `launcher_error`     | Definition invalid / identity mismatch (message says which)                                   | No: fix the definition               |
-| `transport_error`    | Endpoint refused the connection (stale instance); re-ensuring respawns it                     | Yes                                  |
-| `unauthorized`       | Instance token rejected (HTTP 401)                                                            | No: configuration problem            |
-| `malformed_response` | Reply failed protocol validation (id, jsonrpc, role, contextId) or was truncated              | No                                   |
-| `aborted`            | The calling agent was interrupted; the subagent job was cancelled                             | No (deliberate cancel)               |
-| `agent_error`        | Any other agent-side failure, including mid-request resets where the job may already have run | No: retry could duplicate work       |
+| `kind`               | Meaning                                                                                          | Retryable                            |
+| -------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| `budget_exceeded`    | Job hit the definition's `max_turns` (HTTP 429)                                                  | Yes: fresh context or a smaller task |
+| `timeout`            | Job or request exceeded its deadline                                                             | Yes                                  |
+| `empty_reply`        | Subagent settled with no reply text                                                              | Yes                                  |
+| `launcher_error`     | Transient spawn failure                                                                          | Yes                                  |
+| `launcher_error`     | Definition invalid / identity mismatch (message says which)                                      | No: fix the definition               |
+| `transport_error`    | Endpoint refused the connection (stale subagent); re-ensuring respawns it                        | Yes                                  |
+| `unauthorized`       | Subagent instance token rejected (HTTP 401)                                                      | No: configuration problem            |
+| `malformed_response` | Reply failed protocol validation (id, jsonrpc, role, contextId) or was truncated                 | No                                   |
+| `aborted`            | The root agent was interrupted; the subagent job was cancelled                                   | No (deliberate cancel)               |
+| `agent_error`        | Any other subagent-side failure, including mid-request resets where the job may already have run | No: retry could duplicate work       |
 
 ## Malleability scorecard
 
-| Customization                              | Where/how                 | Takes effect                                                                                         | Reload/restart?                                                                    |
-| ------------------------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Create an agent                            | Add `agents/<name>.md`    | Next launcher invocation reads the definition; `delegate_agent` catalogs are built at extension load | `/reload` or a new session before `delegate_agent` callers see it in their catalog |
-| Change an agent's model, tools, or prompts | Edit `agents/<name>.md`   | Next launch detects the change (checksum) and respawns the pane, resuming the old transcript         | Same catalog caveat if the name or description changes                             |
-| Remove an agent                            | Delete `agents/<name>.md` | The next `delegate_agent` launch fails for that name; a running pane reaps or can be closed by hand  | `/reload` or a new session for `delegate_agent` catalogs                           |
+| Customization                                           | Where/how                 | Takes effect                                                                                         | Reload/restart?                                                                    |
+| ------------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Create a subagent definition                            | Add `agents/<name>.md`    | Next launcher invocation reads the definition; `delegate_agent` catalogs are built at extension load | `/reload` or a new session before `delegate_agent` callers see it in their catalog |
+| Change a subagent definition's model, tools, or prompts | Edit `agents/<name>.md`   | Next launch detects the change (checksum) and respawns the pane, resuming the old transcript         | Same catalog caveat if the name or description changes                             |
+| Remove a subagent definition                            | Delete `agents/<name>.md` | The next `delegate_agent` launch fails for that name; a running pane reaps or can be closed by hand  | `/reload` or a new session for `delegate_agent` catalogs                           |

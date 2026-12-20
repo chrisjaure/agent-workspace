@@ -64,13 +64,23 @@ surface_pane_exists() {
 }
 
 # surface_open_stacked <name> <cwd> <cmd...>: prints the new pane id.
-# Zellij stacks a new pane onto the focused pane's group, so the Zellij
-# branch first focuses the topmost visible terminal pane in the current
-# tab (the large upper pane in the workspace layouts) and stacks there
-# regardless of which pane had focus at launch time. Focus after spawn is
-# left to the caller: Zellij focuses the new pane, and launch's --no-focus
-# path restores the caller's pane. On spawn failure the previously focused
-# pane is restored.
+#
+# WORKAROUND, not a permanent design: Zellij (0.46.1) cannot create a
+# stacked pane in a chosen group. `new-pane --stacked` always stacks onto
+# the currently focused pane; `--pane-id` exists only for `--in-place`,
+# and no other action targets a stack host. So the Zellij branch steers
+# placement the only way available: focus the desired host pane first,
+# then spawn. The desired host is the topmost visible terminal pane in
+# the current tab (the large upper pane in the workspace layouts);
+# without this, launching from the small lower shell pane stacks the
+# agent into that strip. Focus after spawn is left to the caller:
+# Zellij focuses the new pane, and launch's --no-focus path restores the
+# caller's pane. On spawn failure the previously focused pane is
+# restored.
+#
+# Revisit when Zellij supports targeting a stack directly (e.g. a
+# `--pane-id` for `--stacked`): then delete the focus choreography and
+# the pane-list selection below, and spawn with the target in one call.
 surface_open_stacked() {
 	_surface_name=$1
 	_surface_cwd=$2

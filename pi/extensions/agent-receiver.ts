@@ -164,6 +164,11 @@ function registerAgentDefinitionLink(pi: ExtensionAPI) {
 
 // --- receiver (slices 1-6) ---
 const JOB_TIMEOUT_MS = Number(process.env.AGENT_JOB_TIMEOUT_MS || 240_000);
+// After an abort (disconnect/timeout/budget), the queue is held until the
+// aborted turn's real agent_settled, bounded by this grace period: Pi's
+// abort() is fire-and-forget, so releasing earlier lets the winding-down
+// turn's turn_ends/settle land in the next job's window.
+const ABORT_GRACE_MS = Number(process.env.AGENT_ABORT_GRACE_MS || 30_000);
 const MAX_BODY_BYTES = 1_048_576;
 const MAX_TURNS = Number(process.env.AGENT_MAX_TURNS || 0); // 0 = unlimited
 
@@ -188,6 +193,10 @@ interface Job {
 	budgetExceeded: boolean;
 	resolveSettled: (() => void) | null;
 	settledPromise: Promise<void>;
+	aborting: boolean;
+	abortReason: "cancelled" | "budget" | "timeout" | null;
+	wakeAbort: (() => void) | null;
+	abortPromise: Promise<void>;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -270,14 +279,24 @@ export default function (pi: ExtensionAPI) {
 		return job.turns > 0 || job.budgetExceeded || jobReply(job) !== "";
 	}
 
+	// First abort reason wins (cancelled beats budget beats timeout): it
+	// decides the job's outcome after the real settle arrives.
+	function requestAbort(job: Job, reason: NonNullable<Job["abortReason"]>, abortCtx?: ExtensionContext | null) {
+		if (job.aborting) return;
+		job.aborting = true;
+		job.abortReason = reason;
+		try {
+			(abortCtx ?? ctxRef)?.abort?.();
+		} catch {}
+		job.wakeAbort?.();
+	}
+
 	pi.on("turn_end", (_event, ctx) => {
 		if (!activeJob) return;
 		activeJob.turns++;
 		if (MAX_TURNS > 0 && activeJob.turns >= MAX_TURNS && !activeJob.budgetExceeded) {
 			activeJob.budgetExceeded = true;
-			try {
-				ctx?.abort?.();
-			} catch {}
+			requestAbort(activeJob, "budget", ctx);
 		}
 	});
 
@@ -287,7 +306,9 @@ export default function (pi: ExtensionAPI) {
 		// late settle from a previously timed-out job is ignored here and
 		// cannot steal the next job's reply.
 		if (!activeJob?.resolveSettled) return;
-		if (!jobSettleBelongsTo(activeJob)) return;
+		// An aborting job settles on its real agent_settled even when it
+		// produced no qualifying turn/reply (aborted before first turn_end).
+		if (!activeJob.aborting && !jobSettleBelongsTo(activeJob)) return;
 		const r = activeJob.resolveSettled;
 		activeJob.resolveSettled = null;
 		r();
@@ -321,22 +342,38 @@ export default function (pi: ExtensionAPI) {
 			activeJob = job;
 			pi.sendUserMessage(job.text, { deliverAs: "followUp" });
 			const remaining = Math.max(1, job.deadline - Date.now());
-			await Promise.race([
-				job.settledPromise,
-				new Promise((_, rej) =>
-					setTimeout(() => {
-						// Abort the still-running turn so a timed-out job
-						// cannot keep producing turns that pollute the
-						// next job's settle/budget attribution.
-						if (activeJob === job) {
-							try {
-								ctxRef?.abort?.();
-							} catch {}
-						}
-						rej(new JobError("timeout waiting for agent to settle", -32000, 504));
-					}, remaining),
-				),
+			let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+			const first = await Promise.race([
+				job.settledPromise.then(() => "settled" as const),
+				job.abortPromise.then(() => "abort" as const),
+				new Promise<"timeout">((resolve) => {
+					deadlineTimer = setTimeout(() => {
+						requestAbort(job, "timeout");
+						resolve("timeout");
+					}, remaining);
+				}),
 			]);
+			if (deadlineTimer) clearTimeout(deadlineTimer);
+			if (first !== "settled") {
+				// An abort was requested (disconnect, budget, or the deadline
+				// above): hold the queue until the aborted turn's real
+				// agent_settled arrives, bounded by the abort grace period,
+				// so late turn_ends/replies cannot cross into the next job.
+				let graceTimer: ReturnType<typeof setTimeout> | undefined;
+				await Promise.race([
+					job.settledPromise,
+					new Promise<void>((resolve) => {
+						graceTimer = setTimeout(resolve, ABORT_GRACE_MS);
+					}),
+				]);
+				if (graceTimer) clearTimeout(graceTimer);
+			}
+			if (job.abortReason === "timeout") {
+				throw new JobError("timeout waiting for agent to settle", -32000, 504);
+			}
+			if (job.abortReason === "cancelled" || job.cancelled) {
+				throw new JobError("cancelled (client disconnected)", -32001, 499);
+			}
 			if (job.budgetExceeded) {
 				throw new JobError(
 					`turn budget exceeded (max_turns=${MAX_TURNS}, aborted after ${job.turns} turns)`,
@@ -430,9 +467,16 @@ export default function (pi: ExtensionAPI) {
 					budgetExceeded: false,
 					resolveSettled: null,
 					settledPromise: Promise.resolve(),
+					aborting: false,
+					abortReason: null,
+					wakeAbort: null,
+					abortPromise: Promise.resolve(),
 				};
 				job.settledPromise = new Promise<void>((r) => {
 					job!.resolveSettled = r;
+				});
+				job.abortPromise = new Promise<void>((r) => {
+					job!.wakeAbort = r;
 				});
 				const thisJob = job;
 				res.once("close", () => {
@@ -440,16 +484,12 @@ export default function (pi: ExtensionAPI) {
 					thisJob.cancelled = true;
 					// Only abort when this job is the running one: a late
 					// close from a finished/timed-out job must not abort a
-					// later job's turn. Wake the waiter so an aborted job
-					// with no qualifying turn does not block the queue
-					// until its deadline.
+					// later job's turn. Do not wake the waiter directly:
+					// runJob waits for the aborted turn's real settle
+					// (bounded by the abort grace) before releasing the
+					// queue, and reports this job as cancelled.
 					if (thisJob.dispatched && activeJob === thisJob) {
-						try {
-							ctxRef?.abort?.();
-						} catch {}
-						const r = thisJob.resolveSettled;
-						thisJob.resolveSettled = null;
-						r?.();
+						requestAbort(thisJob, "cancelled");
 					}
 				});
 

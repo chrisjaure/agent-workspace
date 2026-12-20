@@ -30,6 +30,12 @@ interface Behavior {
 	turnEnds?: number;
 	/** Append a human message + human answer between job dispatch and reply. */
 	humanInterleave?: boolean;
+	/** When abort() is called, wind down: cancel the pending reply and,
+	 * after this many ms, emit turn_ends + a partial assistant reply +
+	 * agent_settled (Pi's abort is fire-and-forget, settle is async). */
+	abortSettleDelayMs?: number;
+	turnEndsOnAbort?: number;
+	abortReply?: string;
 }
 
 class FakeHost {
@@ -41,6 +47,8 @@ class FakeHost {
 	private inFlight = 0;
 	private handlers = new Map<string, Handler[]>();
 	private eventHandlers = new Map<string, Handler[]>();
+	private replyTimer: ReturnType<typeof setTimeout> | null = null;
+	private abortTimer: ReturnType<typeof setTimeout> | null = null;
 	readonly behavior: Behavior = { replyDelayMs: 10 };
 
 	readonly pi = {
@@ -62,7 +70,8 @@ class FakeHost {
 		this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
 		const b = this.behavior;
 		if (b.silent) return;
-		setTimeout(() => {
+		this.replyTimer = setTimeout(() => {
+			this.replyTimer = null;
 			this.inFlight--;
 			if (b.humanInterleave) {
 				this.branch.push({ type: "message", message: { role: "user", content: "human interjection" } });
@@ -84,6 +93,20 @@ class FakeHost {
 			},
 			abort: () => {
 				this.aborts++;
+				const b = this.behavior;
+				if (b.abortSettleDelayMs == null || this.abortTimer) return;
+				if (this.replyTimer) clearTimeout(this.replyTimer);
+				this.replyTimer = null;
+				this.abortTimer = setTimeout(() => {
+					this.abortTimer = null;
+					this.inFlight--;
+					for (let i = 0; i < (b.turnEndsOnAbort ?? 1); i++) this.emit("turn_end");
+					this.branch.push({
+						type: "message",
+						message: { role: "assistant", content: b.abortReply ?? "aborted partial" },
+					});
+					this.emit("agent_settled");
+				}, b.abortSettleDelayMs);
 			},
 		} as unknown as Ctx;
 	}
@@ -119,6 +142,7 @@ const ENV_KEYS = [
 	"AGENT_DESCRIPTION",
 	"AGENT_TOKEN",
 	"AGENT_JOB_TIMEOUT_MS",
+	"AGENT_ABORT_GRACE_MS",
 	"AGENT_MAX_TURNS",
 	"AGENT_TOOLS",
 ] as const;
@@ -361,6 +385,7 @@ describe("agent-receiver: timeout", () => {
 				AGENT_NAME: "slow",
 				AGENT_TOKEN: TOKEN,
 				AGENT_JOB_TIMEOUT_MS: "300",
+				AGENT_ABORT_GRACE_MS: "1000",
 			},
 			{ silent: true },
 		);
@@ -379,6 +404,99 @@ describe("agent-receiver: timeout", () => {
 			await h.stop();
 		}
 	});
+});
+
+describe("agent-receiver: settle-after-abort race", () => {
+	test("disconnect-aborted job holds the queue until its turn settles", async () => {
+		const port = await freePort();
+		const h = await startReceiver(
+			{
+				AGENT_A2A_PORT: String(port),
+				AGENT_NAME: "racey",
+				AGENT_TOKEN: TOKEN,
+				AGENT_JOB_TIMEOUT_MS: "5000",
+				AGENT_ABORT_GRACE_MS: "2000",
+				AGENT_MAX_TURNS: "2",
+			},
+			{ silent: true },
+		);
+		try {
+			const ctl = new AbortController();
+			const first = post(h.base, sendBody("first doomed task"), TOKEN, {
+				signal: ctl.signal,
+			}).catch(() => null);
+			await waitFor(() => h.host.sent.includes("first doomed task"));
+			Object.assign(h.host.behavior, {
+				abortSettleDelayMs: 300,
+				turnEndsOnAbort: 2,
+				abortReply: "aborted partial",
+			});
+			const second = post(h.base, sendBody("second clean task"), TOKEN);
+			await waitFor(() => h.host.notices.filter((n) => n.includes("task received")).length >= 2);
+			ctl.abort();
+			await first;
+			// 100ms after the abort: the aborted turn has not settled yet
+			// (settle at ~300ms), so the queued job must not be dispatched.
+			await new Promise((r) => setTimeout(r, 100));
+			assert.ok(
+				!h.host.sent.includes("second clean task"),
+				"queued job dispatched before the aborted turn settled",
+			);
+			Object.assign(h.host.behavior, {
+				silent: false,
+				replyDelayMs: 10,
+				abortSettleDelayMs: undefined,
+			});
+			const secondRes = await second;
+			assert.equal(secondRes.status, 200);
+			// Own reply, not the aborted job's partial text; the 2 wind-down
+			// turn_ends must not count against this job's max_turns=2 budget
+			// (its own single turn_end would have tripped it).
+			assert.equal(await replyOf(secondRes), "reply:second clean task");
+		} finally {
+			await h.stop();
+		}
+	});
+
+	test("timeout-aborted job settles before a later job dispatches", async () => {
+		const port = await freePort();
+		const h = await startReceiver(
+			{
+				AGENT_A2A_PORT: String(port),
+				AGENT_NAME: "racey2",
+				AGENT_TOKEN: TOKEN,
+				AGENT_JOB_TIMEOUT_MS: "300",
+				AGENT_ABORT_GRACE_MS: "2000",
+			},
+			{
+				silent: true,
+				abortSettleDelayMs: 400,
+				turnEndsOnAbort: 1,
+				abortReply: "aborted partial",
+			},
+		);
+		try {
+			const first = post(h.base, sendBody("timed out task"), TOKEN);
+			await waitFor(() => h.host.aborts >= 1);
+			const second = post(h.base, sendBody("late second task"), TOKEN).catch(() => null);
+			await new Promise((r) => setTimeout(r, 100));
+			assert.ok(
+				!h.host.sent.includes("late second task"),
+				"second job dispatched while the timed-out turn was still winding down",
+			);
+			const firstRes = await first;
+			assert.equal(firstRes.status, 504);
+			// The second job's own 300ms deadline (queue time counts) passes
+			// while it waits for the settle, so it times out undispatched.
+			const secondRes = await second;
+			assert.equal(secondRes?.status, 504);
+			await new Promise((r) => setTimeout(r, 150));
+			assert.ok(!h.host.sent.includes("late second task"), "second job never dispatched");
+		} finally {
+			await h.stop();
+		}
+	});
+
 });
 
 describe("agent-receiver: agent-definition authorizer link", () => {

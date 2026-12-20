@@ -56,6 +56,23 @@ Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the
 
 For contract details and known limitations, see the [agent primitive POC notes](../agent-primitive-poc.md).
 
+## Reading `delegate_agent` errors
+
+Failures come back as a result value, not a thrown exception: `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the instance launched). Reacting to `kind` beats retrying blindly:
+
+| `kind`               | Meaning                                                                                       | Retryable                            |
+| -------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `budget_exceeded`    | Job hit the definition's `max_turns` (HTTP 429)                                               | Yes: fresh context or a smaller task |
+| `timeout`            | Job or request exceeded its deadline                                                          | Yes                                  |
+| `empty_reply`        | Agent settled with no reply text                                                              | Yes                                  |
+| `launcher_error`     | Transient spawn failure                                                                       | Yes                                  |
+| `launcher_error`     | Definition invalid / identity mismatch (message says which)                                   | No: fix the definition               |
+| `transport_error`    | Endpoint refused the connection (stale instance); re-ensuring respawns it                     | Yes                                  |
+| `unauthorized`       | Instance token rejected (HTTP 401)                                                            | No: configuration problem            |
+| `malformed_response` | Reply failed protocol validation (id, jsonrpc, role, contextId) or was truncated              | No                                   |
+| `aborted`            | The calling agent was interrupted; the subagent job was cancelled                             | No (deliberate cancel)               |
+| `agent_error`        | Any other agent-side failure, including mid-request resets where the job may already have run | No: retry could duplicate work       |
+
 ## Malleability scorecard
 
 | Customization                              | Where/how                 | Takes effect                                                                                         | Reload/restart?                                                                    |

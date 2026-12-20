@@ -29,6 +29,7 @@ const dir = path.join(__dirname, "..");
 fs.appendFileSync(path.join(dir, "bench.argv.log"), process.argv.slice(2).join(" ") + "\\n");
 const scenario = JSON.parse(fs.readFileSync(path.join(dir, "scenario.json"), "utf8"));
 if (scenario.garbage) { console.log("hello not json"); process.exit(0); }
+if (scenario.execFail) { console.error("spawn boom"); process.exit(3); }
 console.log(JSON.stringify({
 	name: scenario.name,
 	endpoint: scenario.endpoint,
@@ -39,7 +40,7 @@ console.log(JSON.stringify({
 );
 chmodSync(path.join(tmp, "bin", "bench"), 0o755);
 
-type StubMode = "ok" | "http401" | "idMismatch" | "ctxMismatch" | "badJsonrpc" | "emptyReply" | "hang" | "streamHang";
+type StubMode = "ok" | "http401" | "idMismatch" | "ctxMismatch" | "badJsonrpc" | "emptyReply" | "hang" | "streamHang" | "budget" | "timeout" | "plain429" | "truncate";
 let stubMode: StubMode = "ok";
 let httpHits = 0;
 let lastAuth = "";
@@ -69,6 +70,17 @@ const server: Server = createServer((req, res) => {
 			res.writeHead(status, { "Content-Type": "application/json" });
 			res.end(JSON.stringify(obj));
 		};
+		if (stubMode === "plain429") {
+			res.writeHead(429, { "Content-Type": "text/plain" });
+			res.end("slow down"); // non-JSON error body
+			return;
+		}
+		if (stubMode === "truncate") {
+			res.writeHead(200, { "Content-Type": "application/json" });
+			res.write('{"partial"');
+			setTimeout(() => res.socket?.destroy(), 20); // peer aborts mid-body
+			return;
+		}
 		if (stubMode === "streamHang") {
 			res.on("close", () => {
 				hangClosed = true;
@@ -86,6 +98,10 @@ const server: Server = createServer((req, res) => {
 		switch (stubMode) {
 			case "http401":
 				return send(401, { jsonrpc: "2.0", id: body.id, error: { code: -32004, message: "unauthorized" } });
+			case "budget":
+				return send(429, { jsonrpc: "2.0", id: body.id, error: { code: -32002, message: "turn budget exceeded (max_turns=40, aborted after 41 turns)" } });
+			case "timeout":
+				return send(504, { jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "timeout waiting for agent to settle" } });
 			case "idMismatch":
 				return send(200, reply("someone-else", lastContextId));
 			case "ctxMismatch":
@@ -108,6 +124,7 @@ interface Scenario {
 	context?: string;
 	token?: string;
 	garbage?: boolean;
+	execFail?: boolean;
 }
 function setScenario(over: Partial<Scenario> = {}) {
 	const scenario: Scenario = {
@@ -136,6 +153,19 @@ interface ToolDef {
 const tools: ToolDef[] = [];
 mod.default({ registerTool: (t: ToolDef) => tools.push(t) } as never);
 const tool = tools[0];
+
+type ToolResult = Awaited<ReturnType<ToolDef["execute"]>>;
+function expectErrorKind(res: ToolResult, kind: string, retryable: boolean) {
+	const out = JSON.parse(res.content[0].text) as {
+		error: { kind: string; message: string; retryable: boolean };
+		contextId?: string;
+	};
+	assert.equal(out.error.kind, kind);
+	assert.equal(out.error.retryable, retryable);
+	assert.ok(out.error.message.length > 0);
+	assert.equal(typeof out.contextId, "string");
+	return out;
+}
 
 after(async () => {
 	process.chdir(originalCwd);
@@ -171,92 +201,144 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		assert.ok(argvLog.includes("launch tester --context ctx-fixed-1"), argvLog);
 	});
 
-	test("unparseable launcher output rejects before any HTTP call", async () => {
+	test("unparseable launcher output returns launcher_error before any HTTP call", async () => {
 		setScenario({ garbage: true });
 		const before = httpHits;
-		await assert.rejects(tool.execute("t3", { name: "tester", task: "x" }), /unparseable output/);
+		const res = await tool.execute("t3", { name: "tester", task: "x" });
+		const out = expectErrorKind(res, "launcher_error", false);
+		assert.match(out.error.message, /unparseable output/);
 		assert.equal(httpHits, before);
 		setScenario();
 	});
 
-	test("launcher identity mismatch rejects before any HTTP call", async () => {
+	test("launcher identity mismatch returns launcher_error before any HTTP call", async () => {
 		setScenario({ name: "other-agent" });
 		const before = httpHits;
-		await assert.rejects(tool.execute("t4", { name: "tester", task: "x" }), /identity mismatch/);
+		const res = await tool.execute("t4", { name: "tester", task: "x" });
+		const out = expectErrorKind(res, "launcher_error", false);
+		assert.match(out.error.message, /identity mismatch/);
 		assert.equal(httpHits, before);
 		setScenario();
 	});
 
 
-	test("HTTP 401 surfaces with the server message", async () => {
+	test("launcher exec failure returns launcher_error (retryable: transient spawn)", async () => {
+		setScenario({ execFail: true });
+		const before = httpHits;
+		const out = expectErrorKind(await tool.execute("t4b", { name: "tester", task: "x" }), "launcher_error", true);
+		assert.match(out.error.message, /spawn boom|launcher failed/);
+		assert.equal(httpHits, before);
+		setScenario();
+	});
+
+	test("connection refused returns transport_error (retryable via re-ensure)", async () => {
+		setScenario({ endpoint: "http://127.0.0.1:1" });
+		const out = expectErrorKind(await tool.execute("t4c", { name: "tester", task: "x" }), "transport_error", true);
+		assert.match(out.error.message, /connection refused/);
+		setScenario();
+	});
+
+	test("HTTP 401 returns unauthorized (not retryable) with server message", async () => {
 		stubMode = "http401";
-		await assert.rejects(tool.execute("t6", { name: "tester", task: "x" }), /HTTP 401: unauthorized/);
+		const out = expectErrorKind(await tool.execute("t6", { name: "tester", task: "x" }), "unauthorized", false);
+		assert.match(out.error.message, /HTTP 401: unauthorized/);
 		stubMode = "ok";
 	});
 
-	test("response id mismatch is detected (reply may belong to another job)", async () => {
+	test("HTTP 429/-32002 returns budget_exceeded (retryable)", async () => {
+		stubMode = "budget";
+		const out = expectErrorKind(await tool.execute("t6b", { name: "tester", task: "x" }), "budget_exceeded", true);
+		assert.match(out.error.message, /turn budget exceeded/);
+		stubMode = "ok";
+	});
+
+	test("HTTP 504/-32000 returns timeout (retryable)", async () => {
+		stubMode = "timeout";
+		const out = expectErrorKind(await tool.execute("t6c", { name: "tester", task: "x" }), "timeout", true);
+		assert.match(out.error.message, /timeout waiting/);
+		stubMode = "ok";
+	});
+
+	test("non-JSON HTTP 429 still maps to budget_exceeded", async () => {
+		stubMode = "plain429";
+		const out = expectErrorKind(await tool.execute("t6d", { name: "tester", task: "x" }), "budget_exceeded", true);
+		assert.match(out.error.message, /HTTP 429: slow down/);
+		stubMode = "ok";
+	});
+
+	test("peer-truncated response is malformed_response, not aborted", async () => {
+		stubMode = "truncate";
+		const out = expectErrorKind(await tool.execute("t6e", { name: "tester", task: "x" }), "malformed_response", false);
+		assert.match(out.error.message, /aborted by peer|closed before completion/);
+		stubMode = "ok";
+	});
+
+	test("response id mismatch is detected (malformed_response)", async () => {
 		stubMode = "idMismatch";
-		await assert.rejects(tool.execute("t7", { name: "tester", task: "x" }), /response id mismatch/);
+		const out = expectErrorKind(await tool.execute("t7", { name: "tester", task: "x" }), "malformed_response", false);
+		assert.match(out.error.message, /response id mismatch/);
 		stubMode = "ok";
 	});
 
-	test("contextId mismatch is detected", async () => {
+	test("contextId mismatch is detected (malformed_response)", async () => {
 		stubMode = "ctxMismatch";
-		await assert.rejects(tool.execute("t8", { name: "tester", task: "x" }), /contextId mismatch/);
+		const out = expectErrorKind(await tool.execute("t8", { name: "tester", task: "x" }), "malformed_response", false);
+		assert.match(out.error.message, /contextId mismatch/);
 		stubMode = "ok";
 	});
 
-	test("non-2.0 jsonrpc is rejected as malformed", async () => {
+	test("non-2.0 jsonrpc returns malformed_response", async () => {
 		stubMode = "badJsonrpc";
-		await assert.rejects(tool.execute("t9", { name: "tester", task: "x" }), /jsonrpc/);
+		const out = expectErrorKind(await tool.execute("t9", { name: "tester", task: "x" }), "malformed_response", false);
+		assert.match(out.error.message, /jsonrpc/);
 		stubMode = "ok";
 	});
 
-	test("empty reply text is rejected", async () => {
+	test("empty reply text returns empty_reply (retryable)", async () => {
 		stubMode = "emptyReply";
-		await assert.rejects(tool.execute("t10", { name: "tester", task: "x" }), /empty reply/);
+		const out = expectErrorKind(await tool.execute("t10", { name: "tester", task: "x" }), "empty_reply", true);
+		assert.match(out.error.message, /empty reply/);
 		stubMode = "ok";
 	});
 
-	test("caller abort destroys the request and rejects", async () => {
+	test("caller abort destroys the request and returns aborted", async () => {
 		stubMode = "hang";
 		hangClosed = false;
 		const before = httpHits;
 		const controller = new AbortController();
 		const pending = tool.execute("t11", { name: "tester", task: "slow job" }, controller.signal);
-		const rejection = assert.rejects(pending, /aborted/);
 		// Wait until the stub has the request, then abort the caller.
 		for (let i = 0; i < 200 && httpHits === before; i++) await new Promise((r) => setTimeout(r, 10));
 		assert.equal(httpHits, before + 1);
 		controller.abort();
-		await rejection;
+		const out = expectErrorKind(await pending, "aborted", false);
+		assert.match(out.error.message, /aborted/);
 		for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
 		assert.ok(hangClosed, "server saw the client disconnect (receiver cancels on this)");
 		stubMode = "ok";
 	});
 
-	test("caller abort during response streaming still rejects (no hung promise)", async () => {
+	test("caller abort during response streaming returns aborted (no hung promise)", async () => {
 		stubMode = "streamHang";
 		hangClosed = false;
 		const before = httpHits;
 		const controller = new AbortController();
 		const pending = tool.execute("t13", { name: "tester", task: "slow stream" }, controller.signal);
-		const rejection = assert.rejects(pending, /aborted|closed/);
 		for (let i = 0; i < 200 && httpHits === before; i++) await new Promise((r) => setTimeout(r, 10));
 		assert.equal(httpHits, before + 1);
 		await new Promise((r) => setTimeout(r, 100)); // let headers reach the client
 		controller.abort();
-		await rejection;
+		expectErrorKind(await pending, "aborted", false);
 		for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
 		assert.ok(hangClosed, "server saw the client disconnect");
 		stubMode = "ok";
 	});
 
-	test("already-aborted signal rejects before any HTTP call", async () => {
+	test("already-aborted signal returns aborted before any HTTP call", async () => {
 		const before = httpHits;
 		const controller = new AbortController();
 		controller.abort();
-		await assert.rejects(tool.execute("t12", { name: "tester", task: "x" }, controller.signal), /aborted/);
+		expectErrorKind(await tool.execute("t12", { name: "tester", task: "x" }, controller.signal), "aborted", false);
 		assert.equal(httpHits, before);
 	});
 

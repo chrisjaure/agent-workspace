@@ -19,6 +19,52 @@ import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+type DelegateErrorKind =
+	| "aborted"
+	| "budget_exceeded"
+	| "timeout"
+	| "unauthorized"
+	| "empty_reply"
+	| "launcher_error"
+	| "malformed_response"
+	| "transport_error"
+	| "agent_error";
+
+class DelegateError extends Error {
+	kind: DelegateErrorKind;
+	retryableOverride?: boolean;
+	constructor(kind: DelegateErrorKind, message: string, retryableOverride?: boolean) {
+		super(message);
+		this.name = "DelegateError";
+		this.kind = kind;
+		this.retryableOverride = retryableOverride;
+	}
+}
+
+function retryableFor(kind: DelegateErrorKind): boolean {
+	return kind === "budget_exceeded" || kind === "timeout" || kind === "empty_reply" || kind === "launcher_error" || kind === "transport_error";
+}
+
+function errMessage(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
+
+function kindForHttp(status: number, rpcCode: unknown): DelegateErrorKind {
+	if (rpcCode === -32002 || status === 429) return "budget_exceeded";
+	if (rpcCode === -32000 || status === 504) return "timeout";
+	if (rpcCode === -32001 || status === 499) return "aborted";
+	if (rpcCode === -32004 || status === 401) return "unauthorized";
+	if (rpcCode === -32003 || status === 502) return "empty_reply";
+	return "agent_error";
+}
+
+interface DelegateDetails {
+	reply?: string;
+	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
+	contextId: string;
+	endpoint?: string;
+}
+
 interface LaunchInfo {
 	name: string;
 	endpoint: string;
@@ -72,18 +118,28 @@ async function ensure(name: string, contextId?: string, signal?: AbortSignal): P
 	const args = ["launch", name];
 	// The context identifies the instance to ensure/resume.
 	if (contextId) args.push("--context", contextId);
-	const { stdout } = await execFileAsync(benchPath(), args, {
-		timeout: 120_000,
-		cwd: process.cwd(),
-		env: process.env,
-		signal,
-	});
+	let stdout: string;
+	try {
+		({ stdout } = await execFileAsync(benchPath(), args, {
+			timeout: 120_000,
+			cwd: process.cwd(),
+			env: process.env,
+			signal,
+		}));
+	} catch (err) {
+		if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+			throw new DelegateError("aborted", "delegate_agent aborted (caller cancelled)");
+		}
+		const msg = errMessage(err);
+		if (/timed out/i.test(msg)) throw new DelegateError("timeout", msg);
+		throw new DelegateError("launcher_error", `launcher failed for agent '${name}': ${msg}`);
+	}
 	const lines = stdout.trim().split("\n").filter(Boolean);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(lines[lines.length - 1] ?? "null");
 	} catch {
-		throw new Error(`launcher returned unparseable output for agent '${name}': ${stdout.slice(0, 200)}`);
+		throw new DelegateError("launcher_error", `launcher returned unparseable output for agent '${name}': ${stdout.slice(0, 200)}`, false);
 	}
 	// Validate before trusting: a stale or foreign process answering the
 	// launcher's port scan must never silently become this delegation's
@@ -91,10 +147,10 @@ async function ensure(name: string, contextId?: string, signal?: AbortSignal): P
 	const infoRec = asRecord(parsed);
 	const endpoint = asString(infoRec?.endpoint);
 	if (!endpoint || !/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) {
-		throw new Error(`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(parsed)?.slice(0, 200)}`);
+		throw new DelegateError("launcher_error", `launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(parsed)?.slice(0, 200)}`, false);
 	}
 	if (infoRec?.name !== name) {
-		throw new Error(`launcher returned agent '${String(infoRec?.name)}' for requested '${name}' (endpoint identity mismatch)`);
+		throw new DelegateError("launcher_error", `launcher returned agent '${String(infoRec?.name)}' for requested '${name}' (endpoint identity mismatch)`, false);
 	}
 	const info: LaunchInfo = { name, endpoint };
 	const context = asString(infoRec?.context);
@@ -114,7 +170,7 @@ function sendMessage(
 	token?: string,
 	signal?: AbortSignal,
 ): Promise<{ reply: string; contextId: string }> {
-	if (signal?.aborted) return Promise.reject(abortError());
+	if (signal?.aborted) return Promise.reject(new DelegateError("aborted", abortError().message));
 	return new Promise((resolve, reject) => {
 		const requestId = `delegate-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 		const body = JSON.stringify({
@@ -130,7 +186,11 @@ function sendMessage(
 		// disconnect as cancellation (queued job dropped, running job aborted).
 		let req: ReturnType<typeof request>;
 		const onAbort = () => req.destroy(abortError());
-		const cleanup = () => signal?.removeEventListener("abort", onAbort);
+		let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+		const cleanup = () => {
+			signal?.removeEventListener("abort", onAbort);
+			if (deadlineTimer) clearTimeout(deadlineTimer);
+		};
 		// Single settlement path: destroying the request after response
 		// headers arrive surfaces errors on the response stream, not the
 		// request, so every failure route funnels here and the abort
@@ -140,7 +200,21 @@ function sendMessage(
 			if (settled) return;
 			settled = true;
 			cleanup();
-			reject(err instanceof Error ? err : new Error(String(err)));
+			if (err instanceof DelegateError) return reject(err);
+			if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+				return reject(new DelegateError("aborted", abortError().message));
+			}
+			const msg = errMessage(err);
+			if (/timed out/i.test(msg)) return reject(new DelegateError("timeout", msg));
+			const code = (err as { code?: unknown } | null)?.code;
+			// Connection refused means nothing accepted the request (stale
+			// endpoint, process exited): re-running ensure() respawns it, so
+			// this is retryable. Mid-request resets stay agent_error: the job
+			// may already have run, so blind retry could duplicate it.
+			if (code === "ECONNREFUSED") {
+				return reject(new DelegateError("transport_error", `connection refused (endpoint unreachable; retry re-ensures the instance): ${msg}`));
+			}
+			reject(new DelegateError("agent_error", msg));
 		};
 		const succeed = (value: { reply: string; contextId: string }) => {
 			if (settled) return;
@@ -163,61 +237,85 @@ function sendMessage(
 				let raw = "";
 				res.on("data", (c: Buffer) => (raw += c.toString("utf8")));
 				res.on("error", fail);
-				res.on("aborted", () => fail(abortError()));
+				res.on("aborted", () =>
+					fail(
+						signal?.aborted
+							? abortError()
+							: new DelegateError("malformed_response", "delegate response aborted by peer before completion"),
+					),
+				);
 				res.on("close", () => {
-					if (!settled) fail(new Error("delegate response closed before completion"));
+					if (!settled) fail(new DelegateError("malformed_response", "delegate response closed before completion"));
 				});
 				res.on("end", () => {
 					try {
-						const parsed: unknown = JSON.parse(raw);
+						let parsed: unknown;
+						try {
+							parsed = JSON.parse(raw);
+						} catch {
+							parsed = undefined;
+						}
 						const rec = asRecord(parsed);
 						const errorRec = asRecord(rec?.error);
 						const errorMessage = asString(errorRec?.message);
+						// Status decides the kind even when the body is not JSON:
+						// a plain-text 429 is still budget_exceeded, not malformed.
 						if (res.statusCode !== 200) {
-							fail(new Error(`agent '${endpoint}' returned HTTP ${res.statusCode}: ${errorMessage ?? raw.slice(0, 200)}`));
+							fail(new DelegateError(kindForHttp(res.statusCode ?? 0, errorRec?.code), `agent '${endpoint}' returned HTTP ${res.statusCode}: ${errorMessage ?? raw.slice(0, 200)}`));
+							return;
+						}
+						if (parsed === undefined) {
+							fail(new DelegateError("malformed_response", `bad response: ${raw.slice(0, 200)}`));
 							return;
 						}
 						if (rec?.error) {
-							fail(new Error(errorMessage ?? JSON.stringify(rec.error)));
+							fail(new DelegateError(kindForHttp(res.statusCode ?? 0, errorRec?.code), errorMessage ?? JSON.stringify(rec.error)));
 							return;
 						}
 						if (rec?.id !== requestId) {
-							fail(new Error(`response id mismatch: sent '${requestId}', got '${String(rec?.id)}' (reply may belong to another job)`));
+							fail(new DelegateError("malformed_response", `response id mismatch: sent '${requestId}', got '${String(rec?.id)}' (reply may belong to another job)`));
 							return;
 						}
 						if (rec?.jsonrpc !== "2.0") {
-							fail(new Error(`malformed response (jsonrpc field missing or not 2.0): ${raw.slice(0, 200)}`));
+							fail(new DelegateError("malformed_response", `malformed response (jsonrpc field missing or not 2.0): ${raw.slice(0, 200)}`));
 							return;
 						}
 						const resultRec = asRecord(rec?.result);
 						const message = asRecord(resultRec?.message);
 						const role = asString(message?.role);
 						if (role && role !== "ROLE_AGENT") {
-							fail(new Error(`malformed response (unexpected message role '${role}')`));
+							fail(new DelegateError("malformed_response", `malformed response (unexpected message role '${role}')`));
 							return;
 						}
 						const serverContextId = asString(resultRec?.contextId);
 						if (serverContextId !== contextId) {
-							fail(new Error(`contextId mismatch: sent '${contextId}', got '${String(serverContextId)}'`));
+							fail(new DelegateError("malformed_response", `contextId mismatch: sent '${contextId}', got '${String(serverContextId)}'`));
 							return;
 						}
 						const parts = message?.parts;
 						if (!Array.isArray(parts)) {
-							fail(new Error(`malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
+							fail(new DelegateError("malformed_response", `malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
 							return;
 						}
 						const reply = parts.map((p: unknown) => asString(asRecord(p)?.text) ?? "").filter(Boolean).join("\n");
 						if (!reply) {
-							fail(new Error("agent returned an empty reply"));
+							fail(new DelegateError("empty_reply", "agent returned an empty reply"));
 							return;
 						}
 						succeed({ reply, contextId: serverContextId });
 					} catch {
-						fail(new Error(`bad response: ${raw.slice(0, 200)}`));
+						fail(new DelegateError("malformed_response", `bad response: ${raw.slice(0, 200)}`));
 					}
 				});
 			},
 		);
+		// Overall deadline, independent of socket inactivity: a peer
+		// trickling response bytes must not hold the promise indefinitely.
+		deadlineTimer = setTimeout(
+			() => fail(new DelegateError("timeout", "delegate request timed out (overall deadline 260s)")),
+			260_000,
+		);
+		deadlineTimer.unref?.();
 		signal?.addEventListener("abort", onAbort, { once: true });
 		req.on("timeout", () => req.destroy(new Error("delegate request timed out")));
 		req.on("error", fail);
@@ -243,18 +341,39 @@ export default function (pi: ExtensionAPI) {
 				}),
 			),
 		}),
-		async execute(_id, params, signal) {
+		async execute(_id, params, signal): Promise<{ content: Array<{ type: "text"; text: string }>; details: DelegateDetails }> {
 			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
-			const info = await ensure(params.name, contextId, signal);
-			const { reply, contextId: serverContextId } = await sendMessage(
-				info.endpoint,
-				params.task,
-				contextId,
-				info.token,
-				signal,
-			);
-			const out = { reply, contextId: serverContextId, endpoint: info.endpoint };
-			return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
+			let endpoint: string | undefined;
+			try {
+				const info = await ensure(params.name, contextId, signal);
+				endpoint = info.endpoint;
+				const { reply, contextId: serverContextId } = await sendMessage(
+					info.endpoint,
+					params.task,
+					contextId,
+					info.token,
+					signal,
+				);
+				const out = { reply, contextId: serverContextId, endpoint: info.endpoint };
+				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
+			} catch (err) {
+				const delegateErr =
+					err instanceof DelegateError
+						? err
+						: signal?.aborted || (err instanceof Error && err.name === "AbortError")
+							? new DelegateError("aborted", abortError().message)
+							: new DelegateError("agent_error", errMessage(err));
+				const out = {
+					error: {
+						kind: delegateErr.kind,
+						message: delegateErr.message,
+						retryable: delegateErr.retryableOverride ?? retryableFor(delegateErr.kind),
+					},
+					contextId,
+					endpoint,
+				};
+				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
+			}
 		},
 	});
 }

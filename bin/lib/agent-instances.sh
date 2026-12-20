@@ -79,32 +79,37 @@ surface_open_stacked() {
 		"$SURFACE_BIN" open-stacked "$_surface_name" "$_surface_cwd" "$@"
 		return $?
 	fi
-	_surface_focus_state=$(zellij action list-panes --json 2>/dev/null | awk '
-		/^  \{$/ { id=""; plugin=1; floating=1; suppressed=1; focused=0; y=0; rows=0; next }
-		/^    "id":/ { v=$2; sub(/,/, "", v); id=v; next }
-		/^    "is_plugin":/ { plugin=($2 ~ /true/) ? 1 : 0; next }
-		/^    "is_floating":/ { floating=($2 ~ /true/) ? 1 : 0; next }
-		/^    "is_suppressed":/ { suppressed=($2 ~ /true/) ? 1 : 0; next }
-		/^    "is_focused":/ { focused=($2 ~ /true/) ? 1 : 0; next }
-		/^    "pane_y":/ { v=$2; sub(/,/, "", v); y=v; next }
-		/^    "pane_rows":/ { v=$2; sub(/,/, "", v); rows=v; next }
-		/^  \},?$/ {
-			if (id != "" && !plugin) {
-				if (focused) focus_id=id;
-				if (!floating && !suppressed && (best_id == "" || y < best_y || (y == best_y && rows > best_rows))) {
-					best_id=id; best_y=y; best_rows=rows;
-				}
+	# Node is already a launcher dependency (bench-requires), so parse the
+	# JSON properly instead of matching serializer indentation. Output:
+	# "<focused pane id> <target pane id>", either possibly empty; target is
+	# the topmost visible terminal pane (smallest pane_y, tallest on ties).
+	_surface_focus_state=$(zellij action list-panes --json 2>/dev/null | node -e '
+		let s = "";
+		process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+			let panes;
+			try { panes = JSON.parse(s); } catch { console.log(" "); return; }
+			let focused = "", best = null;
+			for (const p of panes) {
+				if (p.is_plugin) continue;
+				if (p.is_focused) focused = String(p.id);
+				if (p.is_floating || p.is_suppressed) continue;
+				if (typeof p.pane_y !== "number") continue;
+				if (!best || p.pane_y < best.pane_y || (p.pane_y === best.pane_y && (p.pane_rows || 0) > (best.pane_rows || 0))) best = p;
 			}
-		}
-		END { print focus_id, best_id }
+			console.log(focused + (best ? " " + best.id : ""));
+		});
 	')
 	_surface_prev_focus=$(printf '%s\n' "$_surface_focus_state" | awk '{print $1}')
 	_surface_target=$(printf '%s\n' "$_surface_focus_state" | awk '{print $2}')
-	if [ -n "$_surface_target" ] && [ "$_surface_target" != "$_surface_prev_focus" ]; then
-		zellij action focus-pane-id "terminal_$_surface_target" >/dev/null 2>&1 || true
+	if [ -z "$_surface_target" ]; then
+		printf 'surface: could not determine a stack target pane from zellij pane list\n' >&2
+		return 1
 	fi
-	_surface_out=$(zellij action new-pane --stacked --name "$_surface_name" --cwd "$_surface_cwd" -- "$@")
-	_surface_status=$?
+	if [ "$_surface_target" != "$_surface_prev_focus" ]; then
+		zellij action focus-pane-id "terminal_$_surface_target" >/dev/null 2>&1 || return 1
+	fi
+	_surface_status=0
+	_surface_out=$(zellij action new-pane --stacked --name "$_surface_name" --cwd "$_surface_cwd" -- "$@") || _surface_status=$?
 	if [ "$_surface_status" -ne 0 ] && [ -n "$_surface_prev_focus" ]; then
 		zellij action focus-pane-id "terminal_$_surface_prev_focus" >/dev/null 2>&1 || true
 	fi

@@ -4,7 +4,6 @@
   "permission": {
     "*": "ask",
     "delegate_agent": "allow",
-    "ensure_agent": "allow",
     "read": "allow",
     "edit": "allow",
     "write": "allow",

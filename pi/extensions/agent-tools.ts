@@ -1,10 +1,12 @@
-// Agent tools for root (depth-0) agents: ensure_agent and delegate_agent.
-// Both go through the workspace launcher (`bench launch --json --no-focus`),
-// the same code path a human runs in a terminal. delegate_agent is the
-// preferred one-step API: it ensures the target is running, delivers the task
-// over A2A HTTP, and returns the reply plus a context handle. There is
+// Agent tool for root (depth-0) agents: delegate_agent. It goes through
+// the workspace launcher (`bench launch --json --no-focus`), the same code
+// path a human runs in a terminal: ensure the target is running, deliver
+// the task over A2A HTTP, return the reply plus a context handle. There is
 // deliberately no mode parameter: lifecycle mode comes from the agent
-// definition; only humans may override it via the bench CLI.
+// definition; only humans may override it via the bench CLI. Spawning for
+// human visibility/interjection is `bench launch` itself, not a model tool:
+// an endpoint without the instance token is not callable, so a standalone
+// ensure tool would be a dead end for models.
 //
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
@@ -195,30 +197,6 @@ function sendMessage(
 export default function (pi: ExtensionAPI) {
 	if (process.env.AGENT_DEPTH === "1") return;
 	const catalog = listAgents();
-
-	pi.registerTool({
-		name: "ensure_agent",
-		label: "Ensure Agent",
-		description: `Ensure a named agent is running in a visible stacked pane (spawning it via the launcher if needed) and return its endpoint, mode, and context. For ephemeral agents, pass contextId from a previous delegate_agent reply to resume that instance; omit it to start a new one.\nAvailable agents:\n${catalog}`,
-		parameters: Type.Object({
-			name: Type.String({ description: "Agent name" }),
-			contextId: Type.Optional(
-				Type.String({
-					description:
-						"Optional contextId for ephemeral agents: resume that instance instead of starting a new one",
-				}),
-			),
-		}),
-		async execute(_id, params) {
-			const info = await ensure(params.name, params.contextId);
-			// The instance token is a credential for the calling process,
-			// not model-visible output: never put it in tool result text
-			// or details (both land in the transcript).
-			const publicInfo = { ...info };
-			delete publicInfo.token;
-			return { content: [{ type: "text", text: JSON.stringify(publicInfo) }], details: publicInfo };
-		},
-	});
 
 	pi.registerTool({
 		name: "delegate_agent",

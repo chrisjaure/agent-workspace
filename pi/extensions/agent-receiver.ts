@@ -4,13 +4,111 @@
 // (promise chain, one active settle-waiter) because a single host session can
 // only run one turn at a time and replies must correlate per job.
 //
-// This extension auto-loads in every session but stays inert unless the
-// launcher set AGENT_A2A_PORT (owning allocation; caller environment from a
-// calling agent is never trusted for the port).
+// This extension auto-loads in every session but the HTTP receiver stays
+// inert unless the launcher set AGENT_A2A_PORT (launcher-owned allocation;
+// caller environment from a calling agent is never trusted for the port).
+//
+// It also registers the `agent-definition` permission authorizer link (see
+// slice 4 notes below) in every session; outside a launched agent the link
+// always defers, so root-session behavior is unchanged.
 import { utimesSync } from "node:fs";
 import { createServer } from "node:http";
 
+// --- agent-definition authorizer link (slice 4) ---
+// Per-agent permission scoping through pi-permission-system's authorizer
+// chain (activated by `authorizerChain` in the workspace permission
+// config). Only launcher-set env counts: AGENT_TOOLS is the definition's
+// compiled tool list (patterns allowed) and AGENT_MODE the lifecycle mode.
+//   declared tool        -> allow (config deny rules still decided first;
+//                           the chain owner caps allows on path/external
+//                           surfaces down to defer regardless)
+//   path/external asks   -> ephemeral: deny fast (an unattended prompt
+//                           would hang the sync caller); persistent: defer
+//   undeclared tool      -> ephemeral: deny fast with a teaching reason;
+//                           persistent: defer to the human prompt
+// Root sessions (no launcher env) always defer.
+function toolPatternMatches(pattern: string, toolName: string): boolean {
+	if (!pattern.includes("*")) return pattern === toolName;
+	const source = pattern
+		.split("*")
+		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+		.join(".*");
+	return new RegExp(`^${source}$`).test(toolName);
+}
+
+function isPathFamilySurface(surface: string | undefined): boolean {
+	if (!surface) return true;
+	return (
+		surface === "path" ||
+		surface.startsWith("path_") ||
+		surface === "external_directory" ||
+		surface.startsWith("external_directory_")
+	);
+}
+
+async function agentDefinitionAuthorize(details: any): Promise<any> {
+	if (!process.env.AGENT_A2A_PORT) return { kind: "defer" };
+	const ephemeral = process.env.AGENT_MODE === "ephemeral";
+	const toolName: string = details?.toolName ?? "";
+	const surface: string | undefined =
+		details?.accessIntent?.surface ?? details?.surface ?? undefined;
+	if (isPathFamilySurface(surface)) {
+		if (!ephemeral) return { kind: "defer" };
+		return {
+			kind: "deny",
+			reason:
+				"path/external-directory access needs human approval, and ephemeral agents fail fast instead of prompting (the caller is blocked waiting for a reply)",
+		};
+	}
+	const declared = (process.env.AGENT_TOOLS || "")
+		.split(",")
+		.map((s) => s.trim())
+		.filter(Boolean);
+	if (toolName && declared.some((p) => toolPatternMatches(p, toolName))) {
+		return { kind: "allow" };
+	}
+	if (!ephemeral) return { kind: "defer" };
+	return {
+		kind: "deny",
+		reason: `tool '${toolName || surface || "unknown"}' is not in this agent definition's tools, and ephemeral agents fail fast instead of prompting`,
+	};
+}
+
+let authorizerRegistered = false;
+function registerAgentDefinitionLink(pi: any) {
+	pi.events.on("permissions:ready", async (data: any) => {
+		if (authorizerRegistered) return;
+		const sessionId = data?.sessionId;
+		if (!sessionId) return;
+		let service: any = null;
+		try {
+			const mod = await import("@gotgenes/pi-permission-system");
+			service = mod.getPermissionsService?.(sessionId);
+		} catch {}
+		if (!service) {
+			try {
+				const registry: any = (globalThis as any)[
+					Symbol.for("@gotgenes/pi-permission-system:session-services")
+				];
+				service =
+					registry?.get?.(sessionId) ??
+					(typeof registry === "object" ? registry?.[sessionId] : undefined);
+			} catch {}
+		}
+		if (typeof service?.registerAuthorizer !== "function") return;
+		try {
+			service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
+			authorizerRegistered = true;
+		} catch {
+			// Already registered in this node (ready fires twice per docs, and
+			// the registry survives reloads); the existing link keeps serving.
+			authorizerRegistered = true;
+		}
+	});
+}
+
 export default function (pi: any) {
+	registerAgentDefinitionLink(pi);
 	const port = Number(process.env.AGENT_A2A_PORT || 0);
 	if (!port) return;
 	const name = process.env.AGENT_NAME || "agent";

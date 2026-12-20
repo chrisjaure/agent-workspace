@@ -68,7 +68,11 @@ if [ "${AGENT_DEPTH:-}" = "1" ]; then
 fi
 # Port/name allocation is launcher-owned. Caller environment (for example a
 # calling agent running its own receiver) must never leak into these values.
-unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION AGENT_LAST_SEEN_FILE
+unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION AGENT_LAST_SEEN_FILE AGENT_TOOLS AGENT_MODE
+# Launched panes adjudicate permissions locally (their agent-definition
+# authorizer link); inheriting a forwarding marker from a calling session
+# would relay asks to that session and bypass fail-fast/per-agent policy.
+unset PI_SUBAGENT_PARENT_SESSION PI_IS_SUBAGENT PI_SUBAGENT_CHILD PI_SUBAGENT_NAME
 
 workspace_dir=${AGENT_WORKSPACE_DIR:-}
 if [ -z "$workspace_dir" ]; then
@@ -539,12 +543,14 @@ if command -v mise >/dev/null 2>&1; then
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" \
 		mise exec -- "$@" 2>&1)
 else
 	pane_out=$(zellij action new-pane --stacked --name "$pane_label" --cwd "$PWD" -- \
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" \
 		"$@" 2>&1)
 fi
 pane_id=$(printf '%s\n' "$pane_out" | tail -n 1 | tr -d ' \r')

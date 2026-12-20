@@ -45,10 +45,10 @@ case $subcommand in
 		;;
 esac
 
-pane_snapshot=$(zellij action list-panes 2>/dev/null || true)
+pane_snapshot=$(surface_list_panes || true)
 
 pane_exists() {
-	[ -n "$1" ] && printf '%s\n' "$pane_snapshot" | awk '{print $1}' | grep -qx "$1"
+	[ -n "$1" ] && printf '%s\n' "$pane_snapshot" | grep -qx "$1"
 }
 
 card_matches() {

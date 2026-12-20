@@ -22,9 +22,9 @@
     }
   },
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "53.0.0",
+    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "54.1.0",
     "{\"source\":\"npm:pi-context-view\",\"scope\":\"user\"}": "0.10.0",
-    "{\"source\":\"npm:pi-advisor-flow\",\"scope\":\"user\"}": "0.18.3",
+    "{\"source\":\"npm:pi-advisor-flow\",\"scope\":\"user\"}": "0.19.0",
     "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.13.1",
     "{\"source\":\"npm:pi-blackhole\",\"scope\":\"user\"}": "0.6.0"
   },

@@ -1,18 +1,14 @@
 #!/bin/sh
 # bench-description: Launch a named agent in a stacked pane, or ensure it is running.
 # bench-requires: zellij curl node
-# bench-requires-optional: mise fzf
+# bench-requires-optional: mise
 set -eu
 
 usage() {
-	printf 'Usage: bench launch <agent> [--json] [--no-focus] [--mode <mode>] [--context <id>]\n' >&2
-	printf 'With no agent, lists definitions from agents/.\n' >&2
+	printf 'Usage: bench launch <agent> --context <id>\n' >&2
 }
 
 agent_name=""
-json_output=""
-no_focus=""
-mode_override=""
 context_override=""
 
 while [ "$#" -gt 0 ]; do
@@ -21,21 +17,9 @@ while [ "$#" -gt 0 ]; do
 			usage
 			exit 0
 			;;
-		--json)
-			json_output=1
-			shift
-			;;
-		--no-focus)
-			no_focus=1
-			shift
-			;;
 		--mode)
-			[ "$#" -ge 2 ] || {
-				printf 'launch: --mode needs a value\n' >&2
-				exit 2
-			}
-			mode_override=$2
-			shift 2
+			printf 'launch: --mode was removed; every launch is context-addressed (pass --context <id>)\n' >&2
+			exit 2
 			;;
 		--context)
 			[ "$#" -ge 2 ] || {
@@ -68,7 +52,7 @@ if [ "${AGENT_DEPTH:-}" = "1" ]; then
 fi
 # Port/name allocation is launcher-owned. Caller environment (for example a
 # calling agent running its own receiver) must never leak into these values.
-unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION AGENT_LAST_SEEN_FILE AGENT_TOOLS AGENT_MODE AGENT_TOKEN AGENT_MAX_TURNS AGENT_JOB_TIMEOUT_MS
+unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION AGENT_LAST_SEEN_FILE AGENT_TOOLS AGENT_TOKEN AGENT_MAX_TURNS AGENT_JOB_TIMEOUT_MS
 # Launched panes adjudicate permissions locally (their agent-definition
 # authorizer link); inheriting a forwarding marker from a calling session
 # would relay asks to that session and bypass fail-fast/per-agent policy.
@@ -82,75 +66,9 @@ fi
 
 agents_dir="$workspace_dir/agents"
 
-list_agents() {
-	for _def in "$agents_dir"/*.md; do
-		[ -f "$_def" ] || continue
-		_base=${_def##*/}
-		_desc=$(sed -n 's/^description:[[:space:]]*//p' "$_def" | head -n 1)
-		_mode=$(sed -n 's/^mode:[[:space:]]*//p' "$_def" | head -n 1)
-		[ -n "$_mode" ] || _mode=persistent
-		printf '  %-16s %-11s %s\n' "${_base%.md}" "$_mode" "$_desc"
-	done
-}
-
 if [ -z "$agent_name" ]; then
-	# Bare launch: interactive picker for humans on a terminal; anything
-	# else (agent callers, pipes, --json) just lists definitions. Flags
-	# already parsed (--mode/--context) carry into the picked launch, so
-	# the human-only mode override surface works from the picker too.
-	if [ -n "$json_output" ] || [ ! -t 0 ] || [ ! -t 2 ]; then
-		printf 'Available agents:\n' >&2
-		list_agents >&2
-		usage
-		exit 2
-	fi
-	_entries_tmp=$(mktemp)
-	for _def in "$agents_dir"/*.md; do
-		[ -f "$_def" ] || continue
-		_base=${_def##*/}
-		_desc=$(sed -n 's/^description:[[:space:]]*//p' "$_def" | head -n 1)
-		_mode=$(sed -n 's/^mode:[[:space:]]*//p' "$_def" | head -n 1)
-		[ -n "$_mode" ] || _mode=persistent
-		printf '%s\t%s\t%s\n' "${_base%.md}" "$_mode" "$_desc" >> "$_entries_tmp"
-	done
-	if [ ! -s "$_entries_tmp" ]; then
-		rm -f "$_entries_tmp"
-		printf 'launch: no agent definitions in agents/\n' >&2
-		exit 1
-	fi
-	if command -v fzf >/dev/null 2>&1; then
-		if ! _selection=$(fzf --delimiter="$(printf '\t')" --with-nth=1,2,3 --accept-nth=1 --layout=reverse --prompt='agent> ' < "$_entries_tmp"); then
-			rm -f "$_entries_tmp"
-			exit 0
-		fi
-	else
-		_i=0
-		printf 'Available agents:\n' >&2
-		while IFS="$(printf '\t')" read -r _n _m _d; do
-			_i=$((_i + 1))
-			printf '  %s) %-16s %-11s %s\n' "$_i" "$_n" "$_m" "$_d" >&2
-		done < "$_entries_tmp"
-		printf 'Pick a number: ' >&2
-		if ! IFS= read -r _choice; then
-			rm -f "$_entries_tmp"
-			exit 0
-		fi
-		case $_choice in
-			''|*[!0-9]*)
-				rm -f "$_entries_tmp"
-				printf 'launch: not a number: %s\n' "$_choice" >&2
-				exit 2
-				;;
-		esac
-		_selection=$(sed -n "${_choice}p" "$_entries_tmp" | cut -f1)
-		if [ -z "$_selection" ]; then
-			rm -f "$_entries_tmp"
-			printf 'launch: no agent numbered %s\n' "$_choice" >&2
-			exit 2
-		fi
-	fi
-	rm -f "$_entries_tmp"
-	agent_name=$_selection
+	printf 'launch: an agent name is required (usage: bench launch <agent> --context <id>)\n' >&2
+	exit 2
 fi
 
 case $agent_name in
@@ -163,11 +81,10 @@ esac
 definition="$agents_dir/$agent_name.md"
 if [ ! -f "$definition" ]; then
 	printf 'launch: no agent definition at agents/%s.md\n' "$agent_name" >&2
-	list_agents >&2
 	exit 2
 fi
 
-# Parse frontmatter (name/description/model/mode/tools/harness_override) and
+# Parse frontmatter (name/description/model/tools/harness_override) and
 # body. List values may be inline ([a, b]) or block (-) style. Each
 # harness_override item is one raw CLI token.
 parsed_tmp=$(mktemp)
@@ -230,7 +147,7 @@ awk -v bodyfile="$body_tmp" '
 def_name=""
 def_description=""
 def_model=""
-def_mode="persistent"
+def_mode_seen=0
 def_thinking=""
 def_max_turns=""
 tools_csv=""
@@ -243,7 +160,7 @@ while IFS="$(printf '\t')" read -r _key _val; do
 		name) def_name=$_val ;;
 		description) def_description=$_val ;;
 		model) def_model=$_val ;;
-		mode) [ -n "$_val" ] && def_mode=$_val ;;
+		mode) def_mode_seen=1 ;;
 		thinking) def_thinking=$_val ;;
 		max_turns) def_max_turns=$_val ;;
 		tools)
@@ -275,16 +192,10 @@ if [ -z "$def_model" ]; then
 	printf 'launch: definition %s has no model\n' "$agent_name" >&2
 	exit 1
 fi
-if [ -n "$mode_override" ]; then
-	def_mode=$mode_override
+if [ "$def_mode_seen" = "1" ]; then
+	printf 'launch: definition %s uses the removed mode field (every launch is context-addressed now; delete the mode line)\n' "$agent_name" >&2
+	exit 1
 fi
-case $def_mode in
-	persistent | ephemeral) ;;
-	*)
-		printf 'launch: invalid mode %s in definition %s\n' "$def_mode" "$agent_name" >&2
-		exit 1
-		;;
-esac
 case $def_thinking in
 	'' | off | minimal | low | medium | high | xhigh) ;;
 	*)
@@ -322,6 +233,10 @@ case $context_override in
 esac
 if [ "${#context_override}" -gt 64 ]; then
 	printf 'launch: --context is too long (max 64 characters)\n' >&2
+	exit 2
+fi
+if [ -z "$context_override" ]; then
+	printf 'launch: --context <id> is required (every launch is context-addressed)\n' >&2
 	exit 2
 fi
 
@@ -398,22 +313,16 @@ fi
 state_dir=$(agent_state_dir)
 mkdir -p "$state_dir"
 
-# Instance identity: persistent agents are singletons keyed by name;
-# ephemeral agents are keyed by name + context, so parallel instances of
-# the same definition get distinct registries, locks, ports, and sessions.
-instance_key=""
-registry="$state_dir/$agent_name.env"
-lock_dir="$state_dir/$agent_name.lock.d"
+# Instance identity: every launch is keyed by name + context, so parallel
+# instances of the same definition get distinct registries, locks, ports,
+# panes, and sessions. (No-name singleton identity was removed with the
+# persona concept; a caller that wants continuity reuses its contextId.)
+instance_key=$context_override
 alloc_lock_dir="$state_dir/.alloc.lock.d"
-session_id="agent-$agent_name"
-pane_label=$agent_name
-if [ "$def_mode" = "ephemeral" ]; then
-	instance_key=${context_override:-manual-$(date +%s)-$$}
-	session_id="agent-$agent_name-$instance_key"
-	registry="$state_dir/$agent_name--$instance_key.env"
-	lock_dir="$state_dir/$agent_name--$instance_key.lock.d"
-	pane_label="$agent_name-$instance_key"
-fi
+session_id="agent-$agent_name-$instance_key"
+registry="$state_dir/$agent_name--$instance_key.env"
+lock_dir="$state_dir/$agent_name--$instance_key.lock.d"
+pane_label="$agent_name-$instance_key"
 
 lock_acquired=""
 alloc_lock_acquired=""
@@ -444,11 +353,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Lazy reap: ephemeral instances idle for over 120s (registry mtime, touched
+# Lazy reap: instances idle for over 120s (registry mtime, touched
 # by the receiver on each task and heartbeat while a task runs) lose their
 # pane and registry. The session file persists, so a later launch for the
 # same context respawns and resumes. Runs on every launch; no daemon needed.
-reap_idle_ephemeral "$state_dir" 120 >/dev/null || true
+reap_idle_instances "$state_dir" 120 >/dev/null || true
 
 card_url=""
 card_ready() {
@@ -478,17 +387,11 @@ pane_exists() {
 }
 
 print_result() {
-	# $1 reused (0/1), $2 pane id (may be empty)
-	if [ -n "$json_output" ]; then
-		if [ -n "$2" ]; then _pane_json="\"$2\""; else _pane_json="null"; fi
-		printf '{"name":"%s","endpoint":"http://127.0.0.1:%s","mode":"%s","context":"%s","pane":%s,"reused":%s,"token":"%s"}\n' \
-			"$agent_name" "$port" "$def_mode" "$instance_key" "$_pane_json" "$([ "$1" = "1" ] && printf true || printf false)" "$(registry_value TOKEN)"
-	else
-		if [ "$1" = "1" ]; then _verb="already running"; else _verb="launched"; fi
-		_ctx_suffix=""
-		[ "$def_mode" = "ephemeral" ] && _ctx_suffix=" (context $instance_key)"
-		printf '%s %s on http://127.0.0.1:%s (pane %s)%s\n' "$agent_name" "$_verb" "$port" "${2:-unknown}" "$_ctx_suffix"
-	fi
+	# $1 reused (0/1), $2 pane id (may be empty). JSON only: the sole
+	# caller is delegate_agent, and diagnostics go to stderr.
+	if [ -n "$2" ]; then _pane_json="\"$2\""; else _pane_json="null"; fi
+	printf '{"name":"%s","endpoint":"http://127.0.0.1:%s","context":"%s","pane":%s,"reused":%s,"token":"%s"}\n' \
+		"$agent_name" "$port" "$instance_key" "$_pane_json" "$([ "$1" = "1" ] && printf true || printf false)" "$(registry_value TOKEN)"
 }
 
 # Definition change: a registry written for different definition
@@ -513,9 +416,6 @@ pane_id=$(registry_value PANE_ID)
 if [ -n "$port" ]; then
 	card_url="http://127.0.0.1:$port/.well-known/agent-card.json"
 	if card_matches && pane_exists "$pane_id"; then
-		if [ -z "$no_focus" ] && [ -n "$pane_id" ]; then
-			surface_focus_pane "$pane_id"
-		fi
 		print_result 1 "$pane_id"
 		exit 0
 	fi
@@ -638,7 +538,7 @@ if [ -z "$agent_token" ]; then
 	printf 'launch: failed to generate instance token from /dev/urandom\n' >&2
 	exit 1
 fi
-printf 'PORT=%s\nPANE_ID=\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$agent_name" "$def_mode" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
+printf 'PORT=%s\nPANE_ID=\nNAME=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$agent_name" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
 chmod 600 "$registry.tmp" 2>/dev/null || true
 mv "$registry.tmp" "$registry"
 release_lock_dir "$alloc_lock_dir" "$alloc_lock_token"
@@ -678,24 +578,19 @@ fi
 set -- "$@" --exclude-tools "$_exclude_tools"
 set -- "$@" -e "$workspace_dir/pi/extensions/agent-receiver.ts"
 
-caller_pane=$(surface_current_pane)
-if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
-	surface_focus_pane "$caller_pane"
-fi
-
 if command -v mise >/dev/null 2>&1; then
 	pane_out=$(surface_open_stacked "$pane_label" "$PWD" \
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
-		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
 		mise exec -- "$@" 2>&1)
 else
 	pane_out=$(surface_open_stacked "$pane_label" "$PWD" \
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
-		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
 		"$@" 2>&1)
 fi
 pane_id=$(printf '%s\n' "$pane_out" | tail -n 1 | tr -d ' \r')
@@ -704,9 +599,6 @@ case $pane_id in
 	*) pane_id="" ;;
 esac
 
-if [ -n "$no_focus" ] && [ -n "$caller_pane" ]; then
-	surface_focus_pane "$caller_pane"
-fi
 
 _deadline=$(( $(date +%s) + 60 ))
 while [ "$(date +%s)" -lt "$_deadline" ]; do
@@ -724,7 +616,7 @@ if ! card_matches; then
 	exit 1
 fi
 
-printf 'PORT=%s\nPANE_ID=%s\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$pane_id" "$agent_name" "$def_mode" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
+printf 'PORT=%s\nPANE_ID=%s\nNAME=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$pane_id" "$agent_name" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
 chmod 600 "$registry.tmp" 2>/dev/null || true
 mv "$registry.tmp" "$registry"
 

@@ -1,9 +1,9 @@
 // Agent tool for root (depth-0) agents: delegate_agent. It goes through
-// the workspace launcher (`bench launch --json --no-focus`), the same code
-// path a human runs in a terminal: ensure the target is running, deliver
+// the workspace launcher (`bench launch`): ensure the target is
+// running, deliver
 // the task over A2A HTTP, return the reply plus a context handle. There is
-// deliberately no mode parameter: lifecycle mode comes from the agent
-// definition; only humans may override it via the bench CLI. Spawning for
+// deliberately no mode parameter: every delegation is a context-addressed
+// instance (fresh unless the caller threads a previous contextId). Spawning for
 // human visibility/interjection is `bench launch` itself, not a model tool:
 // an endpoint without the instance token is not callable, so a standalone
 // ensure tool would be a dead end for models.
@@ -22,7 +22,6 @@ import { Type } from "typebox";
 interface LaunchInfo {
 	name: string;
 	endpoint: string;
-	mode: "persistent" | "ephemeral";
 	context?: string;
 	pane?: number | null;
 	reused?: boolean;
@@ -64,9 +63,8 @@ function listAgents(): string {
 }
 
 async function ensure(name: string, contextId?: string): Promise<LaunchInfo> {
-	const args = ["launch", name, "--json", "--no-focus"];
-	// The context identifies the ephemeral instance to ensure/resume;
-	// persistent definitions ignore it (singleton keyed by name).
+	const args = ["launch", name];
+	// The context identifies the instance to ensure/resume.
 	if (contextId) args.push("--context", contextId);
 	const { stdout } = await execFileAsync(benchPath(), args, {
 		timeout: 120_000,
@@ -91,11 +89,7 @@ async function ensure(name: string, contextId?: string): Promise<LaunchInfo> {
 	if (infoRec?.name !== name) {
 		throw new Error(`launcher returned agent '${String(infoRec?.name)}' for requested '${name}' (endpoint identity mismatch)`);
 	}
-	const mode = asString(infoRec?.mode);
-	if (mode !== "persistent" && mode !== "ephemeral") {
-		throw new Error(`launcher returned invalid mode for agent '${name}': ${JSON.stringify(infoRec?.mode)}`);
-	}
-	const info: LaunchInfo = { name, endpoint, mode };
+	const info: LaunchInfo = { name, endpoint };
 	const context = asString(infoRec?.context);
 	if (context !== undefined) info.context = context;
 	const pane = infoRec?.pane;
@@ -201,7 +195,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "delegate_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named agent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for workspace agents. For ephemeral-mode agents each new contextId is an isolated instance (parallel-safe); pass a previous contextId to continue that conversation.\nAvailable agents:\n${catalog}`,
+		description: `Delegate a task to a named agent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for workspace agents. Each new contextId is an isolated instance (parallel-safe); pass a previous contextId to continue that conversation.\nAvailable agents:\n${catalog}`,
 		parameters: Type.Object({
 			name: Type.String({ description: "Agent name" }),
 			task: Type.String({ description: "Task text for the agent" }),
@@ -221,7 +215,7 @@ export default function (pi: ExtensionAPI) {
 				contextId,
 				info.token,
 			);
-			const out = { reply, contextId: serverContextId, endpoint: info.endpoint, mode: info.mode };
+			const out = { reply, contextId: serverContextId, endpoint: info.endpoint };
 			return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
 		},
 	});

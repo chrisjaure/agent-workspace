@@ -2,7 +2,7 @@
 // workspace) and a stub agent HTTP server: no real launcher, no model.
 //
 // The stub bench reads tmp/scenario.json on every invocation, so each test
-// can reprogram launcher output (garbage, identity mismatch, bad mode)
+// can reprogram launcher output (garbage, identity mismatch)
 // without rewriting the script. Fail-closed by construction: the tool picks
 // `<cwd>/bin/bench`, and the temp cwd contains only our stub.
 //
@@ -32,7 +32,6 @@ if (scenario.garbage) { console.log("hello not json"); process.exit(0); }
 console.log(JSON.stringify({
 	name: scenario.name,
 	endpoint: scenario.endpoint,
-	mode: scenario.mode,
 	context: scenario.context,
 	token: scenario.token,
 }));
@@ -91,7 +90,6 @@ const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port
 interface Scenario {
 	name: string;
 	endpoint: string;
-	mode: string;
 	context?: string;
 	token?: string;
 	garbage?: boolean;
@@ -100,7 +98,6 @@ function setScenario(over: Partial<Scenario> = {}) {
 	const scenario: Scenario = {
 		name: "tester",
 		endpoint,
-		mode: "ephemeral",
 		context: "ctx-1",
 		token: TOKEN,
 		...over,
@@ -137,12 +134,11 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		assert.equal(tool.name, "delegate_agent");
 	});
 
-	test("round trip: reply, context, mode; token sent on the wire but never returned", async () => {
+	test("round trip: reply and context; token sent on the wire but never returned", async () => {
 		const before = httpHits;
 		const res = await tool.execute("t1", { name: "tester", task: "ping" });
 		const out = JSON.parse(res.content[0].text) as Record<string, unknown>;
 		assert.equal(out.reply, "stub reply");
-		assert.equal(out.mode, "ephemeral");
 		assert.equal(out.endpoint, endpoint);
 		assert.match(String(out.contextId), /^ctx-\d+-\d+$/);
 		assert.equal(httpHits, before + 1);
@@ -157,7 +153,7 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		assert.equal(out.contextId, "ctx-fixed-1");
 		assert.equal(lastContextId, "ctx-fixed-1");
 		const argvLog = readFileSync(path.join(tmp, "bench.argv.log"), "utf8");
-		assert.ok(argvLog.includes("launch tester --json --no-focus --context ctx-fixed-1"), argvLog);
+		assert.ok(argvLog.includes("launch tester --context ctx-fixed-1"), argvLog);
 	});
 
 	test("unparseable launcher output rejects before any HTTP call", async () => {
@@ -176,11 +172,6 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		setScenario();
 	});
 
-	test("invalid launcher mode rejects", async () => {
-		setScenario({ mode: "weird" });
-		await assert.rejects(tool.execute("t5", { name: "tester", task: "x" }), /invalid mode/);
-		setScenario();
-	});
 
 	test("HTTP 401 surfaces with the server message", async () => {
 		stubMode = "http401";

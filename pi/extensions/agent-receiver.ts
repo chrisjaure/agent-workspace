@@ -41,14 +41,14 @@ function errorMessage(err: unknown): string {
 // Per-agent permission scoping through pi-permission-system's authorizer
 // chain (activated by `authorizerChain` in the workspace permission
 // config). Only launcher-set env counts: AGENT_TOOLS is the definition's
-// compiled tool list (patterns allowed) and AGENT_MODE the lifecycle mode.
+// compiled tool list (patterns allowed). Every launched pane is
+// unattended (there is no attended/persona mode), so:
 //   declared tool        -> allow (config deny rules still decided first;
 //                           the chain owner caps allows on path/external
 //                           surfaces down to defer regardless)
-//   path/external asks   -> ephemeral: deny fast (an unattended prompt
-//                           would hang the sync caller); persistent: defer
-//   undeclared tool      -> ephemeral: deny fast with a teaching reason;
-//                           persistent: defer to the human prompt
+//   path/external asks   -> deny fast (an unattended prompt would hang
+//                           the sync caller)
+//   undeclared tool      -> deny fast with a teaching reason
 // Root sessions (no launcher env) always defer.
 function toolPatternMatches(pattern: string, toolName: string): boolean {
 	if (!pattern.includes("*")) return pattern === toolName;
@@ -82,16 +82,14 @@ type AuthorizerDecision =
 
 async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<AuthorizerDecision> {
 	if (!process.env.AGENT_A2A_PORT) return { kind: "defer" };
-	const ephemeral = process.env.AGENT_MODE === "ephemeral";
 	const toolName: string = asString(details?.toolName) ?? "";
 	const surface: string | undefined =
 		asString(details?.accessIntent?.surface) ?? asString(details?.surface);
 	if (isPathFamilySurface(surface)) {
-		if (!ephemeral) return { kind: "defer" };
 		return {
 			kind: "deny",
 			reason:
-				"path/external-directory access needs human approval, and ephemeral agents fail fast instead of prompting (the caller is blocked waiting for a reply)",
+				"path/external-directory access needs human approval, and launched agents fail fast instead of prompting (the caller is blocked waiting for a reply)",
 		};
 	}
 	const declared = (process.env.AGENT_TOOLS || "")
@@ -101,10 +99,9 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 	if (toolName && declared.some((p) => toolPatternMatches(p, toolName))) {
 		return { kind: "allow" };
 	}
-	if (!ephemeral) return { kind: "defer" };
 	return {
 		kind: "deny",
-		reason: `tool '${toolName || surface || "unknown"}' is not in this agent definition's tools, and ephemeral agents fail fast instead of prompting`,
+		reason: `tool '${toolName || surface || "unknown"}' is not in this agent definition's tools, and launched agents fail fast instead of prompting`,
 	};
 }
 

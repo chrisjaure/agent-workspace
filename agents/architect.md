@@ -3,7 +3,6 @@ name: architect
 description: Direction reviewer that judges proposed plans and changes against the current repository's canonical documents.
 model: opencode-go/kimi-k3.1-pro
 thinking: high
-mode: ephemeral
 tools: [read, grep, find, ls]
 mcp: []
 ---

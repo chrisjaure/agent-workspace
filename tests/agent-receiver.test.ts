@@ -120,7 +120,6 @@ const ENV_KEYS = [
 	"AGENT_TOKEN",
 	"AGENT_JOB_TIMEOUT_MS",
 	"AGENT_MAX_TURNS",
-	"AGENT_MODE",
 	"AGENT_TOOLS",
 ] as const;
 
@@ -414,9 +413,8 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		assert.deepEqual(await decide({ toolName: "read" }), { kind: "defer" });
 	});
 
-	test("ephemeral: declared allows, undeclared and path surfaces deny fast", async () => {
+	test("launched: declared allows, undeclared and path surfaces deny fast", async () => {
 		process.env.AGENT_A2A_PORT = "19999";
-		process.env.AGENT_MODE = "ephemeral";
 		process.env.AGENT_TOOLS = "read,grep*";
 		assert.deepEqual(await decide({ toolName: "read", accessIntent: { surface: "tool" } }), {
 			kind: "allow",
@@ -432,13 +430,4 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		assert.match(pathAsk.reason ?? "", /fail fast/);
 	});
 
-	test("persistent: undeclared and path asks defer to the human prompt", async () => {
-		process.env.AGENT_MODE = "persistent";
-		assert.deepEqual(await decide({ toolName: "bash", accessIntent: { surface: "tool" } }), {
-			kind: "defer",
-		});
-		assert.deepEqual(await decide({ toolName: "read", accessIntent: { surface: "path_read" } }), {
-			kind: "defer",
-		});
-	});
 });

@@ -88,7 +88,6 @@ const record = {
 		AGENT_A2A_PORT: pick("AGENT_A2A_PORT"),
 		AGENT_NAME: pick("AGENT_NAME"),
 		AGENT_DEPTH: pick("AGENT_DEPTH"),
-		AGENT_MODE: pick("AGENT_MODE"),
 		AGENT_TOOLS: pick("AGENT_TOOLS"),
 		AGENT_MAX_TURNS: pick("AGENT_MAX_TURNS"),
 		AGENT_TOKEN_LEN: (process.env.AGENT_TOKEN || "").length,
@@ -149,7 +148,6 @@ name: tester
 description: harness target
 model: test/model-1
 thinking: low
-mode: persistent
 tools: [read, grep]
 skills: [test-skill]
 mcp: [fake-server]
@@ -159,10 +157,10 @@ harness_override: ["--custom-flag", "custom-value"]
 You are the tester.
 EOF
 
-out=$("$launch_bin" tester --json --no-focus 2>"$state/launch1.err") || fail "first launch exits 0"
+out=$("$launch_bin" tester --context ctx-tester 2>"$state/launch1.err") || fail "first launch exits 0"
 printf '%s' "$out" > "$state/launch1.json"
 assert_eq "$(json_field name < "$state/launch1.json")" "tester" "json name"
-assert_eq "$(json_field mode < "$state/launch1.json")" "persistent" "json mode"
+assert_eq "$(json_field context < "$state/launch1.json")" "ctx-tester" "json context"
 assert_eq "$(json_field pane < "$state/launch1.json")" "terminal_1" "json pane from fake surface"
 assert_eq "$(json_field reused < "$state/launch1.json")" "false" "first launch not reused"
 token=$(json_field token < "$state/launch1.json")
@@ -170,7 +168,7 @@ if [ -n "$token" ]; then pass "json carries a token"; else fail "json carries a 
 
 inv="$state/pi-invocations.jsonl"
 assert_eq "$(pi_count)" "1" "fake pi invoked once"
-assert_contains "$inv" '"--session-id","agent-tester"' "session id compiled"
+assert_contains "$inv" '"--session-id","agent-tester-ctx-tester"' "session id compiled"
 assert_contains "$inv" '"--model","test/model-1"' "model compiled"
 assert_contains "$inv" '"--thinking","low"' "thinking compiled"
 assert_contains "$inv" '"--tools","read,grep,mcp__fake_server__*"' "tools allowlist plus mcp pattern"
@@ -181,19 +179,18 @@ assert_contains "$inv" '"--append-system-prompt"' "body compiled as system promp
 assert_contains "$inv" '"--exclude-tools","delegate_agent,tool_search' "depth-1 tools excluded"
 assert_contains "$inv" '"-e","'"$ws"'/pi/extensions/agent-receiver.ts"' "receiver extension wired"
 assert_contains "$inv" '"AGENT_DEPTH":"1"' "depth env set"
-assert_contains "$inv" '"AGENT_MODE":"persistent"' "mode env set"
 assert_contains "$inv" '"AGENT_MAX_TURNS":"7"' "max_turns env compiled"
 assert_contains "$inv" '"leakedParent":false' "subagent forwarding marker stripped"
 assert_contains "$inv" '"AGENT_TOKEN_LEN":' "token env present (length recorded)"
 if grep -Fq '"AGENT_TOKEN_LEN":0' "$inv"; then fail "token env non-empty"; else pass "token env non-empty"; fi
 
-registry="$state_dir/tester.env"
+registry="$state_dir/tester--ctx-tester.env"
 assert_contains "$registry" "PANE_ID=terminal_1" "registry records pane"
 assert_contains "$registry" "TOKEN=$token" "registry token matches json token"
-assert_not_contains "$state/surface.log" "focus terminal_1" "no-focus launch does not focus new pane"
+assert_not_contains "$state/surface.log" "focus" "no focus calls through the seam"
 
 # --- reuse -------------------------------------------------------------------
-out=$("$launch_bin" tester --json --no-focus 2>/dev/null) || fail "second launch exits 0"
+out=$("$launch_bin" tester --context ctx-tester 2>/dev/null) || fail "second launch exits 0"
 printf '%s' "$out" > "$state/launch2.json"
 assert_eq "$(json_field reused < "$state/launch2.json")" "true" "second launch reuses"
 assert_eq "$(json_field pane < "$state/launch2.json")" "terminal_1" "reuse keeps pane"
@@ -201,53 +198,48 @@ assert_eq "$(pi_count)" "1" "reuse does not spawn again"
 
 # --- definition change respawns ---------------------------------------------
 sed -i 's|test/model-1|test/model-2|' "$ws/agents/tester.md"
-out=$("$launch_bin" tester --json --no-focus 2>/dev/null) || fail "def-change launch exits 0"
+out=$("$launch_bin" tester --context ctx-tester 2>/dev/null) || fail "def-change launch exits 0"
 printf '%s' "$out" > "$state/launch3.json"
 assert_eq "$(json_field pane < "$state/launch3.json")" "terminal_2" "def change spawns new pane"
 assert_contains "$state/surface.log" "close terminal_1" "def change closes old pane"
 assert_eq "$(pi_count)" "2" "def change spawns once more"
 assert_contains "$inv" '"--model","test/model-2"' "new model compiled after def change"
 
-# --- ephemeral contexts are distinct instances -------------------------------
+# --- contexts are distinct instances ----------------------------------------
 cat > "$ws/agents/eph.md" <<'EOF'
 ---
 name: eph
-description: ephemeral target
+description: context target
 model: test/model-1
-mode: ephemeral
 tools: [read]
 ---
-ephemeral body
+context body
 EOF
-out_a=$("$launch_bin" eph --json --no-focus --context ctx-a 2>/dev/null) || fail "eph ctx-a launch exits 0"
+out_a=$("$launch_bin" eph --context ctx-a 2>/dev/null) || fail "eph ctx-a launch exits 0"
 printf '%s' "$out_a" > "$state/eph-a.json"
-out_b=$("$launch_bin" eph --json --no-focus --context ctx-b 2>/dev/null) || fail "eph ctx-b launch exits 0"
+out_b=$("$launch_bin" eph --context ctx-b 2>/dev/null) || fail "eph ctx-b launch exits 0"
 printf '%s' "$out_b" > "$state/eph-b.json"
-if [ "$(json_field pane < "$state/eph-a.json")" != "$(json_field pane < "$state/eph-b.json")" ]; then pass "ephemeral contexts get distinct panes"; else fail "ephemeral contexts get distinct panes"; fi
-if [ "$(json_field endpoint < "$state/eph-a.json")" != "$(json_field endpoint < "$state/eph-b.json")" ]; then pass "ephemeral contexts get distinct ports"; else fail "ephemeral contexts get distinct ports"; fi
-assert_contains "$inv" '"--session-id","agent-eph-ctx-a"' "ephemeral session id per context"
+if [ "$(json_field pane < "$state/eph-a.json")" != "$(json_field pane < "$state/eph-b.json")" ]; then pass "contexts get distinct panes"; else fail "contexts get distinct panes"; fi
+if [ "$(json_field endpoint < "$state/eph-a.json")" != "$(json_field endpoint < "$state/eph-b.json")" ]; then pass "contexts get distinct ports"; else fail "contexts get distinct ports"; fi
+assert_contains "$inv" '"--session-id","agent-eph-ctx-a"' "session id per context"
 assert_eq "$(pi_count)" "4" "two ephemeral spawns recorded"
 
-out_a2=$("$launch_bin" eph --json --no-focus --context ctx-a 2>/dev/null) || fail "eph ctx-a relaunch exits 0"
+out_a2=$("$launch_bin" eph --context ctx-a 2>/dev/null) || fail "eph ctx-a relaunch exits 0"
 printf '%s' "$out_a2" > "$state/eph-a2.json"
 assert_eq "$(json_field reused < "$state/eph-a2.json")" "true" "same context reuses its instance"
 assert_eq "$(pi_count)" "4" "context reuse does not spawn"
 
-# --- bench agents list/stop through the seam ---------------------------------
+# --- bench agents list through the seam --------------------------------------
 "$agents_bin" --json > "$state/agents.json" 2>/dev/null || fail "agents --json exits 0"
-assert_contains "$state/agents.json" "eph--ctx-a" "agents list shows ephemeral instance"
+assert_contains "$state/agents.json" "eph--ctx-a" "agents list shows context instance"
 assert_contains "$state/agents.json" '"status":"running"' "agents list reports running via fake surface"
-pane_a=$(json_field pane < "$state/eph-a.json")
-"$agents_bin" stop "eph--ctx-a" > "$state/stop.out" 2>/dev/null || fail "agents stop exits 0"
-assert_contains "$state/surface.log" "close $pane_a" "stop closes pane through seam"
-if [ ! -f "$state_dir/eph--ctx-a.env" ]; then pass "stop removes registry"; else fail "stop removes registry"; fi
 
 # --- validation failures are fail-fast, before any spawn ---------------------
 before=$(pi_count)
 check_rejected() { # description, stderr needle
 	_desc=$1
 	_needle=$2
-	_err=$("$launch_bin" "$3" --json --no-focus 2>&1 >/dev/null) && _rc=0 || _rc=$?
+	_err=$("$launch_bin" "$3" --context ctx-rejected 2>&1 >/dev/null) && _rc=0 || _rc=$?
 	if [ "$_rc" -ne 0 ]; then pass "$_desc exits nonzero"; else fail "$_desc exits nonzero"; fi
 	case $_err in
 		*"$_needle"*) pass "$_desc reports: $_needle" ;;
@@ -260,7 +252,6 @@ cat > "$ws/agents/badturns.md" <<'EOF'
 ---
 name: badturns
 model: test/model-1
-mode: persistent
 max_turns: 0
 ---
 body
@@ -271,7 +262,6 @@ cat > "$ws/agents/badskill.md" <<'EOF'
 ---
 name: badskill
 model: test/model-1
-mode: persistent
 skills: [no-such-skill]
 ---
 body
@@ -282,20 +272,53 @@ cat > "$ws/agents/badserver.md" <<'EOF'
 ---
 name: badserver
 model: test/model-1
-mode: persistent
 mcp: [no-such-server]
 ---
 body
 EOF
 check_rejected "unknown mcp server" "unknown MCP server" badserver
 
-_err=$(AGENT_DEPTH=1 "$launch_bin" tester --json --no-focus 2>&1 >/dev/null) && _rc=0 || _rc=$?
+cat > "$ws/agents/badmode.md" <<'EOF'
+---
+name: badmode
+model: test/model-1
+mode: ephemeral
+---
+body
+EOF
+check_rejected "removed mode field" "removed mode field" badmode
+
+_err=$("$launch_bin" tester --mode ephemeral --context ctx-tester 2>&1 >/dev/null) && _rc=0 || _rc=$?
+if [ "$_rc" -ne 0 ]; then pass "removed --mode flag exits nonzero"; else fail "removed --mode flag exits nonzero"; fi
+case $_err in
+	*"--mode was removed"*) pass "removed --mode flag explains removal" ;;
+	*) fail "removed --mode flag explains removal (got: $_err)" ;;
+esac
+assert_eq "$(pi_count)" "$before" "removed --mode flag spawns nothing"
+
+_err=$(AGENT_DEPTH=1 "$launch_bin" tester --context ctx-tester 2>&1 >/dev/null) && _rc=0 || _rc=$?
 if [ "$_rc" -ne 0 ]; then pass "depth-1 launch refused"; else fail "depth-1 launch refused"; fi
 case $_err in
 	*"depth cap"*) pass "depth-1 refusal explains cap" ;;
 	*) fail "depth-1 refusal explains cap (got: $_err)" ;;
 esac
 assert_eq "$(pi_count)" "$before" "depth-1 attempt spawns nothing"
+
+_err=$("$launch_bin" tester 2>&1 >/dev/null) && _rc=0 || _rc=$?
+if [ "$_rc" -ne 0 ]; then pass "missing --context exits nonzero"; else fail "missing --context exits nonzero"; fi
+case $_err in
+	*"--context <id> is required"*) pass "missing --context explains requirement" ;;
+	*) fail "missing --context explains requirement (got: $_err)" ;;
+esac
+assert_eq "$(pi_count)" "$before" "missing --context spawns nothing"
+
+_err=$("$launch_bin" --context ctx-x 2>&1 >/dev/null) && _rc=0 || _rc=$?
+if [ "$_rc" -ne 0 ]; then pass "missing agent name exits nonzero"; else fail "missing agent name exits nonzero"; fi
+case $_err in
+	*"agent name is required"*) pass "missing agent name explains requirement" ;;
+	*) fail "missing agent name explains requirement (got: $_err)" ;;
+esac
+assert_eq "$(pi_count)" "$before" "missing agent name spawns nothing"
 
 # --- tripwire ----------------------------------------------------------------
 if [ ! -f "$state/zellij.log" ]; then pass "no direct zellij calls (tripwire silent)"; else fail "no direct zellij calls (tripwire silent)"; fi

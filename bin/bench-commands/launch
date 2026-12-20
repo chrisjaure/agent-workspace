@@ -114,7 +114,8 @@ fi
 parsed_tmp=$(mktemp)
 body_tmp=$(mktemp)
 override_tmp=$(mktemp)
-trap 'rm -f "$parsed_tmp" "$body_tmp" "$override_tmp"' EXIT
+skills_tmp=$(mktemp)
+trap 'rm -f "$parsed_tmp" "$body_tmp" "$override_tmp" "$skills_tmp"' EXIT
 
 awk -v bodyfile="$body_tmp" '
 	function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
@@ -134,14 +135,15 @@ awk -v bodyfile="$body_tmp" '
 	state == 1 && $0 == "---" { state = 2; next }
 	state == 2 { print > bodyfile; next }
 	state == 1 {
-		if ($0 ~ /^(name|description|model|mode|thinking|tools|harness_override):/) {
+		if ($0 ~ /^(name|description|model|mode|thinking|tools|skills|mcp|harness_override):/) {
 			key = $0; sub(/:.*/, "", key)
 			val = substr($0, length(key) + 2)
 			val = trim(val)
 			inlist = ""
-			if (key == "tools") {
-				if (val == "") inlist = "tools"
-				else print "tools\t" clean_list(val)
+			if (key == "tools" || key == "skills" || key == "mcp") {
+				print key "_present\t1"
+				if (val == "") inlist = key
+				else print key "\t" clean_list(val)
 			} else if (key == "harness_override") {
 				if (val == "") inlist = "harness_override"
 				else {
@@ -172,6 +174,10 @@ def_model=""
 def_mode="persistent"
 def_thinking=""
 tools_csv=""
+skills_csv=""
+mcp_csv=""
+skills_present=0
+mcp_present=0
 while IFS="$(printf '\t')" read -r _key _val; do
 	case $_key in
 		name) def_name=$_val ;;
@@ -182,6 +188,18 @@ while IFS="$(printf '\t')" read -r _key _val; do
 		tools)
 			if [ -n "$_val" ]; then
 				if [ -n "$tools_csv" ]; then tools_csv="$tools_csv,$_val"; else tools_csv=$_val; fi
+			fi
+			;;
+		skills_present) skills_present=1 ;;
+		mcp_present) mcp_present=1 ;;
+		skills)
+			if [ -n "$_val" ]; then
+				if [ -n "$skills_csv" ]; then skills_csv="$skills_csv,$_val"; else skills_csv=$_val; fi
+			fi
+			;;
+		mcp)
+			if [ -n "$_val" ]; then
+				if [ -n "$mcp_csv" ]; then mcp_csv="$mcp_csv,$_val"; else mcp_csv=$_val; fi
 			fi
 			;;
 		override) printf '%s\n' "$_val" >> "$override_tmp" ;;
@@ -225,6 +243,74 @@ if [ "${#context_override}" -gt 64 ]; then
 	exit 2
 fi
 
+# Skills scoping: when the definition declares `skills:` (even empty), skill
+# discovery is disabled and only the named skills are loaded. Bare names
+# resolve under pi/skills/; values containing / resolve from the workspace
+# root. Unknown skills fail fast instead of silently loading nothing.
+if [ "$skills_present" = "1" ] && [ -n "$skills_csv" ]; then
+	for _skill in $(printf '%s' "$skills_csv" | tr ',' ' '); do
+		case $_skill in
+			*/*) _skill_path="$workspace_dir/$_skill" ;;
+			*) _skill_path="$workspace_dir/pi/skills/$_skill" ;;
+		esac
+		if [ ! -e "$_skill_path" ]; then
+			printf 'launch: definition %s names unknown skill %s (%s)\n' "$agent_name" "$_skill" "$_skill_path" >&2
+			exit 1
+		fi
+		printf '%s\n' "$_skill_path" >> "$skills_tmp"
+	done
+fi
+
+# MCP scoping: when the definition declares `mcp:` (even empty), only the
+# named servers (validated against pi/mcp.json) stay reachable. Server tool
+# names normalize - to _, hence the mcp__<server>__* patterns. With a tools
+# allowlist, appending a selected pattern filters MCP tools to it (Pi
+# documented behavior); without one, unselected servers are excluded by
+# pattern instead. An empty list disables MCP entirely.
+mcp_no_mcp=""
+mcp_exclude_csv=""
+if [ "$mcp_present" = "1" ]; then
+	if [ -z "$mcp_csv" ]; then
+		mcp_no_mcp=1
+	else
+		_mcp_config="$workspace_dir/pi/mcp.json"
+		if [ ! -f "$_mcp_config" ]; then
+			printf 'launch: definition %s declares mcp servers but %s is missing\n' "$agent_name" "$_mcp_config" >&2
+			exit 1
+		fi
+		_known_servers=$(node -e 'const fs = require("fs"); const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); console.log(Object.keys(d.mcpServers || {}).join(" "))' "$_mcp_config") || {
+			printf 'launch: cannot parse %s\n' "$_mcp_config" >&2
+			exit 1
+		}
+		_mcp_via_tools=0
+		[ -n "$tools_csv" ] && _mcp_via_tools=1
+		for _server in $(printf '%s' "$mcp_csv" | tr ',' ' '); do
+			case " $_known_servers " in
+				*" $_server "*) ;;
+				*)
+					printf 'launch: definition %s names unknown MCP server %s (known: %s)\n' "$agent_name" "$_server" "$_known_servers" >&2
+					exit 1
+					;;
+			esac
+			if [ "$_mcp_via_tools" = "1" ]; then
+				_norm=$(printf '%s' "$_server" | tr '-' '_')
+				tools_csv="$tools_csv,mcp__${_norm}__*"
+			fi
+		done
+		if [ "$_mcp_via_tools" != "1" ]; then
+			for _known in $_known_servers; do
+				case " $(printf '%s' "$mcp_csv" | tr ',' ' ') " in
+					*" $_known "*) ;;
+					*)
+						_norm=$(printf '%s' "$_known" | tr '-' '_')
+						if [ -n "$mcp_exclude_csv" ]; then mcp_exclude_csv="$mcp_exclude_csv,mcp__${_norm}__*"; else mcp_exclude_csv="mcp__${_norm}__*"; fi
+						;;
+				esac
+			done
+		fi
+	fi
+fi
+
 state_base=${XDG_STATE_HOME:-$HOME/.local/state}
 state_dir="$state_base/agent-workspace/agents"
 mkdir -p "$state_dir"
@@ -251,7 +337,7 @@ alloc_lock_acquired=""
 cleanup() {
 	[ -n "$lock_acquired" ] && rmdir "$lock_dir" 2>/dev/null || true
 	[ -n "$alloc_lock_acquired" ] && rmdir "$alloc_lock_dir" 2>/dev/null || true
-	rm -f "$parsed_tmp" "$body_tmp" "$override_tmp"
+	rm -f "$parsed_tmp" "$body_tmp" "$override_tmp" "$skills_tmp"
 }
 trap cleanup EXIT
 
@@ -415,6 +501,15 @@ set -- pi --session-id "$session_id" --model "$def_model"
 if [ -n "$def_thinking" ]; then
 	set -- "$@" --thinking "$def_thinking"
 fi
+if [ "$skills_present" = "1" ]; then
+	set -- "$@" --no-skills
+	while IFS= read -r _skill_path; do
+		[ -n "$_skill_path" ] && set -- "$@" --skill "$_skill_path"
+	done < "$skills_tmp"
+fi
+if [ -n "$mcp_no_mcp" ]; then
+	set -- "$@" --no-mcp
+fi
 if [ -n "$tools_csv" ]; then
 	set -- "$@" --tools "$tools_csv"
 fi
@@ -427,7 +522,11 @@ while IFS= read -r _token; do
 done < "$override_tmp"
 # Depth-1 at the tool layer, regardless of definition tools: launched agents
 # never get agent-calling or tool-discovery tools.
-set -- "$@" --exclude-tools "ensure_agent,delegate_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode"
+_exclude_tools="ensure_agent,delegate_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode"
+if [ -n "$mcp_exclude_csv" ]; then
+	_exclude_tools="$_exclude_tools,$mcp_exclude_csv"
+fi
+set -- "$@" --exclude-tools "$_exclude_tools"
 set -- "$@" -e "$workspace_dir/pi/extensions/agent-receiver.ts"
 
 caller_pane=${ZELLIJ_PANE_ID:-}

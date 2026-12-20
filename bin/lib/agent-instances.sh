@@ -13,7 +13,13 @@
 # This file is sourced, not executed.
 
 agent_state_dir() {
-	printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/agent-workspace/agents"
+	# Registries are keyed by workspace: two workspaces defining an agent
+	# with the same name must not share instance keys, panes, or ports.
+	# The workspace root comes from AGENT_WORKSPACE_DIR (set by bench);
+	# $PWD is only a fallback for direct sourcing.
+	_ws=${AGENT_WORKSPACE_DIR:-$PWD}
+	_hash=$(printf '%s' "$_ws" | cksum | cut -d' ' -f1)
+	printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/agent-workspace/agents/ws-$_hash"
 }
 
 registry_get() {

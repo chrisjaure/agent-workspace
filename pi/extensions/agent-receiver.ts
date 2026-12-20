@@ -1,16 +1,24 @@
 // Agent receiver: serves A2A-shaped HTTP tasks (JSON-RPC SendMessage) by
 // injecting them into this host TUI session, so the task, tool calls, and
 // reply are all visible in the agent's own pane. Inbound jobs are serialized
-// (promise chain, one active settle-waiter) because a single host session can
-// only run one turn at a time and replies must correlate per job.
+// (promise chain) because a single host session can only run one turn at a
+// time. Each job is bound to its dispatch point in the session branch: the
+// reply is taken only from assistant entries appended after the job's own
+// user entry, the job deadline starts at enqueue (queue wait counts), a
+// client disconnect cancels queued jobs before they dispatch (and aborts a
+// running turn), and an optional per-job turn budget aborts runaway jobs.
 //
 // This extension auto-loads in every session but the HTTP receiver stays
 // inert unless the launcher set AGENT_A2A_PORT (launcher-owned allocation;
 // caller environment from a calling agent is never trusted for the port).
+// When AGENT_TOKEN is set (launcher-generated per instance), POSTs must
+// carry `Authorization: Bearer <token>`; the Agent Card stays open on
+// loopback for launcher readiness checks.
 //
 // It also registers the `agent-definition` permission authorizer link (see
 // slice 4 notes below) in every session; outside a launched agent the link
 // always defers, so root-session behavior is unchanged.
+import { timingSafeEqual } from "node:crypto";
 import { utimesSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -107,12 +115,41 @@ function registerAgentDefinitionLink(pi: any) {
 	});
 }
 
+// --- receiver (slices 1-6) ---
+const JOB_TIMEOUT_MS = Number(process.env.AGENT_JOB_TIMEOUT_MS || 240_000);
+const MAX_BODY_BYTES = 1_048_576;
+const MAX_TURNS = Number(process.env.AGENT_MAX_TURNS || 0); // 0 = unlimited
+
+class JobError extends Error {
+	code: number;
+	httpStatus: number;
+	constructor(message: string, code: number, httpStatus: number) {
+		super(message);
+		this.code = code;
+		this.httpStatus = httpStatus;
+	}
+}
+
+interface Job {
+	text: string;
+	deadline: number;
+	cancelled: boolean;
+	dispatched: boolean;
+	responded: boolean;
+	snapshotIndex: number;
+	turns: number;
+	budgetExceeded: boolean;
+	resolveSettled: (() => void) | null;
+	settledPromise: Promise<void>;
+}
+
 export default function (pi: any) {
 	registerAgentDefinitionLink(pi);
 	const port = Number(process.env.AGENT_A2A_PORT || 0);
 	if (!port) return;
 	const name = process.env.AGENT_NAME || "agent";
 	const description = process.env.AGENT_DESCRIPTION || "";
+	const authToken = process.env.AGENT_TOKEN || "";
 	// Launcher registry file for ephemeral instances: touched on each task
 	// (and heartbeat while a task runs) so the launcher's lazy reap only
 	// closes panes that are genuinely idle.
@@ -125,41 +162,149 @@ export default function (pi: any) {
 	};
 	let ctxRef: any = null;
 	let server: any = null;
-	let settledResolve: (() => void) | null = null;
+	let activeJob: Job | null = null;
 	let chain: Promise<void> = Promise.resolve();
 
-	pi.on("agent_settled", () => {
-		const r = settledResolve;
-		settledResolve = null;
-		r?.();
-	});
+	function branch(): any[] {
+		try {
+			return ctxRef?.sessionManager?.getBranch?.() ?? [];
+		} catch {
+			return [];
+		}
+	}
 
-	function lastAssistantText(ctx: any): string {
-		const entries = ctx.sessionManager.getBranch();
-		for (let i = entries.length - 1; i >= 0; i--) {
-			const e = entries[i];
+	function entryText(e: any): string {
+		const content = e?.message?.content;
+		if (Array.isArray(content)) {
+			return content
+				.map((c: any) => (typeof c === "string" ? c : c?.text ?? ""))
+				.join("\n");
+		}
+		return String(content ?? "");
+	}
+
+	function hasUserAfter(index: number, text: string): boolean {
+		const b = branch();
+		for (let i = index; i < b.length; i++) {
+			const e = b[i];
+			if (e?.type === "message" && e.message?.role === "user" && entryText(e).includes(text)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	function lastAssistantAfter(index: number): string {
+		const b = branch();
+		for (let i = b.length - 1; i >= index; i--) {
+			const e = b[i];
 			if (e?.type !== "message" || e.message?.role !== "assistant") continue;
-			const content = e.message.content;
-			const text = Array.isArray(content)
-				? content.map((c: any) => (typeof c === "string" ? c : c?.text ?? "")).join("\n")
-				: String(content ?? "");
+			const text = entryText(e);
 			if (text.trim()) return text;
 		}
 		return "";
 	}
+
+	function jobSettleBelongsTo(job: Job): boolean {
+		if (!hasUserAfter(job.snapshotIndex, job.text)) return false;
+		return job.turns > 0 || job.budgetExceeded || lastAssistantAfter(job.snapshotIndex) !== "";
+	}
+
+	pi.on("turn_end", (_event: any, ctx: any) => {
+		if (!activeJob) return;
+		activeJob.turns++;
+		if (MAX_TURNS > 0 && activeJob.turns > MAX_TURNS && !activeJob.budgetExceeded) {
+			activeJob.budgetExceeded = true;
+			try {
+				ctx?.abort?.();
+			} catch {}
+		}
+	});
+
+	pi.on("agent_settled", () => {
+		// A settle only resolves the active job when it can belong to that
+		// job (its user entry is in the branch and it produced a turn). A
+		// late settle from a previously timed-out job is ignored here and
+		// cannot steal the next job's reply.
+		if (!activeJob?.resolveSettled) return;
+		if (!jobSettleBelongsTo(activeJob)) return;
+		const r = activeJob.resolveSettled;
+		activeJob.resolveSettled = null;
+		r();
+	});
 
 	function extractText(body: any): string {
 		const parts = body?.params?.message?.parts ?? [];
 		return parts.map((p: any) => p.text ?? "").filter(Boolean).join("\n");
 	}
 
+	function tokenMatches(provided: string): boolean {
+		if (!authToken) return true;
+		const a = Buffer.from(provided);
+		const b = Buffer.from(authToken);
+		return a.length === b.length && timingSafeEqual(a, b);
+	}
+
+	const runJob = async (job: Job): Promise<string> => {
+		if (job.cancelled) {
+			throw new JobError("cancelled before dispatch (client disconnected)", -32001, 499);
+		}
+		if (Date.now() > job.deadline) {
+			throw new JobError("timeout waiting in queue (deadline counts queue time)", -32000, 504);
+		}
+		touchLastSeen();
+		const heartbeat = setInterval(touchLastSeen, 30_000);
+		try {
+			job.snapshotIndex = branch().length;
+			job.dispatched = true;
+			activeJob = job;
+			pi.sendUserMessage(job.text, { deliverAs: "followUp" });
+			const remaining = Math.max(1, job.deadline - Date.now());
+			await Promise.race([
+				job.settledPromise,
+				new Promise((_, rej) =>
+					setTimeout(
+						() => rej(new JobError("timeout waiting for agent to settle", -32000, 504)),
+						remaining,
+					),
+				),
+			]);
+			if (job.budgetExceeded) {
+				throw new JobError(
+					`turn budget exceeded (max_turns=${MAX_TURNS}, aborted after ${job.turns} turns)`,
+					-32002,
+					429,
+				);
+			}
+			const reply = lastAssistantAfter(job.snapshotIndex);
+			if (!reply) {
+				throw new JobError("agent produced no reply (aborted or errored)", -32003, 502);
+			}
+			return reply;
+		} finally {
+			clearInterval(heartbeat);
+			if (activeJob === job) activeJob = null;
+			touchLastSeen();
+		}
+	};
+
 	pi.on("session_start", async (_event: any, ctx: any) => {
 		ctxRef = ctx;
 		server = createServer(async (req: any, res: any) => {
+			let requestId: any = null;
+			let job: Job | null = null;
 			const send = (code: number, obj: any) => {
+				if (job) job.responded = true;
+				if (res.writableEnded || res.destroyed) return;
 				res.writeHead(code, { "Content-Type": "application/json" });
 				res.end(JSON.stringify(obj));
 			};
+			const sendError = (code: number, rpcCode: number, message: string) =>
+				send(code, {
+					jsonrpc: "2.0",
+					id: requestId,
+					error: { code: rpcCode, message },
+				});
 			try {
 				if (
 					(req.method === "GET" && req.url?.startsWith("/.well-known/agent-card.json")) ||
@@ -175,40 +320,65 @@ export default function (pi: any) {
 						supportedInterfaces: [{ url: `http://127.0.0.1:${port}/`, protocolBinding: "JSONRPC" }],
 					});
 				}
-				if (req.method !== "POST") return send(405, { error: "method not allowed" });
-				let raw = "";
-				for await (const chunk of req) raw += chunk;
-				const body = JSON.parse(raw || "{}");
-				const text = extractText(body);
-				if (!text) {
-					return send(400, {
-						jsonrpc: "2.0",
-						id: body.id ?? null,
-						error: { code: -32602, message: "no text parts" },
-					});
-				}
-				ctx.ui.notify(`${name}: task received via HTTP :${port}`, "info");
-				const run = async (): Promise<string> => {
-					touchLastSeen();
-					const heartbeat = setInterval(touchLastSeen, 30_000);
-					try {
-						const settled = new Promise<void>((r) => {
-							settledResolve = r;
-						});
-						pi.sendUserMessage(text, { deliverAs: "followUp" });
-						await Promise.race([
-							settled,
-							new Promise((_, rej) =>
-								setTimeout(() => rej(new Error("timeout waiting for settled")), 240_000),
-							),
-						]);
-						return lastAssistantText(ctxRef);
-					} finally {
-						clearInterval(heartbeat);
-						touchLastSeen();
+				if (req.method === "GET") return sendError(404, -32601, "not found");
+				if (req.method !== "POST") return sendError(405, -32600, "method not allowed");
+				if (authToken) {
+					const header = String(req.headers.authorization ?? "");
+					const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
+					if (!tokenMatches(provided)) {
+						return sendError(401, -32004, "unauthorized");
 					}
+				}
+				const chunks: Buffer[] = [];
+				let total = 0;
+				for await (const chunk of req) {
+					const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+					total += buf.length;
+					if (total > MAX_BODY_BYTES) {
+						sendError(413, -32600, `request body too large (max ${MAX_BODY_BYTES} bytes)`);
+						req.destroy();
+						return;
+					}
+					chunks.push(buf);
+				}
+				let body: any;
+				try {
+					body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+				} catch {
+					return sendError(400, -32700, "parse error");
+				}
+				requestId = body?.id ?? null;
+				const text = extractText(body);
+				if (!text) return sendError(400, -32602, "no text parts");
+
+				job = {
+					text,
+					deadline: Date.now() + JOB_TIMEOUT_MS,
+					cancelled: false,
+					dispatched: false,
+					responded: false,
+					snapshotIndex: 0,
+					turns: 0,
+					budgetExceeded: false,
+					resolveSettled: null,
+					settledPromise: Promise.resolve(),
 				};
-				const queued = chain.then(run, run);
+				job.settledPromise = new Promise<void>((r) => {
+					job!.resolveSettled = r;
+				});
+				const thisJob = job;
+				res.once("close", () => {
+					if (thisJob.responded) return;
+					thisJob.cancelled = true;
+					if (thisJob.dispatched && ctxRef?.abort) {
+						try {
+							ctxRef.abort();
+						} catch {}
+					}
+				});
+
+				ctx.ui.notify(`${name}: task received via HTTP :${port}`, "info");
+				const queued = chain.then(() => runJob(thisJob));
 				chain = queued.then(
 					() => undefined,
 					() => undefined,
@@ -216,7 +386,7 @@ export default function (pi: any) {
 				const reply = await queued;
 				return send(200, {
 					jsonrpc: "2.0",
-					id: body.id ?? null,
+					id: requestId,
 					result: {
 						contextId: body?.params?.contextId ?? `ctx-${Date.now()}`,
 						message: {
@@ -227,11 +397,10 @@ export default function (pi: any) {
 					},
 				});
 			} catch (err: any) {
-				return send(500, {
-					jsonrpc: "2.0",
-					id: null,
-					error: { code: -32603, message: String(err?.message || err) },
-				});
+				if (err instanceof JobError) {
+					return sendError(err.httpStatus, err.code, err.message);
+				}
+				return sendError(500, -32603, String(err?.message || err));
 			}
 		});
 		try {

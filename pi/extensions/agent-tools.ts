@@ -52,14 +52,33 @@ async function ensure(name: string, contextId?: string): Promise<any> {
 		env: process.env,
 	});
 	const lines = stdout.trim().split("\n").filter(Boolean);
-	return JSON.parse(lines[lines.length - 1]);
+	let info: any;
+	try {
+		info = JSON.parse(lines[lines.length - 1] ?? "null");
+	} catch {
+		throw new Error(`launcher returned unparseable output for agent '${name}': ${stdout.slice(0, 200)}`);
+	}
+	// Validate before trusting: a stale or foreign process answering the
+	// launcher's port scan must never silently become this delegation's
+	// endpoint.
+	if (!info || typeof info.endpoint !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(info.endpoint)) {
+		throw new Error(`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(info)?.slice(0, 200)}`);
+	}
+	if (info.name !== name) {
+		throw new Error(`launcher returned agent '${info.name}' for requested '${name}' (endpoint identity mismatch)`);
+	}
+	if (info.mode !== "persistent" && info.mode !== "ephemeral") {
+		throw new Error(`launcher returned invalid mode for agent '${name}': ${JSON.stringify(info?.mode)}`);
+	}
+	return info;
 }
 
-function sendMessage(endpoint: string, text: string, contextId: string): Promise<string> {
+function sendMessage(endpoint: string, text: string, contextId: string, token?: string): Promise<string> {
 	return new Promise((resolve, reject) => {
+		const requestId = `delegate-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 		const body = JSON.stringify({
 			jsonrpc: "2.0",
-			id: `delegate-${Date.now()}`,
+			id: requestId,
 			method: "SendMessage",
 			params: {
 				message: { role: "ROLE_USER", parts: [{ kind: "text", text }] },
@@ -73,6 +92,7 @@ function sendMessage(endpoint: string, text: string, contextId: string): Promise
 				headers: {
 					"Content-Type": "application/json",
 					"Content-Length": Buffer.byteLength(body),
+					...(token ? { Authorization: `Bearer ${token}` } : {}),
 				},
 				timeout: 260_000,
 			},
@@ -82,12 +102,37 @@ function sendMessage(endpoint: string, text: string, contextId: string): Promise
 				res.on("end", () => {
 					try {
 						const parsed = JSON.parse(raw);
+						if (res.statusCode !== 200) {
+							reject(
+								new Error(
+									`agent '${endpoint}' returned HTTP ${res.statusCode}: ${parsed?.error?.message ?? raw.slice(0, 200)}`,
+								),
+							);
+							return;
+						}
 						if (parsed?.error) {
 							reject(new Error(parsed.error.message ?? JSON.stringify(parsed.error)));
 							return;
 						}
-						const parts = parsed?.result?.message?.parts ?? [];
-						resolve(parts.map((p: any) => p.text ?? "").filter(Boolean).join("\n"));
+						if (parsed?.id !== requestId) {
+							reject(
+								new Error(
+									`response id mismatch: sent '${requestId}', got '${parsed?.id}' (reply may belong to another job)`,
+								),
+							);
+							return;
+						}
+						const parts = parsed?.result?.message?.parts;
+						if (!Array.isArray(parts)) {
+							reject(new Error(`malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
+							return;
+						}
+						const reply = parts.map((p: any) => p.text ?? "").filter(Boolean).join("\n");
+						if (!reply) {
+							reject(new Error("agent returned an empty reply"));
+							return;
+						}
+						resolve(reply);
 					} catch {
 						reject(new Error(`bad response: ${raw.slice(0, 200)}`));
 					}
@@ -151,7 +196,7 @@ export default function (pi: any) {
 				? String(params.contextId)
 				: `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 			const info = await ensure(String(params.name), contextId);
-			const reply = await sendMessage(info.endpoint, String(params.task), contextId);
+			const reply = await sendMessage(info.endpoint, String(params.task), contextId, info.token);
 			const out = { reply, contextId, endpoint: info.endpoint, mode: info.mode };
 			return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
 		},

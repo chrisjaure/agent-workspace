@@ -68,7 +68,7 @@ if [ "${AGENT_DEPTH:-}" = "1" ]; then
 fi
 # Port/name allocation is launcher-owned. Caller environment (for example a
 # calling agent running its own receiver) must never leak into these values.
-unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION AGENT_LAST_SEEN_FILE AGENT_TOOLS AGENT_MODE
+unset AGENT_A2A_PORT AGENT_NAME AGENT_DESCRIPTION AGENT_LAST_SEEN_FILE AGENT_TOOLS AGENT_MODE AGENT_TOKEN AGENT_MAX_TURNS AGENT_JOB_TIMEOUT_MS
 # Launched panes adjudicate permissions locally (their agent-definition
 # authorizer link); inheriting a forwarding marker from a calling session
 # would relay asks to that session and bypass fail-fast/per-agent policy.
@@ -194,7 +194,7 @@ awk -v bodyfile="$body_tmp" '
 	state == 1 && $0 == "---" { state = 2; next }
 	state == 2 { print > bodyfile; next }
 	state == 1 {
-		if ($0 ~ /^(name|description|model|mode|thinking|tools|skills|mcp|harness_override):/) {
+		if ($0 ~ /^(name|description|model|mode|thinking|max_turns|tools|skills|mcp|harness_override):/) {
 			key = $0; sub(/:.*/, "", key)
 			val = substr($0, length(key) + 2)
 			val = trim(val)
@@ -232,6 +232,7 @@ def_description=""
 def_model=""
 def_mode="persistent"
 def_thinking=""
+def_max_turns=""
 tools_csv=""
 skills_csv=""
 mcp_csv=""
@@ -244,6 +245,7 @@ while IFS="$(printf '\t')" read -r _key _val; do
 		model) def_model=$_val ;;
 		mode) [ -n "$_val" ] && def_mode=$_val ;;
 		thinking) def_thinking=$_val ;;
+		max_turns) def_max_turns=$_val ;;
 		tools)
 			if [ -n "$_val" ]; then
 				if [ -n "$tools_csv" ]; then tools_csv="$tools_csv,$_val"; else tools_csv=$_val; fi
@@ -290,6 +292,17 @@ case $def_thinking in
 		exit 1
 		;;
 esac
+case $def_max_turns in
+	'') ;;
+	*[!0-9]*)
+		printf 'launch: invalid max_turns %s in definition %s (positive integer)\n' "$def_max_turns" "$agent_name" >&2
+		exit 1
+		;;
+esac
+# Definition checksum: recorded in the registry so a later launch can
+# detect definition changes and respawn instead of reusing a pane that
+# still runs the old model/tools/instructions.
+def_hash=$(cksum "$definition" | cut -d' ' -f1)
 case $context_override in
 	'' ) ;;
 	*[!A-Za-z0-9_-]*)
@@ -438,8 +451,8 @@ print_result() {
 	# $1 reused (0/1), $2 pane id (may be empty)
 	if [ -n "$json_output" ]; then
 		if [ -n "$2" ]; then _pane_json="\"$2\""; else _pane_json="null"; fi
-		printf '{"name":"%s","endpoint":"http://127.0.0.1:%s","mode":"%s","context":"%s","pane":%s,"reused":%s}\n' \
-			"$agent_name" "$port" "$def_mode" "$instance_key" "$_pane_json" "$([ "$1" = "1" ] && printf true || printf false)"
+		printf '{"name":"%s","endpoint":"http://127.0.0.1:%s","mode":"%s","context":"%s","pane":%s,"reused":%s,"token":"%s"}\n' \
+			"$agent_name" "$port" "$def_mode" "$instance_key" "$_pane_json" "$([ "$1" = "1" ] && printf true || printf false)" "$(registry_value TOKEN)"
 	else
 		if [ "$1" = "1" ]; then _verb="already running"; else _verb="launched"; fi
 		_ctx_suffix=""
@@ -447,6 +460,22 @@ print_result() {
 		printf '%s %s on http://127.0.0.1:%s (pane %s)%s\n' "$agent_name" "$_verb" "$port" "${2:-unknown}" "$_ctx_suffix"
 	fi
 }
+
+# Definition change: a registry written for different definition
+# content must not be reused (its pane still runs old model/tools/
+# instructions). Close it and fall through to a fresh spawn. Skipped
+# while another launcher holds this instance's lock: that reservation
+# is in flight, not stale. Registries predating DEF_HASH respawn once.
+if [ ! -d "$lock_dir" ] && [ -f "$registry" ]; then
+	if [ "$(registry_value DEF_HASH)" != "$def_hash" ]; then
+		_old_pane=$(registry_value PANE_ID)
+		if [ -n "$_old_pane" ]; then
+			zellij action close-pane -p "$_old_pane" >/dev/null 2>&1 || true
+		fi
+		rm -f "$registry"
+		printf 'launch: definition %s changed; restarting %s\n' "$agent_name" "$agent_name" >&2
+	fi
+fi
 
 # Reuse path: registered port answers and its pane is alive.
 port=$(registry_value PORT)
@@ -464,13 +493,22 @@ fi
 
 # Serialize concurrent launchers for the same agent.
 lock_acquired=""
-_tries=0
-while [ "$_tries" -lt 60 ]; do
+_lock_deadline=$(( $(date +%s) + 30 ))
+while [ "$(date +%s)" -lt "$_lock_deadline" ]; do
 	if mkdir "$lock_dir" 2>/dev/null; then
 		lock_acquired=1
 		break
 	fi
-	_tries=$((_tries + 1))
+	# Stale-lock recovery: a launcher killed mid-launch leaves its lock
+	# dir behind. The holder's longest locked section is spawn readiness
+	# (60s), so anything older than 120s cannot be a live holder.
+	if [ -d "$lock_dir" ]; then
+		_lock_age=$(( $(date +%s) - $(stat -c %Y "$lock_dir" 2>/dev/null || date +%s) ))
+		if [ "$_lock_age" -gt 120 ]; then
+			rmdir "$lock_dir" 2>/dev/null || true
+			continue
+		fi
+	fi
 	sleep 1
 	port=$(registry_value PORT)
 	pane_id=$(registry_value PANE_ID)
@@ -508,6 +546,15 @@ while [ "$(date +%s)" -lt "$_alloc_deadline" ]; do
 		alloc_lock_acquired=1
 		break
 	fi
+	# Allocation holders are brief (port scan only); a lock older than
+	# the wait deadline itself is stale and safe to take over.
+	if [ -d "$alloc_lock_dir" ]; then
+		_alloc_age=$(( $(date +%s) - $(stat -c %Y "$alloc_lock_dir" 2>/dev/null || date +%s) ))
+		if [ "$_alloc_age" -gt 30 ]; then
+			rmdir "$alloc_lock_dir" 2>/dev/null || true
+			continue
+		fi
+	fi
 	sleep 1
 done
 if [ -z "$alloc_lock_acquired" ]; then
@@ -535,7 +582,12 @@ if [ -z "$port" ]; then
 	printf 'launch: no free agent port found\n' >&2
 	exit 1
 fi
-printf 'PORT=%s\nPANE_ID=\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\n' "$port" "$agent_name" "$def_mode" "$instance_key" "$pane_label" > "$registry.tmp"
+agent_token=$(head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+if [ -z "$agent_token" ]; then
+	agent_token="tok-$(date +%s)-$$-$def_hash"
+fi
+printf 'PORT=%s\nPANE_ID=\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$agent_name" "$def_mode" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
+chmod 600 "$registry.tmp" 2>/dev/null || true
 mv "$registry.tmp" "$registry"
 rmdir "$alloc_lock_dir" 2>/dev/null || true
 alloc_lock_acquired=""
@@ -584,14 +636,14 @@ if command -v mise >/dev/null 2>&1; then
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
-		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
 		mise exec -- "$@" 2>&1)
 else
 	pane_out=$(zellij action new-pane --stacked --name "$pane_label" --cwd "$PWD" -- \
 		env "AGENT_A2A_PORT=$port" "AGENT_NAME=$agent_name" \
 		"AGENT_DESCRIPTION=$def_description" "AGENT_DEPTH=1" \
 		"AGENT_LAST_SEEN_FILE=$registry" \
-		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" \
+		"AGENT_TOOLS=$tools_csv" "AGENT_MODE=$def_mode" "AGENT_TOKEN=$agent_token" "AGENT_MAX_TURNS=${def_max_turns:-0}" \
 		"$@" 2>&1)
 fi
 pane_id=$(printf '%s\n' "$pane_out" | tail -n 1 | tr -d ' \r')
@@ -620,7 +672,8 @@ if ! card_matches; then
 	exit 1
 fi
 
-printf 'PORT=%s\nPANE_ID=%s\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\n' "$port" "$pane_id" "$agent_name" "$def_mode" "$instance_key" "$pane_label" > "$registry.tmp"
+printf 'PORT=%s\nPANE_ID=%s\nNAME=%s\nMODE=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$pane_id" "$agent_name" "$def_mode" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
+chmod 600 "$registry.tmp" 2>/dev/null || true
 mv "$registry.tmp" "$registry"
 
 print_result 0 "$pane_id"

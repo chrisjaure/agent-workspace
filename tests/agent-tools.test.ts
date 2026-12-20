@@ -39,11 +39,12 @@ console.log(JSON.stringify({
 );
 chmodSync(path.join(tmp, "bin", "bench"), 0o755);
 
-type StubMode = "ok" | "http401" | "idMismatch" | "ctxMismatch" | "badJsonrpc" | "emptyReply";
+type StubMode = "ok" | "http401" | "idMismatch" | "ctxMismatch" | "badJsonrpc" | "emptyReply" | "hang" | "streamHang";
 let stubMode: StubMode = "ok";
 let httpHits = 0;
 let lastAuth = "";
 let lastContextId = "";
+let hangClosed = false;
 
 const server: Server = createServer((req, res) => {
 	let raw = "";
@@ -68,6 +69,20 @@ const server: Server = createServer((req, res) => {
 			res.writeHead(status, { "Content-Type": "application/json" });
 			res.end(JSON.stringify(obj));
 		};
+		if (stubMode === "streamHang") {
+			res.on("close", () => {
+				hangClosed = true;
+			});
+			res.writeHead(200, { "Content-Type": "application/json" });
+			res.write('{"partial"'); // headers + partial body, then silence
+			return;
+		}
+		if (stubMode === "hang") {
+			res.on("close", () => {
+				hangClosed = true;
+			});
+			return; // never respond: the job hangs until the client goes away
+		}
 		switch (stubMode) {
 			case "http401":
 				return send(401, { jsonrpc: "2.0", id: body.id, error: { code: -32004, message: "unauthorized" } });
@@ -113,7 +128,7 @@ delete process.env.AGENT_DEPTH;
 const mod = await import("../pi/extensions/agent-tools.ts");
 interface ToolDef {
 	name: string;
-	execute: (id: string, params: Record<string, unknown>) => Promise<{
+	execute: (id: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<{
 		content: Array<{ type: string; text: string }>;
 		details: Record<string, unknown>;
 	}>;
@@ -201,6 +216,48 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		stubMode = "emptyReply";
 		await assert.rejects(tool.execute("t10", { name: "tester", task: "x" }), /empty reply/);
 		stubMode = "ok";
+	});
+
+	test("caller abort destroys the request and rejects", async () => {
+		stubMode = "hang";
+		hangClosed = false;
+		const before = httpHits;
+		const controller = new AbortController();
+		const pending = tool.execute("t11", { name: "tester", task: "slow job" }, controller.signal);
+		const rejection = assert.rejects(pending, /aborted/);
+		// Wait until the stub has the request, then abort the caller.
+		for (let i = 0; i < 200 && httpHits === before; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.equal(httpHits, before + 1);
+		controller.abort();
+		await rejection;
+		for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(hangClosed, "server saw the client disconnect (receiver cancels on this)");
+		stubMode = "ok";
+	});
+
+	test("caller abort during response streaming still rejects (no hung promise)", async () => {
+		stubMode = "streamHang";
+		hangClosed = false;
+		const before = httpHits;
+		const controller = new AbortController();
+		const pending = tool.execute("t13", { name: "tester", task: "slow stream" }, controller.signal);
+		const rejection = assert.rejects(pending, /aborted|closed/);
+		for (let i = 0; i < 200 && httpHits === before; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.equal(httpHits, before + 1);
+		await new Promise((r) => setTimeout(r, 100)); // let headers reach the client
+		controller.abort();
+		await rejection;
+		for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(hangClosed, "server saw the client disconnect");
+		stubMode = "ok";
+	});
+
+	test("already-aborted signal rejects before any HTTP call", async () => {
+		const before = httpHits;
+		const controller = new AbortController();
+		controller.abort();
+		await assert.rejects(tool.execute("t12", { name: "tester", task: "x" }, controller.signal), /aborted/);
+		assert.equal(httpHits, before);
 	});
 
 	test("depth cap: AGENT_DEPTH=1 registers no tools", async () => {

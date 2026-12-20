@@ -62,7 +62,13 @@ function listAgents(): string {
 	return "(no agent definitions found)";
 }
 
-async function ensure(name: string, contextId?: string): Promise<LaunchInfo> {
+function abortError(): Error {
+	const err = new Error("delegate_agent aborted (caller cancelled)");
+	err.name = "AbortError";
+	return err;
+}
+
+async function ensure(name: string, contextId?: string, signal?: AbortSignal): Promise<LaunchInfo> {
 	const args = ["launch", name];
 	// The context identifies the instance to ensure/resume.
 	if (contextId) args.push("--context", contextId);
@@ -70,6 +76,7 @@ async function ensure(name: string, contextId?: string): Promise<LaunchInfo> {
 		timeout: 120_000,
 		cwd: process.cwd(),
 		env: process.env,
+		signal,
 	});
 	const lines = stdout.trim().split("\n").filter(Boolean);
 	let parsed: unknown;
@@ -105,7 +112,9 @@ function sendMessage(
 	text: string,
 	contextId: string,
 	token?: string,
+	signal?: AbortSignal,
 ): Promise<{ reply: string; contextId: string }> {
+	if (signal?.aborted) return Promise.reject(abortError());
 	return new Promise((resolve, reject) => {
 		const requestId = `delegate-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 		const body = JSON.stringify({
@@ -117,7 +126,29 @@ function sendMessage(
 				contextId,
 			},
 		});
-		const req = request(
+		// Caller abort destroys the socket; the receiver treats the
+		// disconnect as cancellation (queued job dropped, running job aborted).
+		let req: ReturnType<typeof request>;
+		const onAbort = () => req.destroy(abortError());
+		const cleanup = () => signal?.removeEventListener("abort", onAbort);
+		// Single settlement path: destroying the request after response
+		// headers arrive surfaces errors on the response stream, not the
+		// request, so every failure route funnels here and the abort
+		// listener is always removed exactly once.
+		let settled = false;
+		const fail = (err: unknown) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(err instanceof Error ? err : new Error(String(err)));
+		};
+		const succeed = (value: { reply: string; contextId: string }) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(value);
+		};
+		req = request(
 			endpoint,
 			{
 				method: "POST",
@@ -131,6 +162,11 @@ function sendMessage(
 			(res) => {
 				let raw = "";
 				res.on("data", (c: Buffer) => (raw += c.toString("utf8")));
+				res.on("error", fail);
+				res.on("aborted", () => fail(abortError()));
+				res.on("close", () => {
+					if (!settled) fail(new Error("delegate response closed before completion"));
+				});
 				res.on("end", () => {
 					try {
 						const parsed: unknown = JSON.parse(raw);
@@ -138,52 +174,53 @@ function sendMessage(
 						const errorRec = asRecord(rec?.error);
 						const errorMessage = asString(errorRec?.message);
 						if (res.statusCode !== 200) {
-							reject(new Error(`agent '${endpoint}' returned HTTP ${res.statusCode}: ${errorMessage ?? raw.slice(0, 200)}`));
+							fail(new Error(`agent '${endpoint}' returned HTTP ${res.statusCode}: ${errorMessage ?? raw.slice(0, 200)}`));
 							return;
 						}
 						if (rec?.error) {
-							reject(new Error(errorMessage ?? JSON.stringify(rec.error)));
+							fail(new Error(errorMessage ?? JSON.stringify(rec.error)));
 							return;
 						}
 						if (rec?.id !== requestId) {
-							reject(new Error(`response id mismatch: sent '${requestId}', got '${String(rec?.id)}' (reply may belong to another job)`));
+							fail(new Error(`response id mismatch: sent '${requestId}', got '${String(rec?.id)}' (reply may belong to another job)`));
 							return;
 						}
 						if (rec?.jsonrpc !== "2.0") {
-							reject(new Error(`malformed response (jsonrpc field missing or not 2.0): ${raw.slice(0, 200)}`));
+							fail(new Error(`malformed response (jsonrpc field missing or not 2.0): ${raw.slice(0, 200)}`));
 							return;
 						}
 						const resultRec = asRecord(rec?.result);
 						const message = asRecord(resultRec?.message);
 						const role = asString(message?.role);
 						if (role && role !== "ROLE_AGENT") {
-							reject(new Error(`malformed response (unexpected message role '${role}')`));
+							fail(new Error(`malformed response (unexpected message role '${role}')`));
 							return;
 						}
 						const serverContextId = asString(resultRec?.contextId);
 						if (serverContextId !== contextId) {
-							reject(new Error(`contextId mismatch: sent '${contextId}', got '${String(serverContextId)}'`));
+							fail(new Error(`contextId mismatch: sent '${contextId}', got '${String(serverContextId)}'`));
 							return;
 						}
 						const parts = message?.parts;
 						if (!Array.isArray(parts)) {
-							reject(new Error(`malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
+							fail(new Error(`malformed response (no result.message.parts): ${raw.slice(0, 200)}`));
 							return;
 						}
 						const reply = parts.map((p: unknown) => asString(asRecord(p)?.text) ?? "").filter(Boolean).join("\n");
 						if (!reply) {
-							reject(new Error("agent returned an empty reply"));
+							fail(new Error("agent returned an empty reply"));
 							return;
 						}
-						resolve({ reply, contextId: serverContextId });
+						succeed({ reply, contextId: serverContextId });
 					} catch {
-						reject(new Error(`bad response: ${raw.slice(0, 200)}`));
+						fail(new Error(`bad response: ${raw.slice(0, 200)}`));
 					}
 				});
 			},
 		);
+		signal?.addEventListener("abort", onAbort, { once: true });
 		req.on("timeout", () => req.destroy(new Error("delegate request timed out")));
-		req.on("error", reject);
+		req.on("error", fail);
 		req.end(body);
 	});
 }
@@ -206,14 +243,15 @@ export default function (pi: ExtensionAPI) {
 				}),
 			),
 		}),
-		async execute(_id, params) {
+		async execute(_id, params, signal) {
 			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
-			const info = await ensure(params.name, contextId);
+			const info = await ensure(params.name, contextId, signal);
 			const { reply, contextId: serverContextId } = await sendMessage(
 				info.endpoint,
 				params.task,
 				contextId,
 				info.token,
+				signal,
 			);
 			const out = { reply, contextId: serverContextId, endpoint: info.endpoint };
 			return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };

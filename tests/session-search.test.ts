@@ -449,7 +449,9 @@ describe("searchStructured (Checkpoint 2)", () => {
 		writeFileSync(lifeFile, life("lifecycleoldtoken alpha"));
 		sStore.ensureFresh(sRoot);
 		assert.equal(search({ query: "lifecycleoldtoken" }).hits.length, 1);
-		writeFileSync(lifeFile, life("lifecyclenewtoken beta") + "\n");
+		// Different size on purpose: freshness keys on (size, mtime), and a
+		// same-size rewrite can land in the same mtime tick and be skipped.
+		writeFileSync(lifeFile, life("lifecyclenewtoken beta"));
 		sStore.ensureFresh(sRoot);
 		assert.equal(search({ query: "lifecycleoldtoken" }).hits.length, 0, "old text gone after reindex");
 		assert.equal(search({ query: "lifecyclenewtoken" }).hits.length, 1, "new text indexed");

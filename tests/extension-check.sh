@@ -1,74 +1,57 @@
 #!/bin/sh
 # Standalone, change-aware checks for pi extensions.
 #
-# Deliberately not wired into tests/check.sh: this runs only when pi
-# extension inputs changed relative to HEAD (including untracked files).
+# Deliberately not wired into tests/check.sh: this runs only when
+# Pi extension inputs changed relative to HEAD (including untracked files).
 #
-#   no relevant changes            -> print a skip message, exit 0
-#   pi/package.json, pi/package-lock.json, pi/tsconfig.json, pi/oxlint.config.ts, mise.toml
-#                                    -> full: version-sync check, tsc, oxlint (extensions + tests), all tests/*.test.ts
-#   pi/extensions/<name>.ts or pi/extensions/<name>/...
-#                                    -> tsc + oxlint + tests/<name>.test.ts (if it exists)
-#   .pi/extensions/<name>.ts         -> tsc + tests/<name>.test.ts (project-local)
-#   tests/<name>.test.ts             -> tsc + that test file
+#   no relevant changes -> print a skip message, exit 0
+#   otherwise           -> pi/scripts/affected.mjs decides from the import graph:
+#                          FULL for configuration inputs, unresolved imports, or
+#                          TypeScript no test reaches; else the affected tests
 #
-# Naming convention: extension <name> is tested by tests/<name>.test.ts.
+# Triggered runs typecheck (tsc) and lint (oxlint) before the tests. The
+# selector is conservative: unknown inputs escalate to a full run rather
+# than silently skipping. --all forces full mode regardless of changes.
+#
 # Requires pi/node_modules (run: npm --prefix pi install) when triggered.
-# Usage: sh tests/extension-check.sh
+# Usage: sh tests/extension-check.sh [--all]
 set -eu
+
+force_full=0
+case "${1-}" in
+--all) force_full=1 ;;
+"") ;;
+*)
+	printf 'usage: %s [--all]\n' "$0" >&2
+	exit 2
+	;;
+esac
 
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
-changed=$(
-	{
-		git diff --name-only HEAD
-		git ls-files --others --exclude-standard
-	} | sort -u
-)
+. "$repo_root/tests/changed-paths.sh"
+changed=$(changed_paths)
 
 full=0
-names=""
-
-add_name() {
-	case " $names " in
-	*" $1 "*) ;;
-	*) names="$names $1" ;;
+test_files=""
+if [ "$force_full" -eq 1 ]; then
+	full=1
+elif [ -n "$changed" ]; then
+	if [ ! -x pi/node_modules/.bin/tsc ]; then
+		printf 'extension-check: pi/node_modules not found; run: npm --prefix pi install\n' >&2
+		exit 1
+	fi
+	# Word splitting of $changed is intentional: paths contain no spaces.
+	# shellcheck disable=SC2086
+	selection=$(node pi/scripts/affected.ts $changed)
+	case "$selection" in
+	FULL) full=1 ;;
+	*) test_files=$selection ;;
 	esac
-}
+fi
 
-full=0
-names=""
-for file in $changed; do
-	case "$file" in
-	pi/package.json | pi/package-lock.json | pi/tsconfig.json | pi/oxlint.config.ts | mise.toml)
-		full=1
-		;;
-	.pi/extensions/*.ts)
-		rest=${file#.pi/extensions/}
-		add_name "${rest%.ts}"
-		;;
-	pi/extensions/*)
-		rest=${file#pi/extensions/}
-		case "$rest" in
-		subagents/launcher.ts | subagents/definition.ts | subagents/registry.ts) add_name agent-launcher ;;
-		subagents/agent-tools.ts) add_name agent-tools ;;
-		subagents/agent-receiver.ts) add_name agent-receiver ;;
-		*/*) add_name "${rest%%/*}" ;;
-		*.ts) add_name "${rest%.ts}" ;;
-		esac
-		;;
-	tests/*.test.ts)
-		rest=${file#tests/}
-		case "$rest" in
-		*/*) ;;
-		*) add_name "${rest%.test.ts}" ;;
-		esac
-		;;
-	esac
-done
-
-if [ "$full" -eq 0 ] && [ -z "$names" ]; then
+if [ "$full" -eq 0 ] && [ -z "$test_files" ]; then
 	printf 'extension-check: no pi extension inputs changed; skipping\n'
 	exit 0
 fi
@@ -97,19 +80,10 @@ printf 'extension-check: linting pi/extensions\n'
 printf 'extension-check: linting tests\n'
 (cd pi && ./node_modules/.bin/oxlint "$repo_root/tests")
 
-test_files=""
 if [ "$full" -eq 1 ]; then
 	for t in tests/*.test.ts; do
 		[ -e "$t" ] || continue
 		test_files="$test_files $t"
-	done
-else
-	for name in $names; do
-		if [ -f "tests/$name.test.ts" ]; then
-			test_files="$test_files tests/$name.test.ts"
-		else
-			printf 'extension-check: no test file for extension %s (tests/%s.test.ts)\n' "$name" "$name" >&2
-		fi
 	done
 fi
 

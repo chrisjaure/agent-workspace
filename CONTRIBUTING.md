@@ -45,10 +45,14 @@ git config --local commit.template "$PWD/.gitmessage"
 Run the workspace checks before opening a pull request:
 
 ```sh
-sh tests/check.sh
+mise run check:full
 ```
 
-`tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`) and the docs check (`tests/docs-check.sh`: ADR form integrity and research-link hygiene). Run the suite alone while iterating.
+During iteration, `mise run check` is the faster, change-aware gate: it runs the Pi extension check (typecheck plus the affected TypeScript tests, when TypeScript work is selected) and runs the static gate only when a changed path is outside the Pi-extension domain (shell, docs, or configuration). Both tasks print one line on success; on failure they print an excerpt and the path to the full log.
+
+The full gate runs both underlying scripts, which are also callable directly. `tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`) and the docs check (`tests/docs-check.sh`: ADR form integrity and research-link hygiene). Run the suite alone while iterating.
+
+CI runs the same full gate (`mise run check:full`) on pull requests and pushes to `main`.
 
 `tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs `pi/node_modules`, i.e. `npm ci --prefix pi`):
 
@@ -56,7 +60,7 @@ sh tests/check.sh
 sh tests/extension-check.sh
 ```
 
-Extension `<name>` is tested by `tests/<name>.test.ts` (subagent launcher/receiver/tools map to `agent-launcher`, `agent-receiver`, and `agent-tools` respectively). Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, or `mise.toml` run the full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`.
+Extension `<name>` is tested by `tests/<name>.test.ts`. Selection is derived from the import graph ([`pi/scripts/affected.ts`](pi/scripts/affected.ts)): a changed source file runs every `tests/*.test.ts` that imports it, directly or transitively. Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, `mise.toml`, or the selector run full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`. The selector prints `FULL` when it cannot answer safely (for example an unresolved import or a changed fixture under `tests/`), so unknown inputs escalate instead of silently skipping. `sh tests/extension-check.sh --all` forces full mode even when nothing changed.
 
 ## Pull request descriptions
 

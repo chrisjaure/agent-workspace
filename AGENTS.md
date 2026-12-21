@@ -10,7 +10,7 @@ Consider the [malleable software principles](https://malleable.systems/mission/)
 6. Modifying a system should happen in the context of use, rather than through some separate development toolchain and skill set.
 7. Computing should be a thoughtfully crafted, fun, and empowering experience.
 
-When adding workspace functionality, prefer composable primitives over fixed, single-use components. If two entry points need the same behavior (root resolution, surface creation, selection, command metadata), extract a shared primitive with a narrow, documented contract instead of duplicating it. Put sourced libraries in `bin/lib/` and standalone primitives in `bin/`, and migrate existing consumers in the same change.
+When adding workspace functionality, prefer composable primitives over fixed, single-use components. If two entry points need the same behavior (root resolution, surface creation, selection, command metadata), extract a shared primitive with a narrow, documented contract instead of duplicating it. Put sourced libraries in `bin/lib/`. `bin/` is prepended to `PATH` in every workspace session (`workspace_export_env`), so it is only for commands meant to be invoked by bare name (`bench`, `workspace-open`); path-invoked repo-maintenance scripts go in `scripts/`, never `bin/`. Migrate existing consumers in the same change.
 
 # Repository guidance
 

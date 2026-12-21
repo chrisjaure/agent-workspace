@@ -10,10 +10,15 @@ if ! command -v shellcheck >/dev/null 2>&1; then
     exit 127
 fi
 
+# bin/bench-commands/agents is a node entry (extensionless JS importing a
+# TS lib); it is covered by tests/agent-launcher.test.ts via
+# tests/extension-check.sh instead of shellcheck.
 shellcheck \
     agent-workspace \
     bin/bench \
-    bin/bench-commands/* \
+    bin/bench-commands/diff \
+    bin/bench-commands/doctor \
+    bin/bench-commands/edit \
     bin/workspace-agent \
     bin/workspace-open \
     bin/lib/*.sh \

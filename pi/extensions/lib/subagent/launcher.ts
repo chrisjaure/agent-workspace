@@ -25,25 +25,23 @@
 //   depth-1 pane). The surface is injectable; the default shells out
 //   to zellij (or SURFACE_BIN in tests) with the same verb argv.
 import { execFile } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
-	chmodSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
-	renameSync,
 	rmSync,
 	rmdirSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { sleep } from "./async.ts";
 import { compileDefinition, LauncherError } from "./definition.ts";
+import { agentStateDir, readRegistry, writeRegistry, REGISTRY_SUFFIX, type Registry } from "./registry.ts";
 
 export { LauncherError } from "./definition.ts";
 export type { LauncherErrorKind } from "./definition.ts";
@@ -96,7 +94,6 @@ const SCRUB_VARS = [
 
 const NAME_RE = /^[a-z0-9_-]+$/;
 const CONTEXT_RE = /^[A-Za-z0-9_-]+$/;
-const REGISTRY_SUFFIX = ".registry";
 const FIRST_PORT = 9921;
 const LAST_PORT = 9999;
 
@@ -126,49 +123,6 @@ export function resolveWorkspaceRoot(cwd: string = process.cwd(), env: NodeJS.Pr
 		if (existsSync(path.join(candidate, "agents"))) return candidate;
 	}
 	return undefined;
-}
-
-export function agentStateDir(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): string {
-	const hash = createHash("sha256").update(workspaceRoot).digest("hex").slice(0, 16);
-	const base = env.XDG_STATE_HOME || path.join(homedir(), ".local", "state");
-	return path.join(base, "agent-workspace", "agents", `ws-${hash}`);
-}
-
-interface Registry {
-	PORT: string;
-	PANE_ID: string;
-	NAME: string;
-	CONTEXT: string;
-	LABEL: string;
-	TOKEN: string;
-	DEF_HASH: string;
-}
-
-function readRegistry(file: string): Partial<Registry> {
-	const out: Record<string, string> = {};
-	let text: string;
-	try {
-		text = readFileSync(file, "utf8");
-	} catch {
-		return out;
-	}
-	for (const line of text.split("\n")) {
-		const idx = line.indexOf("=");
-		if (idx <= 0) continue;
-		const key = line.slice(0, idx);
-		if (!(key in out)) out[key] = line.slice(idx + 1);
-	}
-	return out as Partial<Registry>;
-}
-
-function writeRegistry(file: string, reg: Registry): void {
-	const content =
-		`PORT=${reg.PORT}\nPANE_ID=${reg.PANE_ID}\nNAME=${reg.NAME}\nCONTEXT=${reg.CONTEXT}\n` +
-		`LABEL=${reg.LABEL}\nTOKEN=${reg.TOKEN}\nDEF_HASH=${reg.DEF_HASH}\n`;
-	const tmp = `${file}.tmp`;
-	writeFileSync(tmp, content);
-	chmodSync(tmp, 0o600);
-	renameSync(tmp, file);
 }
 
 interface LockHandle {

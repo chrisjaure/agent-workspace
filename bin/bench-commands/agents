@@ -1,115 +1,80 @@
-#!/bin/sh
-# bench-description: List launched subagent instances (observation only).
-# bench-requires: zellij curl
-set -eu
+#!/usr/bin/env node
+// bench-description: List launched subagent instances (observation only).
+// bench-requires: zellij node
+// Listing logic lives in pi/extensions/lib/subagent/registry.ts (shared
+// with the launcher); this entry only handles argv and printing. It is
+// plain JS because bench command names reject a `.ts` suffix and Node
+// only strips types for `.ts` files (imported libs included).
+import { mkdirSync } from "node:fs";
+import {
+	agentStateDir,
+	listSubagentInstances,
+	listVisiblePanes,
+} from "../../pi/extensions/lib/subagent/registry.ts";
 
-usage() {
-	printf 'Usage: bench agents [--json]\n' >&2
+function usage() {
+	console.error("Usage: bench agents [--json]");
 }
 
-workspace_dir=${AGENT_WORKSPACE_DIR:-}
-if [ -z "$workspace_dir" ]; then
-	printf 'agents: AGENT_WORKSPACE_DIR is not set; run through bench\n' >&2
-	exit 1
-fi
-
-# shellcheck source=../lib/agent-instances.sh
-. "$workspace_dir/bin/lib/agent-instances.sh"
-
-state_dir=$(agent_state_dir)
-mkdir -p "$state_dir"
-
-case ${1-} in
-	'' | list | --json) ;;
-	-h | --help)
-		usage
-		exit 0
-		;;
-	*)
-		printf 'agents: unknown subcommand %s (only list is supported; subagents are reaped lazily by the launcher)\n' "$1" >&2
-		usage
-		exit 2
-		;;
-esac
-
-pane_snapshot=$(surface_list_panes || true)
-
-pane_exists() {
-	[ -n "$1" ] && printf '%s\n' "$pane_snapshot" | grep -qx "$1"
+function formatRow(fields) {
+	const [a, b, c, d, e, f, g] = fields;
+	return [a.padEnd(34), b.padEnd(18), c.padEnd(30), d.padEnd(5), e.padEnd(10), f.padEnd(5), g].join(" ");
 }
 
-card_matches() {
-	# $1 port, $2 expected agent name
-	[ -n "$1" ] || return 1
-	_card=$(curl -fsS -m 2 "http://127.0.0.1:$1/.well-known/agent-card.json" 2>/dev/null) || return 1
-	_card_name=$(printf '%s' "$_card" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-	[ "$_card_name" = "$2" ]
+async function main() {
+	const workspaceDir = process.env.AGENT_WORKSPACE_DIR;
+	if (!workspaceDir) {
+		console.error("agents: AGENT_WORKSPACE_DIR is not set; run through bench");
+		process.exit(1);
+	}
+	const stateDir = agentStateDir(workspaceDir);
+	mkdirSync(stateDir, { recursive: true });
+
+	const args = process.argv.slice(2);
+	const first = args[0] ?? "";
+	if (first === "-h" || first === "--help") {
+		usage();
+		process.exit(0);
+	}
+	if (first !== "" && first !== "list" && first !== "--json") {
+		console.error(
+			`agents: unknown subcommand ${first} (only list is supported; subagents are reaped lazily by the launcher)`,
+		);
+		usage();
+		process.exit(2);
+	}
+	const jsonMode = first === "--json" || args[1] === "--json";
+	if (!jsonMode && args.length > 1) {
+		usage();
+		process.exit(2);
+	}
+
+	const rows = await listSubagentInstances(stateDir, listVisiblePanes());
+	if (jsonMode) {
+		const out = rows.map((r) => ({
+			subagent: r.key,
+			label: r.label,
+			name: r.name,
+			context: r.context,
+			port: r.port,
+			pane: r.pane,
+			idle: r.idle,
+			status: r.status,
+		}));
+		console.log(JSON.stringify(out));
+		return;
+	}
+	console.log(formatRow(["SUBAGENT", "LABEL", "CONTEXT", "PORT", "PANE", "IDLE", "STATUS"]));
+	if (rows.length === 0) {
+		console.log("No subagent instances registered.");
+		return;
+	}
+	for (const r of rows) {
+		console.log(formatRow([r.key, r.label, r.context, r.port, r.pane || "none", r.idle, r.status]));
+	}
 }
 
-instance_status() {
-	if ! pane_exists "$ai_pane"; then
-		printf 'stale'
-	elif card_matches "$ai_port" "$ai_name"; then
-		printf 'running'
-	else
-		printf 'starting'
-	fi
-}
-
-human_idle() {
-	# $1 registry file; prints seconds like 45s, 3m, 2h
-	_age=$(( $(date +%s) - $(stat -c %Y "$1" 2>/dev/null || date +%s) ))
-	[ "$_age" -lt 0 ] && _age=0
-	if [ "$_age" -lt 60 ]; then
-		printf '%ss' "$_age"
-	elif [ "$_age" -lt 3600 ]; then
-		printf '%sm' $((_age / 60))
-	else
-		printf '%sh' $((_age / 3600))
-	fi
-}
-
-json_escape() {
-	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
-}
-
-list_instances() {
-	_json=${1-}
-	_now_file=""
-	_first=1
-	[ -n "$_json" ] && printf '['
-	for _f in "$state_dir"/*.registry; do
-		[ -f "$_f" ] || continue
-		parse_instance_file "$_f"
-		_status=$(instance_status)
-		_idle=$(human_idle "$_f")
-		if [ -n "$_json" ]; then
-			[ "$_first" = "1" ] || printf ','
-			_first=0
-			printf '{"subagent":"%s","label":"%s","name":"%s","context":"%s","port":"%s","pane":"%s","idle":"%s","status":"%s"}' \
-				"$(json_escape "$ai_key")" "$(json_escape "$ai_label")" "$(json_escape "$ai_name")" \
-				"$(json_escape "$ai_context")" "$(json_escape "$ai_port")" \
-				"$(json_escape "$ai_pane")" "$_idle" "$_status"
-		else
-			printf '%-34s %-18s %-30s %-5s %-10s %-5s %s\n' \
-				"$ai_key" "$ai_label" "$ai_context" "$ai_port" "${ai_pane:-none}" "$_idle" "$_status"
-		fi
-		_now_file=$_f
-	done
-	[ -n "$_json" ] && printf ']\n'
-	if [ -z "$_json" ] && [ -z "$_now_file" ]; then
-		printf 'No subagent instances registered.\n'
-	fi
-	return 0
-}
-
-if [ "${1-}" = "--json" ] || [ "${2-}" = "--json" ]; then
-	list_instances --json
-elif [ "$#" -gt 1 ]; then
-	usage
-	exit 2
-else
-	printf '%-34s %-18s %-30s %-5s %-10s %-5s %s\n' \
-		'SUBAGENT' 'LABEL' 'CONTEXT' 'PORT' 'PANE' 'IDLE' 'STATUS'
-	list_instances
-fi
+main().catch((err) => {
+	console.error(`agents: ${err instanceof Error ? err.message : String(err)}`);
+	process.exit(1);
+});

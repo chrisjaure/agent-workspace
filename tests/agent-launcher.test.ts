@@ -104,8 +104,8 @@ function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: Record<string, un
 		writeFileSync(path.join(root, "pi", "mcp.json"), JSON.stringify(mcpConfig));
 	}
 	// State dir under a fake XDG home using the same ws-hash derivation
-	// as bin/lib/agent-instances.sh, so the shell reader regression
-	// below finds the TS-written registry.
+	// as agentStateDir, so the bench agents regression below finds the
+	// TS-written registry.
 	const xdg = path.join(root, "xdg");
 	const wsHash = createHash("sha256").update(root).digest("hex").slice(0, 16);
 	const stateDir = path.join(xdg, "agent-workspace", "agents", `ws-${wsHash}`);
@@ -360,21 +360,22 @@ describe("ensureSubagent lifecycle", () => {
 		assert.match(regText, /^DEF_HASH=[0-9a-f]{32}$/m);
 		assert.ok(!existsSync(`${regFile.replace(/\.registry$/, "")}.lock.d`), "instance lock released");
 
-		// Shell reader regression: bin/lib/agent-instances.sh parses
-		// the TS-written registry.
-		const parsed = execFileSync(
-			"sh",
-			[
-				"-c",
-				'. "$1"; parse_instance_file "$2"; printf "%s|%s|%s|%s" "$ai_name" "$ai_context" "$ai_port" "$ai_pane"',
-				"sh",
-				path.join(repoRoot, "bin", "lib", "agent-instances.sh"),
-				regFile,
-			],
-			{ encoding: "utf8", env: { ...process.env, AGENT_WORKSPACE_DIR: ws.root } },
-		);
+		// bench agents regression: the node entry parses the TS-written
+		// registry through the shared registry lib.
+		const agentsEnv = { ...process.env, AGENT_WORKSPACE_DIR: ws.root, XDG_STATE_HOME: ws.xdg };
+		delete agentsEnv.SURFACE_BIN;
+		const agentsOut = execFileSync(path.join(repoRoot, "bin", "bench-commands", "agents"), ["--json"], {
+			encoding: "utf8",
+			env: agentsEnv,
+		});
+		const rows = JSON.parse(agentsOut) as Array<Record<string, string>>;
+		const row = rows.find((r) => r.subagent === "tester--ctx-spawn");
+		assert.ok(row, `bench agents row missing: ${agentsOut}`);
 		const port = info.endpoint.split(":").at(-1);
-		assert.equal(parsed, `tester|ctx-spawn|${port}|terminal_1`);
+		assert.equal(row.name, "tester");
+		assert.equal(row.context, "ctx-spawn");
+		assert.equal(row.port, port);
+		assert.equal(row.pane, "terminal_1");
 
 		const reused = await ensureSubagent("tester", "ctx-spawn", opts);
 		assert.equal(reused.reused, true);

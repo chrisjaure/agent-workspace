@@ -1,3 +1,8 @@
+---
+name: decompose-problem
+description: "Use before writing custom procedural code for a solved problem. Decompose requirements into S-type (stable CS primitives) and E-type (volatile domain rules), then reuse stdlib/existing dependencies or search the package registry instead of hand-rolling. Triggers on: writing loops to sort/group/window/search/retry/parse/paginate/cache/validate/diff, 'implement X from scratch', retry/backoff, grouping, top-N selection."
+---
+
 # Skill: Stable-First Decomposition (S-Type vs. E-Type)
 
 ## Objective

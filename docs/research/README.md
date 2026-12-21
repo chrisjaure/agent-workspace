@@ -2,6 +2,19 @@
 
 Discrete research and POC artifacts: investigations whose findings are meant to be read as a dated record, not maintained as current truth. Living references (terms, architecture, scores, personas) stay in [`docs/`](../) and link here when they cite a specific investigation.
 
-- [gh-aw research outcomes](gh-aw-research.md): whether `gh aw` can drive Pi as a workflows engine for dependency bumps, and the credential-route blocker for this workspace's models.
-- [gh aw research: process and pitfalls](gh-aw-research-process.md): how that research was conducted, where it nearly went wrong, and the requirements it derives for a future researcher subagent.
-- [Agent primitive POC](agent-primitive-poc.md): POC and slice history for the shipped subagent mechanism. Current contract lives in the [glossary](../glossary.md) and the [creating-agents guide](../guides/creating-agents.md); this file is history.
+Resolved research is not kept in the tree. Once its decisions have graduated to [decision records](../adr/README.md), committed follow-ups to `TODO.md`, and accepted constraints to the owning guide's known-limitations list, the file is deleted and stays reachable here: each archived entry links to the last commit that contained it. From a local clone, `git log --all --oneline -- docs/research/<file>` finds the same history. Finding archived research should take deliberate effort; keeping it beside current truth invites readers to treat dated findings as live contracts.
+
+## Active
+
+Still linked from open TODOs; archives when they resolve.
+
+- [gh-aw research outcomes](gh-aw-research.md): whether `gh aw` can drive Pi as a workflows engine for dependency bumps, and the credential-route blocker for this workspace's models. Linked from open TODO `66a9f309`.
+- [gh aw research: process and pitfalls](gh-aw-research-process.md): how that research was conducted, where it nearly went wrong, and the requirements it derives for a future researcher subagent. Linked from open TODO `66a9f309`.
+
+## Archived
+
+Deleted from the tree; content lives at the linked commit.
+
+- [Agent primitive POC](https://github.com/chrisjaure/agent-workspace/blob/2a848d61fb8027507727f285c8da548eacc04cc5/docs/research/agent-primitive-poc.md): POC and slice history for the shipped subagent mechanism. Contract lives in the [glossary](../glossary.md), [architecture](../architecture.md#agent-delegation), and the [creating-agents guide](../guides/creating-agents.md); the transport decision is [ADR-0001](../adr/0001-subagent-transport-job-engine.md).
+- [Replace advisor plugin with a subagent: exploration](https://github.com/chrisjaure/agent-workspace/blob/2a848d61fb8027507727f285c8da548eacc04cc5/docs/research/replace-advisor-exploration.md): usage inventory of the removed plugin and the port/drop decisions. Decision is [ADR-0002](../adr/0002-replace-advisor-plugin.md).
+- [Subagent attachments: specification](https://github.com/chrisjaure/agent-workspace/blob/2a848d61fb8027507727f285c8da548eacc04cc5/docs/research/subagent-attachments-spec.md): receiver-reads-by-path design, permission probe matrix, and rejected delivery shapes. Decision is [ADR-0003](../adr/0003-subagent-attachments.md).

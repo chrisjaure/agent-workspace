@@ -48,7 +48,7 @@ Run the workspace checks before opening a pull request:
 sh tests/check.sh
 ```
 
-`tests/check.sh` runs shellcheck over the workspace scripts and then the portability regression suite (`tests/portability.sh`). Run the suite alone while iterating.
+`tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`) and the docs check (`tests/docs-check.sh`: ADR form/index integrity and research-link hygiene). Run the suite alone while iterating.
 
 `tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs `pi/node_modules`, i.e. `npm ci --prefix pi`):
 
@@ -102,3 +102,14 @@ Rules, especially for agent-written descriptions:
 - Link only URLs verified in tool output or context; never guess links, issue numbers, or file paths.
 - Keep proportional length (roughly 15-50 lines). Cut anything a reviewer can see from the diff in seconds.
 - After review changes, update the description so no claim goes stale; move resolved review items to Review follow-up rather than rewriting history silently.
+
+## Architecture decision records
+
+Significant decisions (trade-offs a future change could re-litigate, or constraints future work must respect) are recorded in [`docs/adr/`](docs/adr/README.md). A decision is made when its PR merges, so an ADR is drafted in the PR branch only once merging is intended, never maintained through earlier checkpoints while the decision is still churning; it lands accepted with the merge. ADRs are immutable after merging (supersede, do not rewrite) and are dated by the merging PR.
+
+Two lanes:
+
+- **Direct to `main`**: small changes with no significant trade-off. Commit message only, existing checks apply. If a trade-off emerges before pushing, escalate to the PR lane (commits are local, so this costs nothing); never downgrade a PR to direct to dodge the ADR question.
+- **PR branch**: everything else. At merge intent, answer the ADR question from the PR's Decisions section: either draft the ADR, or state one line, `No ADR: <reason>`. The PR description's Decisions section is where the question is answered either way.
+
+Retroactive ADRs (recording already-merged decisions) cite the merging PR and carry its merge date. Accepted limitations of a shipped mechanism are not ADRs: they live in the owning guide's known-limitations list and are pruned when fixed. Findings and measurements with no binding decision graduate to git history via the [research index](docs/research/README.md), not to an ADR.

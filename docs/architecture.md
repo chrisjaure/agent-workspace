@@ -25,6 +25,8 @@ This workspace combines a pinned CLI toolchain, Pi agent configuration, workspac
 
 Two SDK behaviors shape the client: the `cancelTask` RPC blocks until the task reaches a terminal state (the client races it with a 5s timeout under a fresh signal), and the SDK's generated request types require `tenant`/`metadata` fields. A second transport would replace the executor/server/client adapters and the dispatch policy in `agent-tools.ts`, reusing the job engine and the receiver's host-session wiring.
 
+The decisions behind this design, with rejected alternatives and reversal triggers, are recorded in [decision records](adr/README.md); accepted limitations of the shipped mechanism live in the [creating-agents guide](guides/creating-agents.md#known-limitations).
+
 ## How a session starts
 
 1. Optionally run `mise trust` and `mise install` to use the pinned tool versions, or use tools already on `PATH` via `WORKSPACE_PROVIDER=path`; provider behavior is in the [tool resolution guide](guides/tool-resolution.md).

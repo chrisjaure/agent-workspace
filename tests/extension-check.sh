@@ -68,7 +68,13 @@ if [ "$full" -eq 1 ]; then
 		printf 'extension-check: pi version drift: mise.toml pins %s, package.json pins %s\n' "$mise_pi" "$pkg_pi" >&2
 		exit 1
 	fi
-	printf 'extension-check: full mode (version sync ok: %s)\n' "$mise_pi"
+	pkg_typebox=$(node -p "require('./package.json').dependencies.typebox")
+	pi_typebox=$(node -p "require('./node_modules/@earendil-works/pi-coding-agent/package.json').dependencies.typebox")
+	if [ "$pkg_typebox" != "$pi_typebox" ]; then
+		printf 'extension-check: typebox drift: package.json pins %s, pi-coding-agent depends on %s\n' "$pkg_typebox" "$pi_typebox" >&2
+		exit 1
+	fi
+	printf 'extension-check: full mode (version sync ok: pi %s, typebox %s)\n' "$mise_pi" "$pkg_typebox"
 fi
 
 printf 'extension-check: typechecking pi/extensions\n'

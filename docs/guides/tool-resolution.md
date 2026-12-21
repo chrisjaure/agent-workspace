@@ -2,12 +2,10 @@
 
 The workspace scripts run under a **provider** that decides where commands come from. [mise](https://mise.jdx.dev/) is the default and the only provider that pins versions, but it is optional. Each entry point resolves its own script path, so this works from any directory.
 
-| Provider       | Set it with                        | Behavior                                                                                                                                   |
-| -------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| mise (default) | `WORKSPACE_PROVIDER=mise` or unset | Activates `mise exec` for the pinned environment. Strict: if mise is unavailable, the workspace exits with a hint instead of falling back. |
-| PATH           | `WORKSPACE_PROVIDER=path`          | Never invokes mise. Uses the commands already on your `PATH`.                                                                              |
-
-An unknown value exits 2.
+| Provider       | Set it with                        | Behavior                                                      |
+| -------------- | ---------------------------------- | ------------------------------------------------------------- |
+| mise (default) | `WORKSPACE_PROVIDER=mise` or unset | Activates `mise exec` for the pinned environment.             |
+| PATH           | `WORKSPACE_PROVIDER=path`          | Never invokes mise. Uses the commands already on your `PATH`. |
 
 ## Use tools you installed yourself
 
@@ -29,15 +27,7 @@ An unknown value exits 2.
 
 ## Failure behavior
 
-| Situation                                                    | Result                                                                |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `WORKSPACE_PROVIDER=mise`, mise not installed                | Exit 127: "Install mise, or run with `WORKSPACE_PROVIDER=path`"       |
-| `WORKSPACE_PROVIDER=mise`, a required tool is not installed  | Exit 127 naming the tool, with a `mise install` hint                  |
-| `WORKSPACE_PROVIDER=path`, a required tool is missing        | Exit 127 naming the tool                                              |
-| Invalid `WORKSPACE_PROVIDER`                                 | Exit 2                                                                |
-| `bench doctor` with the mise provider unavailable or failing | Still runs, reports the mise binary if present, exits 0 unless scoped |
-
-There is no silent fallback between providers. A working `PATH` setup is not used just because mise exists, and a broken mise install does not block `PATH` when you selected it.
+Provider failure behavior (no silent fallback, exit codes) is specified in [`docs/architecture.md`](../architecture.md), which is canonical for provider contracts; this guide covers setting providers up and diagnosing them. `bench doctor` still runs when the mise provider is unavailable or failing, and reports the mise binary if present.
 
 ## Environment of running panes
 

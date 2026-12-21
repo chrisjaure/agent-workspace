@@ -8,7 +8,7 @@
 
 Git applies its normal pager rules: a pager only on a terminal, `LESS=FRX` when `LESS` is unset, and the configured pager from `GIT_PAGER`, `pager.diff`, or `core.pager`. `workspace-open` keeps the pane open by default, so the diff remains after the pager exits; `LESS` containing `X` keeps the content on screen.
 
-`BENCH_PAGER` is exported as `GIT_PAGER`, so it takes precedence over `pager.diff` and `core.pager`:
+`BENCH_PAGER` overrides the pager for one call (the `GIT_PAGER` mapping and its precedence are specified in [`docs/architecture.md`](../architecture.md)):
 
 ```sh
 BENCH_PAGER=cat bench diff

@@ -14,8 +14,20 @@
 #
 # Naming convention: extension <name> is tested by tests/<name>.test.ts.
 # Requires pi/node_modules (run: npm --prefix pi install) when triggered.
-# Usage: sh tests/extension-check.sh
+#
+# Usage: sh tests/extension-check.sh [--all]
+#   --all forces full mode even when nothing changed (CI, mise run check-full).
 set -eu
+
+force_full=0
+case "${1-}" in
+--all) force_full=1 ;;
+"") ;;
+*)
+	printf 'usage: %s [--all]\n' "$0" >&2
+	exit 2
+	;;
+esac
 
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
@@ -67,6 +79,10 @@ for file in $changed; do
 		;;
 	esac
 done
+
+if [ "$force_full" -eq 1 ]; then
+	full=1
+fi
 
 if [ "$full" -eq 0 ] && [ -z "$names" ]; then
 	printf 'extension-check: no pi extension inputs changed; skipping\n'

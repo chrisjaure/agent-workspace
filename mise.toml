@@ -18,3 +18,13 @@ zellij = "0.46.1"
 [tasks.setup]
 # One-command setup: pinned tools, then Pi extension dependencies (clean install from pi/package-lock.json).
 run = ["mise install", "npm ci --prefix pi"]
+
+[tasks.check]
+# Fast loop: typecheck plus affected tests; static gate only when needed.
+description = "Fast, change-aware checks for the iteration loop"
+run = "sh tests/check-fast.sh"
+
+[tasks."check:full"]
+# Full gate: what CI runs. Preserves every check the individual scripts do.
+description = "Full gate: every static and behavioral check"
+run = ["sh tests/check.sh", "sh tests/extension-check.sh --all"]

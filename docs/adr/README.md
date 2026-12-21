@@ -10,6 +10,9 @@ When an ADR is created, and which changes take the PR lane, is defined in [`CONT
 - [0002. Replace the advisor plugin with an advisor subagent](0002-replace-advisor-plugin.md)
 - [0003. Attachments by receiver-reads-by-path](0003-subagent-attachments.md)
 - [0004. Agent primitive shape: caller-launched, context-addressed, definitions at workspace root](0004-agent-primitive-shape.md)
+- [0005. Subagent questions pause at turn end and resume by taskId](0005-request-input-pause.md)
+- [0006. Portability: explicit tool provider, one root resolver, surface as its own primitive](0006-portability-model.md)
+- [0007. Documentation: one canonical home per fact, lists pinned by drift checks](0007-documentation-single-source.md)
 
 ## Template
 

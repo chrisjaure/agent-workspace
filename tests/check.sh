@@ -10,10 +10,15 @@ if ! command -v shellcheck >/dev/null 2>&1; then
     exit 127
 fi
 
+# bin/bench-commands/agents is a node entry (extensionless JS importing a
+# TS lib); it is covered by tests/agent-launcher.test.ts via
+# tests/extension-check.sh instead of shellcheck.
 shellcheck \
     agent-workspace \
     bin/bench \
-    bin/bench-commands/* \
+    bin/bench-commands/diff \
+    bin/bench-commands/doctor \
+    bin/bench-commands/edit \
     bin/workspace-agent \
     bin/workspace-open \
     bin/lib/*.sh \
@@ -22,7 +27,6 @@ shellcheck \
 
 sh tests/portability.sh
 
-# Agent launcher harness: fake surface/pi/mise on PATH, no real terminal or
-# model. The TS extension tests run through tests/extension-check.sh (they
-# need pi/node_modules, like the existing session-search tests).
-sh tests/agent-launch.sh
+# The TS extension tests (including agent launcher lifecycle) run through
+# tests/extension-check.sh; they need pi/node_modules, like the existing
+# session-search tests.

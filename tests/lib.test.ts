@@ -1,5 +1,5 @@
 // Unit tests for the generic async primitives in
-// pi/extensions/lib/subagent/async.ts (deadline arithmetic, signal
+// pi/extensions/subagents/async.ts (deadline arithmetic, signal
 // composition, abortable sleep, pollUntil outcomes). Deterministic
 // small-interval tests; the delegate_agent integration behaviour built on
 // these primitives is covered by tests/agent-tools.test.ts.
@@ -11,7 +11,7 @@ import {
 	remainingMs,
 	signalOrDeadline,
 	sleep,
-} from "../pi/extensions/lib/subagent/async.ts";
+} from "../pi/extensions/subagents/async.ts";
 
 const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

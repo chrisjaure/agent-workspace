@@ -3,7 +3,7 @@
 > [!NOTE]
 > Experimental. This guide may change!
 
-An [agent definition](../glossary.md) in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `delegate_agent` from a root agent; the launcher (`bench launch`, invoked by that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
+An [agent definition](../glossary.md) in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `delegate_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
 
 ## The trigger
 
@@ -46,13 +46,13 @@ tools: [read, grep, find, ls]
 Instructions appended to the subagent's system prompt.
 ```
 
-Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even empty, to scope what loads; undeclared means everything loads), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly.
+The frontmatter is YAML, so block lists and multiline scalars work as written. Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even as `[]`, to scope what loads; undeclared means everything loads), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly.
 
 ## Check that it works
 
-1. Run `bench launch my-agent --context check-1` from a trusted session (this is the plumbing `delegate_agent` uses; output is JSON). Unknown skills or MCP servers, a missing model, and invalid field values fail here with a specific message.
+1. Delegate a trivial task to it from a root session (for example, ask the root agent to delegate “Reply with exactly: OK” to `my-agent`). There is no launch command to run by hand: the launcher inside `delegate_agent` compiles the definition on first use. Unknown skills or MCP servers, a missing model, and invalid field values fail that first delegation with a specific message.
 2. Open the pane and confirm the footer model and available tools match the definition.
-3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition edit is picked up on the next launch for a context: the launcher detects the change and respawns the pane, resuming that context's previous transcript. [`delegate_agent`](../../pi/extensions/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
+3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition edit is picked up on the next launch for a context: the launcher detects the change and respawns the pane, resuming that context's previous transcript. [`delegate_agent`](../../pi/extensions/subagents/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
 
 For contract details and known limitations, see the [agent POC notes](../agent-primitive-poc.md).
 

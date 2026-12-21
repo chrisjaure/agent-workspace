@@ -1,0 +1,774 @@
+// Subagent launcher (subagents/launcher.ts + definition.ts)
+// against an in-process fake surface: no zellij, no real Pi. The fake
+// surface starts a tiny Agent Card HTTP server on the allocated port
+// when a pane "opens".
+//
+// Run: sh tests/extension-check.sh, or node --test tests/agent-launcher.test.ts
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { after, describe, test } from "node:test";
+import { compileDefinition, parseDefinition, LauncherError } from "../pi/extensions/subagents/definition.ts";
+import {
+	defaultSurface,
+	ensureSubagent,
+	type Surface,
+} from "../pi/extensions/subagents/launcher.ts";
+import { readRegistry, writeRegistry } from "../pi/extensions/subagents/registry.ts";
+
+const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+
+interface FakePane {
+	name: string;
+	cwd: string;
+	env: Record<string, string>;
+	argv: string[];
+	server?: Server;
+}
+
+class FakeSurface implements Surface {
+	seq = 0;
+	panes = new Map<string, FakePane>();
+	closed: string[] = [];
+	startServer = true;
+
+	async openStacked(name: string, cwd: string, env: Record<string, string>, argv: string[]): Promise<string> {
+		const id = `terminal_${++this.seq}`;
+		const pane: FakePane = { name, cwd, env: { ...env }, argv: [...argv] };
+		if (this.startServer) {
+			const server = createServer((req, res) => {
+				if (req.url === "/.well-known/agent-card.json") {
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ name: env.AGENT_NAME }));
+				} else {
+					res.writeHead(404);
+					res.end();
+				}
+			});
+			await new Promise<void>((resolve) => server.listen(Number(env.AGENT_A2A_PORT), "127.0.0.1", resolve));
+			pane.server = server;
+		}
+		this.panes.set(id, pane);
+		return id;
+	}
+
+	async paneExists(id: string): Promise<boolean> {
+		return this.panes.has(id);
+	}
+
+	async closePane(id: string): Promise<void> {
+		this.closed.push(id);
+		const pane = this.panes.get(id);
+		this.panes.delete(id);
+		if (pane?.server) {
+			await new Promise<void>((resolve) => pane.server?.close(() => resolve()));
+		}
+	}
+
+	async listPanes(): Promise<string[]> {
+		return [...this.panes.keys()];
+	}
+
+	async closeAll(): Promise<void> {
+		for (const id of [...this.panes.keys()]) await this.closePane(id);
+	}
+}
+
+const VALID_DEF = `---
+name: tester
+description: Test subagent
+model: test/model
+thinking: low
+max_turns: 40
+tools: [read, grep]
+---
+You are tester.
+`;
+
+const cleanups: Array<() => Promise<void> | void> = [];
+after(async () => {
+	for (const fn of cleanups.reverse()) await fn();
+});
+
+function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: Record<string, unknown>) {
+	const root = mkdtempSync(path.join(tmpdir(), "agent-launcher-test-"));
+	mkdirSync(path.join(root, "agents"), { recursive: true });
+	mkdirSync(path.join(root, "pi", "extensions", "subagents"), { recursive: true });
+	writeFileSync(path.join(root, "pi", "extensions", "subagents", "agent-receiver.ts"), "// dummy receiver\n");
+	writeFileSync(path.join(root, "agents", "tester.md"), definitionText);
+	if (mcpConfig !== undefined) {
+		writeFileSync(path.join(root, "pi", "mcp.json"), JSON.stringify(mcpConfig));
+	}
+	// State dir under a fake XDG home using the same ws-hash derivation
+	// as agentStateDir, so the bench agents regression below finds the
+	// TS-written registry.
+	const xdg = path.join(root, "xdg");
+	const wsHash = createHash("sha256").update(root).digest("hex").slice(0, 16);
+	const stateDir = path.join(xdg, "agent-workspace", "agents", `ws-${wsHash}`);
+	mkdirSync(stateDir, { recursive: true });
+	const surface = new FakeSurface();
+	cleanups.push(async () => {
+		await surface.closeAll();
+		rmSync(root, { recursive: true, force: true });
+	});
+	return { root, stateDir, xdg, surface };
+}
+
+function registryPath(stateDir: string, context: string): string {
+	return path.join(stateDir, `tester--${context}.json`);
+}
+
+function throwsPermanent(fn: () => unknown, pattern: RegExp) {
+	try {
+		fn();
+	} catch (err) {
+		assert.ok(err instanceof LauncherError, `expected LauncherError, got ${String(err)}`);
+		assert.equal(err.permanent, true, `expected permanent: ${err.message}`);
+		assert.match(err.message, pattern);
+		return;
+	}
+	assert.fail(`expected permanent LauncherError matching ${pattern}`);
+}
+
+describe("parseDefinition", () => {
+	test("inline lists, scalar unquoting, and body", () => {
+		const def = parseDefinition(
+			ValidDefWith(`tools: [read, 'grep', "find"]`).replace(
+				"description: Test subagent",
+				'description: "quoted desc"',
+			),
+		);
+		assert.deepEqual(def.tools, ["read", "grep", "find"]);
+		assert.equal(def.description, "quoted desc");
+		assert.equal(def.name, "tester");
+		assert.equal(def.model, "test/model");
+		assert.match(def.body, /You are tester\./);
+		assert.equal(def.toolsPresent, true);
+		assert.equal(def.skillsPresent, false);
+	});
+
+	test("block lists for tools and harness_override", () => {
+		const def = parseDefinition(`---
+name: tester
+model: m
+tools:
+  - read
+  - grep
+harness_override:
+  - --foo
+  - bar
+---
+body
+`);
+		assert.deepEqual(def.tools, ["read", "grep"]);
+		assert.deepEqual(def.harnessOverride, ["--foo", "bar"]);
+	});
+
+	test("present-but-empty lists set presence flags only", () => {
+		const def = parseDefinition(`---
+name: tester
+model: m
+skills: []
+mcp: []
+---
+body
+`);
+		assert.equal(def.skillsPresent, true);
+		assert.deepEqual(def.skills, []);
+		assert.equal(def.mcpPresent, true);
+		assert.deepEqual(def.mcp, []);
+	});
+
+	test("yaml scalars: numeric max_turns normalizes, folded description works", () => {
+		const def = parseDefinition(`---
+name: tester
+model: m
+max_turns: 42
+description: >
+  folded
+  text
+---
+body
+`);
+		assert.equal(def.maxTurns, "42");
+		assert.equal(def.description, "folded text\n");
+	});
+
+	test("malformed yaml, duplicate keys, and non-mapping frontmatter are permanent parse failures", () => {
+		throwsPermanent(
+			() => parseDefinition("---\nname: tester\nname: other\n---\nbody\n"),
+			/cannot parse agent definition frontmatter/, 
+		);
+		throwsPermanent(
+			() => parseDefinition("---\ntools: [read,\n---\nbody\n"),
+			/cannot parse agent definition frontmatter/,
+		);
+		throwsPermanent(
+			() => parseDefinition("---\nhello\n---\nbody\n"),
+			/frontmatter must be a mapping/,
+		);
+		throwsPermanent(
+			() => parseDefinition("---\nname: tester\ntools:\n  read: true\n---\nbody\n"),
+			/tools must be a list/,
+		);
+	});
+
+	test("missing or unclosed fences are permanent parse failures", () => {
+		throwsPermanent(() => parseDefinition("just a body\n"), /missing opening ---/);
+		throwsPermanent(() => parseDefinition("---\nname: tester\n"), /missing closing ---/);
+	});
+
+	test("non-native YAML types are permanent parse failures", () => {
+		const wrap = (fm: string) => `---\nname: tester\nmodel: m\n${fm}\n---\nbody\n`;
+		throwsPermanent(() => parseDefinition(wrap("tools: read, grep")), /tools must be a list/);
+		throwsPermanent(() => parseDefinition(wrap("tools: \"[read, grep]\"" )), /tools must be a list/);
+		throwsPermanent(() => parseDefinition(wrap("tools: [read, 5]")), /tools items must be strings/);
+		throwsPermanent(() => parseDefinition(wrap("max_turns: \"40\"")), /max_turns must be an integer/);
+		throwsPermanent(
+			() => parseDefinition("---\nname: tester\nmodel: 123\n---\nbody\n"),
+			/model must be a string/,
+		);
+		throwsPermanent(() => parseDefinition(wrap("thinking: true")), /thinking must be a string/);
+	});
+});
+
+function ValidDefWith(extraFrontmatterLine: string): string {
+	return `---
+name: tester
+description: Test subagent
+model: test/model
+${extraFrontmatterLine}
+---
+You are tester.
+`;
+}
+
+describe("compileDefinition validation", () => {
+	const compile = (text: string, root = "/ws") =>
+		compileDefinition({
+			agentName: "tester",
+			text,
+			workspaceRoot: root,
+			sessionId: "agent-tester-ctx",
+			receiverPath: "/ws/pi/extensions/subagents/agent-receiver.ts",
+		});
+
+	test("name mismatch is permanent", () => {
+		throwsPermanent(() => compile(VALID_DEF.replace("name: tester", "name: other")), /does not match filename/);
+	});
+
+	test("missing model is permanent", () => {
+		throwsPermanent(() => compile(VALID_DEF.replace("model: test/model\n", "")), /has no model/);
+	});
+
+	test("unknown keys including legacy mode are ignored", () => {
+		const compiled = compile(VALID_DEF.replace("model:", "mode: ephemeral\nmodel:"));
+		assert.ok(compiled.hash);
+	});
+
+	test("invalid thinking is permanent", () => {
+		throwsPermanent(() => compile(VALID_DEF.replace("thinking: low", "thinking: turbo")), /invalid thinking level/);
+	});
+
+	test("invalid max_turns is permanent", () => {
+		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 0")), /invalid max_turns 0/);
+		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1000000")), /invalid max_turns/);
+		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1.5")), /invalid max_turns 1\.5/);
+	});
+
+	test("unknown skill is permanent", () => {
+		throwsPermanent(
+			() => compile(VALID_DEF.replace("tools:", "skills: [no-such-skill]\ntools:"), "/nonexistent-ws-root"),
+			/names unknown skill no-such-skill/,
+		);
+	});
+
+	test("argv shape: session, model, thinking, tools, body, exclusions, receiver", () => {
+		const compiled = compile(VALID_DEF);
+		assert.deepEqual(compiled.argv.slice(0, 7), ["pi", "--session-id", "agent-tester-ctx", "--model", "test/model", "--thinking", "low"]);
+		const toolsIdx = compiled.argv.indexOf("--tools");
+		assert.equal(compiled.argv[toolsIdx + 1], "read,grep");
+		const bodyIdx = compiled.argv.indexOf("--append-system-prompt");
+		assert.equal(compiled.argv[bodyIdx + 1], "You are tester.");
+		const excludeIdx = compiled.argv.indexOf("--exclude-tools");
+		assert.match(compiled.argv[excludeIdx + 1], /delegate_agent/);
+		assert.equal(compiled.argv.at(-2), "-e");
+		assert.equal(compiled.argv.at(-1), "/ws/pi/extensions/subagents/agent-receiver.ts");
+		assert.equal(compiled.hash.length, 32);
+	});
+
+	test("skills present-but-empty disables discovery with --no-skills", () => {
+		const compiled = compile(VALID_DEF.replace("tools:", "skills: []\ntools:"));
+		assert.ok(compiled.argv.includes("--no-skills"));
+		assert.ok(!compiled.argv.includes("--skill"));
+	});
+
+	test("mcp empty disables servers; selected server augments tools; unknown server is permanent", () => {
+		const ws = makeWorkspace(VALID_DEF.replace("tools:", "mcp: []\ntools:"));
+		const noMcp = compileDefinition({
+			agentName: "tester",
+			text: readFileSync(path.join(ws.root, "agents", "tester.md"), "utf8"),
+			workspaceRoot: ws.root,
+			sessionId: "s",
+			receiverPath: "r",
+		});
+		assert.ok(noMcp.argv.includes("--no-mcp"));
+
+		const ws2 = makeWorkspace(VALID_DEF.replace("tools:", "mcp: [alpha-srv]\ntools:"), {
+			mcpServers: { "alpha-srv": {}, beta: {} },
+		});
+		const text2 = readFileSync(path.join(ws2.root, "agents", "tester.md"), "utf8");
+		const compiled2 = compileDefinition({
+			agentName: "tester",
+			text: text2,
+			workspaceRoot: ws2.root,
+			sessionId: "s",
+			receiverPath: "r",
+		});
+		assert.equal(compiled2.toolsCsv, "read,grep,mcp__alpha_srv__*");
+
+		throwsPermanent(() => compile(VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"), ws2.root), /names unknown MCP server ghost/);
+	});
+});
+
+describe("ensureSubagent lifecycle", () => {
+	test("spawns, persists registry (0600), returns token; second call reuses", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const info = await ensureSubagent("tester", "ctx-spawn", opts);
+		assert.equal(info.reused, false);
+		assert.match(info.endpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
+		assert.match(info.token, /^[0-9a-f]{64}$/);
+		assert.equal(info.pane, "terminal_1");
+
+		const pane = ws.surface.panes.get("terminal_1")!;
+		assert.equal(pane.env.AGENT_DEPTH, "1");
+		assert.equal(pane.env.AGENT_TOKEN, info.token);
+		assert.equal(pane.env.AGENT_WORKSPACE_DIR, ws.root);
+		assert.ok(pane.argv.includes("--session-id"));
+		assert.ok(pane.argv.includes("agent-tester-ctx-spawn"));
+
+		const regFile = registryPath(ws.stateDir, "ctx-spawn");
+		assert.equal(statSync(regFile).mode & 0o777, 0o600);
+		const reg = JSON.parse(readFileSync(regFile, "utf8")) as Record<string, unknown>;
+		assert.equal(typeof reg.port, "number");
+		assert.equal(reg.paneId, "terminal_1");
+		assert.match(String(reg.defHash), /^[0-9a-f]{32}$/);
+		assert.equal(reg.name, "tester");
+		assert.equal(reg.context, "ctx-spawn");
+		assert.ok(!existsSync(`${regFile.replace(/\.json$/, "")}.lock.d`), "instance lock released");
+
+		// bench agents regression: the node entry parses the TS-written
+		// registry through the shared registry lib.
+		const agentsEnv = { ...process.env, AGENT_WORKSPACE_DIR: ws.root, XDG_STATE_HOME: ws.xdg };
+		delete agentsEnv.SURFACE_BIN;
+		const agentsOut = execFileSync(path.join(repoRoot, "bin", "bench-commands", "agents"), ["--json"], {
+			encoding: "utf8",
+			env: agentsEnv,
+		});
+		const rows = JSON.parse(agentsOut) as Array<Record<string, string>>;
+		const row = rows.find((r) => r.subagent === "tester--ctx-spawn");
+		assert.ok(row, `bench agents row missing: ${agentsOut}`);
+		const port = info.endpoint.split(":").at(-1);
+		assert.equal(row.name, "tester");
+		assert.equal(row.context, "ctx-spawn");
+		assert.equal(row.port, port);
+		assert.equal(row.pane, "terminal_1");
+
+		const reused = await ensureSubagent("tester", "ctx-spawn", opts);
+		assert.equal(reused.reused, true);
+		assert.equal(reused.endpoint, info.endpoint);
+		assert.equal(ws.surface.panes.size, 1);
+	});
+
+	test("definition change closes the old pane and respawns on the same port", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const first = await ensureSubagent("tester", "ctx-defchange", opts);
+		writeFileSync(
+			path.join(ws.root, "agents", "tester.md"),
+			VALID_DEF.replace("model: test/model", "model: other/model"),
+		);
+		const second = await ensureSubagent("tester", "ctx-defchange", opts);
+		assert.equal(second.reused, false);
+		assert.equal(second.endpoint, first.endpoint);
+		assert.notEqual(second.pane, first.pane);
+		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
+		assert.equal(ws.surface.panes.size, 1);
+		assert.ok(ws.surface.panes.get(second.pane!)!.argv.join(" ").includes("other/model"));
+	});
+
+	test("definition change with a stale lock respawns instead of reusing the old pane", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const first = await ensureSubagent("tester", "ctx-deflock", opts);
+		writeFileSync(
+			path.join(ws.root, "agents", "tester.md"),
+			VALID_DEF.replace("model: test/model", "model: other/model"),
+		);
+		const lockDir = path.join(ws.stateDir, "tester--ctx-deflock.lock.d");
+		mkdirSync(lockDir, { recursive: true });
+		const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+		writeFileSync(path.join(lockDir, "owner"), `${deadPid} stale-token\n`);
+		const past = new Date(Date.now() - 300_000);
+		utimesSync(lockDir, past, past);
+		const second = await ensureSubagent("tester", "ctx-deflock", opts);
+		assert.equal(second.reused, false);
+		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
+		assert.equal(ws.surface.panes.size, 1);
+		assert.ok(ws.surface.panes.get(second.pane!)!.argv.join(" ").includes("other/model"));
+	});
+
+	test("parallel distinct contexts get distinct panes, ports, and tokens", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const [a, b] = await Promise.all([
+			ensureSubagent("tester", "ctx-a", opts),
+			ensureSubagent("tester", "ctx-b", opts),
+		]);
+		assert.notEqual(a.endpoint, b.endpoint);
+		assert.notEqual(a.pane, b.pane);
+		assert.notEqual(a.token, b.token);
+		assert.equal(ws.surface.panes.size, 2);
+	});
+
+	test("readiness failure closes the pane, removes the registry, and is retryable", async () => {
+		const ws = makeWorkspace();
+		ws.surface.startServer = false;
+		await assert.rejects(
+			ensureSubagent("tester", "ctx-noready", {
+				workspaceRoot: ws.root,
+				surface: ws.surface,
+				stateDir: ws.stateDir,
+				readyTimeoutMs: 400,
+			}),
+			(err: unknown) => {
+				assert.ok(err instanceof LauncherError);
+				assert.equal(err.permanent, false);
+				assert.match(err.message, /did not become ready/);
+				return true;
+			},
+		);
+		assert.equal(ws.surface.panes.size, 0);
+		assert.ok(!existsSync(registryPath(ws.stateDir, "ctx-noready")));
+	});
+
+	test("abort while waiting on a live lock leaves the foreign lock untouched", async () => {
+		const ws = makeWorkspace();
+		const lockDir = path.join(ws.stateDir, "tester--ctx-lock.lock.d");
+		mkdirSync(lockDir, { recursive: true });
+		writeFileSync(path.join(lockDir, "owner"), `${process.pid} foreign-token\n`);
+		const controller = new AbortController();
+		const pending = ensureSubagent("tester", "ctx-lock", {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+			signal: controller.signal,
+		});
+		pending.catch(() => {});
+		await new Promise((r) => setTimeout(r, 200));
+		controller.abort();
+		await assert.rejects(pending, (err: unknown) => {
+			assert.ok(err instanceof LauncherError);
+			assert.equal(err.kind, "aborted");
+			return true;
+		});
+		assert.ok(existsSync(lockDir), "foreign lock not removed");
+		assert.equal(ws.surface.panes.size, 0);
+		rmSync(lockDir, { recursive: true, force: true });
+	});
+
+	test("live lock holder past the wait deadline times out (retryable)", async () => {
+		const ws = makeWorkspace();
+		const lockDir = path.join(ws.stateDir, "tester--ctx-blocked.lock.d");
+		mkdirSync(lockDir, { recursive: true });
+		writeFileSync(path.join(lockDir, "owner"), `${process.pid} foreign-token\n`);
+		await assert.rejects(
+			ensureSubagent("tester", "ctx-blocked", {
+				workspaceRoot: ws.root,
+				surface: ws.surface,
+				stateDir: ws.stateDir,
+				lockTimeoutMs: 400,
+			}),
+			(err: unknown) => {
+				assert.ok(err instanceof LauncherError);
+				assert.equal(err.permanent, false);
+				assert.match(err.message, /timed out waiting for the tester launch lock/);
+				return true;
+			},
+		);
+		rmSync(lockDir, { recursive: true, force: true });
+	});
+
+	test("idle instance is reaped on the next launch", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const old = await ensureSubagent("tester", "ctx-old", opts);
+		const oldReg = registryPath(ws.stateDir, "ctx-old");
+		const past = new Date(Date.now() - 300_000);
+		utimesSync(oldReg, past, past);
+		await ensureSubagent("tester", "ctx-new", opts);
+		assert.ok(ws.surface.closed.includes(old.pane!), "idle pane closed");
+		assert.ok(!existsSync(oldReg), "idle registry removed");
+	});
+
+	test("corrupt registry (bad port) does not brick the launch", async () => {
+		const ws = makeWorkspace();
+		const regFile = registryPath(ws.stateDir, "ctx-corrupt");
+		writeFileSync(
+			regFile,
+			JSON.stringify({
+				port: -1,
+				paneId: "terminal_99",
+				name: "tester",
+				context: "ctx-corrupt",
+				label: "x",
+				token: "t",
+				defHash: "0".repeat(32),
+			}),
+		);
+		const info = await ensureSubagent("tester", "ctx-corrupt", {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		});
+		assert.equal(info.reused, false);
+		const reg = readRegistry(regFile);
+		assert.ok(reg.port && reg.port >= 9921 && reg.port <= 9999, `registry rewritten with a valid port, got ${reg.port}`);
+	});
+
+	test("readRegistry rejects malformed shapes", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "registry-test-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const file = path.join(dir, "x.json");
+		const valid = {
+			port: 9921,
+			paneId: "terminal_1",
+			name: "tester",
+			context: "c",
+			label: "l",
+			token: "tok",
+			defHash: "d".repeat(32),
+		};
+		writeRegistry(file, valid);
+		assert.deepEqual(readRegistry(file), valid);
+		for (const bad of [
+			"not json",
+			JSON.stringify({ ...valid, port: -1 }),
+			JSON.stringify({ ...valid, port: "9921" }),
+			JSON.stringify({ ...valid, port: 9921.5 }),
+			JSON.stringify({ ...valid, paneId: 42 }),
+			JSON.stringify({ ...valid, token: "" }),
+			JSON.stringify({ port: 9921 }),
+			"[1,2]",
+		]) {
+			writeFileSync(file, bad);
+			assert.deepEqual(readRegistry(file), {}, `rejects: ${bad.slice(0, 40)}`);
+		}
+	});
+
+	test("validation: depth cap, invalid name/context are permanent", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		process.env.AGENT_DEPTH = "1";
+		try {
+			await assert.rejects(ensureSubagent("tester", "ctx-x", opts), /depth cap 1/);
+		} finally {
+			delete process.env.AGENT_DEPTH;
+		}
+		await assert.rejects(ensureSubagent("Bad Name", "ctx-x", opts), /invalid agent name/);
+		await assert.rejects(ensureSubagent("tester", "bad ctx!", opts), /invalid --context/);
+		await assert.rejects(ensureSubagent("tester", "", opts), /--context <id> is required/);
+		await assert.rejects(ensureSubagent("ghost", "ctx-x", opts), /no agent definition/);
+	});
+});
+
+const execFileAsync = promisify(execFile);
+
+/** File-backed fake surface executable (SURFACE_BIN seam) + card server. */
+function writeFakeSurface(root: string): string {
+	const binDir = path.join(root, "bin");
+	mkdirSync(binDir, { recursive: true });
+	writeFileSync(
+		path.join(binDir, "card-server.cjs"),
+		[
+			'const http = require("node:http");',
+			"const port = Number(process.argv[2]); const name = process.argv[3];",
+			"http.createServer((req, res) => {",
+			'  if (req.url === "/.well-known/agent-card.json") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ name })); }',
+			"  else { res.writeHead(404); res.end(); }",
+			'}).listen(port, "127.0.0.1");',
+			"",
+		].join("\n"),
+	);
+	const surfacePath = path.join(binDir, "fake-surface");
+	writeFileSync(
+		surfacePath,
+		[
+			"#!/usr/bin/env node",
+			'const fs = require("node:fs");',
+			'const path = require("node:path");',
+			'const { spawn } = require("node:child_process");',
+			'const dir = path.join(__dirname, "..");',
+			"const verb = process.argv[2];",
+			"function parseEnv(args) { const map = {}; let i = args.indexOf('env'); if (i >= 0) { i++; while (i < args.length) { if (args[i] === '-u') { i += 2; continue; } if (/^[A-Z_][A-Z0-9_]*=/.test(args[i])) { const eq = args[i].indexOf('='); map[args[i].slice(0, eq)] = args[i].slice(eq + 1); i++; continue; } break; } } return map; }",
+			'if (verb === "list") { try { for (const f of fs.readdirSync(path.join(dir, "panes"))) console.log(f.replace(".json", "")); } catch {} process.exit(0); }',
+			'if (verb === "close") { const id = process.argv[3]; const pf = path.join(dir, "panes", id + ".json"); try { const rec = JSON.parse(fs.readFileSync(pf, "utf8")); process.kill(rec.pid, "SIGTERM"); } catch {} try { fs.unlinkSync(pf); } catch {} process.exit(0); }',
+			'if (verb === "open-stacked") {',
+			"  const args = process.argv.slice(3); const env = parseEnv(args);",
+			"  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);",
+			'  fs.mkdirSync(path.join(dir, "panes"), { recursive: true });',
+			'  const id = "terminal_" + (fs.readdirSync(path.join(dir, "panes")).length + 1);',
+			'  fs.appendFileSync(path.join(dir, "surface.log"), JSON.stringify({ id, argv: process.argv.slice(2) }) + "\\n");',
+			"  const child = spawn(process.execPath, [path.join(__dirname, 'card-server.cjs'), String(env.AGENT_A2A_PORT), env.AGENT_NAME], { detached: true, stdio: 'ignore' });",
+			"  child.unref();",
+			'  fs.writeFileSync(path.join(dir, "panes", id + ".json"), JSON.stringify({ pid: child.pid }));',
+			"  console.log(id); process.exit(0);",
+			"}",
+			"process.exit(2);",
+			"",
+		].join("\n"),
+	);
+	chmodSync(surfacePath, 0o755);
+	return surfacePath;
+}
+
+function writeRunner(root: string): string {
+	const launcherUrl = pathToFileURL(path.join(repoRoot, "pi/extensions/subagents/launcher.ts")).href;
+	const runnerPath = path.join(root, "runner.mjs");
+	writeFileSync(
+		runnerPath,
+		`import { ensureSubagent } from ${JSON.stringify(launcherUrl)};\nconst [name, contextId, wsRoot, stateDir] = process.argv.slice(2);\nconst info = await ensureSubagent(name, contextId, { workspaceRoot: wsRoot, stateDir });\nconsole.log(JSON.stringify(info));\n`,
+	);
+	return runnerPath;
+}
+
+function killFakePanes(root: string) {
+	const panesDir = path.join(root, "panes");
+	try {
+		for (const f of readdirSync(panesDir)) {
+			try {
+				const rec = JSON.parse(readFileSync(path.join(panesDir, f), "utf8")) as { pid?: number };
+				if (rec.pid) process.kill(rec.pid, "SIGTERM");
+			} catch {}
+		}
+	} catch {}
+}
+
+async function runEnsureChild(runnerPath: string, root: string, stateDir: string, context: string, surfaceBin: string) {
+	const env = { ...process.env, SURFACE_BIN: surfaceBin, AGENT_WORKSPACE_DIR: root };
+	delete env.AGENT_DEPTH;
+	const { stdout } = await execFileAsync(process.execPath, [runnerPath, "tester", context, root, stateDir], {
+		env,
+		timeout: 30_000,
+		maxBuffer: 4 * 1024 * 1024,
+	});
+	const lastLine = stdout.trim().split("\n").at(-1) ?? "{}";
+	return JSON.parse(lastLine) as { reused: boolean; endpoint: string; pane: string };
+}
+
+describe("default surface adapter", () => {
+	test("WORKSPACE_PROVIDER=path disables the mise prefix; default keeps it when mise exists", async () => {
+		const ws = makeWorkspace();
+		const surfaceBin = writeFakeSurface(ws.root);
+		const paneEnv = { AGENT_A2A_PORT: "19998", AGENT_NAME: "tester" };
+		try {
+			const pathSurface = defaultSurface({ ...process.env, SURFACE_BIN: surfaceBin, WORKSPACE_PROVIDER: "path" });
+			await pathSurface.openStacked("tester-path", ws.root, paneEnv, ["pi", "--version"]);
+			const hasMise = spawnSync("mise", ["--version"], { encoding: "utf8" }).status === 0;
+			if (hasMise) {
+				const plainSurface = defaultSurface({ ...process.env, SURFACE_BIN: surfaceBin });
+				await plainSurface.openStacked("tester-default", ws.root, paneEnv, ["pi", "--version"]);
+			}
+			const entries = readFileSync(path.join(ws.root, "surface.log"), "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l) as { argv: string[] });
+			assert.ok(!entries[0].argv.includes("mise"), "path provider: no mise prefix");
+			if (hasMise) {
+				const argv = entries[1].argv;
+				const i = argv.indexOf("mise");
+				assert.ok(i >= 0 && argv[i + 1] === "exec", "default provider: mise exec prefix");
+			}
+		} finally {
+			killFakePanes(ws.root);
+		}
+	});
+
+	test("openStacked fails loudly when the surface returns no pane id", async () => {
+		const ws = makeWorkspace();
+		const binDir = path.join(ws.root, "bin");
+		mkdirSync(binDir, { recursive: true });
+		const garbageBin = path.join(binDir, "garbage-surface");
+		writeFileSync(garbageBin, "#!/bin/sh\necho not-a-pane-id\n");
+		chmodSync(garbageBin, 0o755);
+		const surface = defaultSurface({ ...process.env, SURFACE_BIN: garbageBin });
+		await assert.rejects(
+			surface.openStacked(
+				"tester-garbage",
+				ws.root,
+				{ AGENT_A2A_PORT: "19997", AGENT_NAME: "tester" },
+				["pi", "--version"],
+			),
+			(err: unknown) => {
+				assert.ok(err instanceof LauncherError);
+				assert.match(err.message, /pane id/);
+				return true;
+			},
+		);
+	});
+});
+
+describe("ensureSubagent across processes", () => {
+	test("two processes racing one context spawn exactly one pane", async () => {
+		const ws = makeWorkspace();
+		const surfaceBin = writeFakeSurface(ws.root);
+		const runnerPath = writeRunner(ws.root);
+		try {
+			const [a, b] = await Promise.all([
+				runEnsureChild(runnerPath, ws.root, ws.stateDir, "ctx-multi", surfaceBin),
+				runEnsureChild(runnerPath, ws.root, ws.stateDir, "ctx-multi", surfaceBin),
+			]);
+			assert.equal(a.endpoint, b.endpoint);
+			assert.equal(a.pane, b.pane);
+			assert.deepEqual([a.reused, b.reused].sort(), [false, true]);
+			const logLines = readFileSync(path.join(ws.root, "surface.log"), "utf8").trim().split("\n");
+			assert.equal(logLines.length, 1, "exactly one pane opened");
+			const entry = JSON.parse(logLines[0]) as { argv: string[] };
+			assert.ok(entry.argv.includes("open-stacked"));
+			assert.ok(entry.argv.includes("AGENT_DEPTH=1"), "pane env assignments recorded");
+			assert.ok(entry.argv.includes("-u"), "scrubbed vars passed via env -u");
+			assert.ok(entry.argv.includes("PI_SUBAGENT_PARENT_SESSION"));
+			assert.ok(entry.argv.includes("agent-tester-ctx-multi"), "session id in pane argv");
+		} finally {
+			killFakePanes(ws.root);
+		}
+	});
+
+	test("stale lock with dead owner is taken over without the 30s wait", async () => {
+		const ws = makeWorkspace();
+		const surfaceBin = writeFakeSurface(ws.root);
+		const runnerPath = writeRunner(ws.root);
+		const lockDir = path.join(ws.stateDir, "tester--ctx-stale.lock.d");
+		mkdirSync(lockDir, { recursive: true });
+		const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+		writeFileSync(path.join(lockDir, "owner"), `${deadPid} stale-token\n`);
+		const past = new Date(Date.now() - 300_000);
+		utimesSync(lockDir, past, past);
+		try {
+			const startedAt = Date.now();
+			const info = await runEnsureChild(runnerPath, ws.root, ws.stateDir, "ctx-stale", surfaceBin);
+			assert.ok(Date.now() - startedAt < 15_000, "no 30s lock timeout");
+			assert.equal(info.reused, false);
+			assert.ok(!existsSync(lockDir), "lock released after launch");
+		} finally {
+			killFakePanes(ws.root);
+		}
+	});
+});

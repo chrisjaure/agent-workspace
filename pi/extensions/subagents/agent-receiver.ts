@@ -19,7 +19,9 @@
 //
 // The authorizer link registers in every session; outside a launched agent
 // it always defers, so root-session behavior is unchanged.
-import { utimesSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, utimesSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Server } from "node:http";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -27,9 +29,10 @@ import { REQUEST_INPUT_TOOL } from "./definition.ts";
 import {
 	HostSessionJobEngine,
 	type HostSession,
+	type JobContentPart,
 	type SessionEntryLike,
 } from "./job-engine.ts";
-import { HostSessionExecutor } from "./executor.ts";
+import { HostSessionExecutor, type AttachmentRef } from "./executor.ts";
 import { createSubagentApp, DEFAULT_MAX_BODY_BYTES, listenSubagentServer } from "./server.ts";
 
 
@@ -130,11 +133,14 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 // within one generation stay idempotent.
 let registeredSessionId: string | null = null;
 let disposeAuthorizer: (() => void) | undefined;
+/** This node's permissions service, captured for attachment policy checks. */
+let permissionService: PermissionServiceLike | undefined;
 
 function clearAuthorizerRegistration(): void {
 	const dispose = disposeAuthorizer;
 	registeredSessionId = null;
 	disposeAuthorizer = undefined;
+	permissionService = undefined;
 	try {
 		dispose?.();
 	} catch {}
@@ -145,6 +151,11 @@ interface PermissionServiceLike {
 		name: string,
 		fn: (details: AuthorizerDetails) => Promise<AuthorizerDecision>,
 	) => (() => void) | void;
+	checkPermission?: (
+		surface: string,
+		value?: string,
+		agentName?: string,
+	) => { state?: unknown } | undefined;
 }
 
 function asPermissionService(value: unknown): PermissionServiceLike | undefined {
@@ -188,6 +199,7 @@ function registerAgentDefinitionLink(pi: ExtensionAPI) {
 			} catch {}
 		}
 		if (!service) return;
+		permissionService = service;
 		try {
 			const dispose = service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
 			// Registration can land after a generation switch raced this
@@ -207,6 +219,90 @@ function registerAgentDefinitionLink(pi: ExtensionAPI) {
 			if (registeredSessionId === null) registeredSessionId = sessionId;
 		}
 	});
+}
+
+// --- attachment materialization (receiver-reads-by-path) ---
+//
+// Attachment `url` parts carry file:// paths, never bytes. The receiver
+// resolves symlinks FIRST (a lexical /tmp path can canonicalize outside the
+// allowed tree, and the permission layer's lexical allow would otherwise
+// win), then policy-checks the canonical path against the same directional
+// surfaces the pane's own `read` tool is gated by: in-cwd `path_read`,
+// out-of-cwd `external_directory_read`. Only an exact `allow` proceeds;
+// `deny`, `ask` (unattended pane: prompting would stall the caller), and an
+// unresolvable permissions service all reject fail-closed. This keeps
+// attachments at parity with `read` instead of inventing a second policy.
+
+export const MAX_ATTACHMENT_COUNT = 8;
+export const MAX_ATTACHMENT_BYTES = 512 * 1024;
+export const MAX_ATTACHMENTS_TOTAL_BYTES = 1024 * 1024;
+
+const ATTACHMENT_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+export interface AttachmentPolicy {
+	cwd: string;
+	agentName?: string;
+	checkPermission?: (
+		surface: string,
+		value?: string,
+		agentName?: string,
+	) => { state?: unknown } | undefined;
+}
+
+export function materializeAttachments(files: AttachmentRef[], policy: AttachmentPolicy): JobContentPart[] {
+	if (files.length > MAX_ATTACHMENT_COUNT) {
+		throw new Error(`too many attachments (${files.length} > ${MAX_ATTACHMENT_COUNT})`);
+	}
+	let cwdReal = policy.cwd;
+	try {
+		cwdReal = realpathSync(policy.cwd);
+	} catch {}
+	const parts: JobContentPart[] = [];
+	let total = 0;
+	for (const f of files) {
+		let lexical: string;
+		try {
+			lexical = fileURLToPath(f.url);
+		} catch {
+			throw new Error(`attachment is not a file:// url: ${f.url}`);
+		}
+		let resolved: string;
+		try {
+			resolved = realpathSync(lexical);
+		} catch {
+			throw new Error(`attachment not found: ${lexical}`);
+		}
+		const inside = resolved === cwdReal || resolved.startsWith(cwdReal + path.sep);
+		const surface = inside ? "path_read" : "external_directory_read";
+		const state = policy.checkPermission?.(surface, resolved, policy.agentName)?.state;
+		if (state !== "allow") {
+			throw new Error(
+				`attachment denied by permission policy (${surface}=${typeof state === "string" ? state : "unavailable"}): ${resolved}`,
+			);
+		}
+		const size = statSync(resolved).size;
+		if (size > MAX_ATTACHMENT_BYTES) {
+			throw new Error(`attachment too large (${size} > ${MAX_ATTACHMENT_BYTES} bytes): ${resolved}`);
+		}
+		total += size;
+		if (total > MAX_ATTACHMENTS_TOTAL_BYTES) {
+			throw new Error(`attachments exceed total size cap (${MAX_ATTACHMENTS_TOTAL_BYTES} bytes)`);
+		}
+		const bytes = readFileSync(resolved);
+		if (ATTACHMENT_IMAGE_MIME.has(f.mediaType)) {
+			parts.push({ type: "image", data: bytes.toString("base64"), mimeType: f.mediaType });
+			continue;
+		}
+		if (bytes.includes(0)) throw new Error(`attachment is binary, not text or image: ${resolved}`);
+		let text: string;
+		try {
+			text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+		} catch {
+			throw new Error(`attachment is not valid UTF-8 text: ${resolved}`);
+		}
+		parts.push({ type: "text", text: `<file name="${resolved}">\n${text}\n</file>` });
+	}
+	return parts;
 }
 
 // --- receiver wiring ---
@@ -234,8 +330,8 @@ export default function (pi: ExtensionAPI) {
 				return [];
 			}
 		},
-		dispatch: (text: string) => {
-			pi.sendUserMessage(text, { deliverAs: "followUp" });
+		dispatch: (content: string | JobContentPart[]) => {
+			pi.sendUserMessage(content, { deliverAs: "followUp" });
 		},
 		abort: () => {
 			try {
@@ -298,6 +394,13 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		ctxRef = ctx;
 		const executor = new HostSessionExecutor(engine, {
+			materializeAttachments: async (files) =>
+				materializeAttachments(files, {
+					cwd: ctx.cwd ?? process.cwd(),
+					agentName: name,
+					checkPermission: (surface, value, agentName) =>
+						permissionService?.checkPermission?.(surface, value, agentName),
+				}),
 			onTaskReceived: () => {
 				try {
 					ctx.ui.notify(`${name}: task received via HTTP :${port}`, "info");

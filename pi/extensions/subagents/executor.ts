@@ -10,11 +10,20 @@ import {
 	type ExecutionEventBus,
 	type RequestContext,
 } from "@a2a-js/sdk/server";
-import type { HostSessionJobEngine, JobOutcome } from "./job-engine.ts";
+import type { AttachmentRef } from "./client.ts";
+import type { HostSessionJobEngine, JobContentPart, JobOutcome } from "./job-engine.ts";
+
+export type { AttachmentRef };
 
 export interface HostSessionExecutorOptions {
 	/** Notified when a task is accepted and submitted to the engine. */
 	onTaskReceived?: (taskId: string, contextId: string, text: string) => void;
+	/**
+	 * Materialize `url` file attachments into prompt content parts. The
+	 * receiver owns reading and policy-checking the referenced files; this
+	 * adapter never reads bytes itself. Throws with a task-failing detail.
+	 */
+	materializeAttachments?: (files: AttachmentRef[]) => Promise<JobContentPart[]>;
 }
 
 function textPart(value: string): Part {
@@ -46,6 +55,20 @@ function agentMessage(taskId: string, contextId: string, parts: Part[]): Message
 		extensions: [],
 		referenceTaskIds: [],
 	};
+}
+
+function messageFiles(message: Message): { files: AttachmentRef[]; unsupported?: string } {
+	const files: AttachmentRef[] = [];
+	for (const p of message.parts) {
+		const c = p.content;
+		if (!c || c.$case === "text") continue;
+		if (c.$case === "url") {
+			files.push({ url: c.value, filename: p.filename, mediaType: p.mediaType });
+		} else {
+			return { files, unsupported: `unsupported part kind "${c.$case}" (attachments must be file:// url parts)` };
+		}
+	}
+	return { files };
 }
 
 function messageText(message: Message): string {
@@ -112,8 +135,33 @@ export class HostSessionExecutor implements AgentExecutor {
 			});
 			return;
 		}
+		const { files, unsupported } = messageFiles(requestContext.userMessage);
+		if (unsupported) {
+			this.publishFailure(eventBus, taskId, contextId, { kind: "agent_error", detail: unsupported });
+			return;
+		}
+		let content: JobContentPart[] | undefined;
+		if (files.length > 0) {
+			if (!this.opts.materializeAttachments) {
+				this.publishFailure(eventBus, taskId, contextId, {
+					kind: "agent_error",
+					detail: "attachments are not supported by this receiver",
+				});
+				return;
+			}
+			try {
+				const parts = await this.opts.materializeAttachments(files);
+				content = [{ type: "text", text }, ...parts];
+			} catch (err) {
+				this.publishFailure(eventBus, taskId, contextId, {
+					kind: "agent_error",
+					detail: err instanceof Error ? err.message : String(err),
+				});
+				return;
+			}
+		}
 		this.opts.onTaskReceived?.(taskId, contextId, text);
-		const handle = this.engine.submit({ taskId, contextId, text });
+		const handle = this.engine.submit({ taskId, contextId, text, content });
 		const outcome = await handle.done;
 		this.publishOutcome(eventBus, taskId, contextId, outcome);
 	}

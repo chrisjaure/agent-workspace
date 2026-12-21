@@ -62,7 +62,7 @@ Pause after each checkpoint. Do not proceed to the next without confirmation.
 </important>
 
 <important if="the user proposes an idea, experiment, or feature request">
-  Don't immediately build. Help them refine the request before executing. Ensure the intent is clear and an MVP is defined with **vertical slices** as milestones. When it appears to be finalized, get a review from your advisor.
+  Don't immediately build. Help them refine the request before executing. Ensure the intent is clear and an MVP is defined with **vertical slices** as milestones. When it appears to be finalized, get a second opinion: delegate to the `advisor` subagent (`delegate_agent` with name `advisor`) with the draft/question in the task. For changes, redirect command output (for example `git diff > /tmp/advisor.patch`) to a scratch file and pass it via the delegation's `attachments` parameter instead of pasting the output into the task: pasted output sits in your context for every later turn, while the advisor cannot run git itself and receives the file in its prompt. The advisor is budgeted for a brief one-shot verdict and ends with a Coverage section naming what it read and what it did not; if a material item lands in the not-read list, follow up on the same `contextId` with that file attached rather than re-asking from scratch.
 </important>
 
 <important if="you want to get the user's opinion on different options or explain something to them">

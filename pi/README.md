@@ -17,7 +17,6 @@ These packages are declared in `settings.json`:
 - [pi-context-view](https://pi.dev/packages/pi-context-view): Provides excellent visibility into the context used by the agent. Necessary for context engineering.
 - [pi-zentui](https://pi.dev/packages/pi-zentui): Adds more styling knobs to customize the looks without building my own extension. Not required.
 - [pi-blackhole](https://pi.dev/packages/pi-blackhole): Deterministic compaction plus observational memory in one extension.
-- [pi-advisor-flow](https://pi.dev/packages/pi-advisor-flow): Enables the use of a cheaper model as the driver. The agent or I can reach for a stronger model to review a plan or verify an outcome. Still evaluating.
 
 ### Custom Extensions
 

@@ -60,6 +60,7 @@ function agentMessage(taskId: string, contextId: string, parts: Part[]): Message
 
 class StubExecutor implements AgentExecutor {
 	mode: StubMode = "ok";
+	lastParts: Part[] = [];
 	started: Array<{ id: string; text: string; contextId: string }> = [];
 	cancelSeen: string[] = [];
 	terminalPublished: string[] = [];
@@ -96,6 +97,7 @@ class StubExecutor implements AgentExecutor {
 			.map((p) => (p.content?.$case === "text" ? p.content.value : ""))
 			.join("\n");
 		this.started.push({ id: taskId, text, contextId });
+		this.lastParts = requestContext.userMessage.parts;
 		eventBus.publish(
 			AgentEvent.task({
 				id: taskId,
@@ -267,7 +269,7 @@ function resetEnsure() {
 
 delete process.env.AGENT_DEPTH;
 const mod = await import("../pi/extensions/subagents/agent-tools.ts");
-const { delegateViaA2a } = mod;
+const { delegateViaA2a, attachmentRefs } = mod;
 interface ToolDef {
 	name: string;
 	execute: (id: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<{
@@ -490,6 +492,31 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 });
 
 describe("delegateViaA2a client (SDK stub server)", () => {
+	test("attachments travel as file:// url parts, never bytes", async () => {
+		stubExecutor.mode = "ok";
+		const dir = mkdtempSync(path.join(tmpdir(), "attach-client-"));
+		try {
+			const file = path.join(dir, "ctx.patch");
+			writeFileSync(file, "secret diff body");
+			const refs = attachmentRefs([file]);
+			const out = await delegateViaA2a(infoFor(), "review", "ctx-1", undefined, { attachments: refs });
+			assert.equal(out.reply, "stub reply");
+			const urlPart = stubExecutor.lastParts.find((p) => p.content?.$case === "url");
+			assert.ok(urlPart, "a url part reached the executor");
+			assert.equal(urlPart.content?.$case === "url" ? urlPart.content.value : "", refs[0].url);
+			assert.equal(urlPart.filename, "ctx.patch");
+			assert.ok(!JSON.stringify(stubExecutor.lastParts).includes("secret diff body"), "file bytes never cross the wire");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("attachmentRefs rejects missing paths and over-count before any task", async () => {
+		assert.throws(() => attachmentRefs(["/no/such/file.patch"]), /attachment not found/);
+		const many = Array.from({ length: 9 }, (_, i) => `/no/such/${i}.patch`);
+		assert.throws(() => attachmentRefs(many), /too many attachments/);
+	});
+
 	test("round trip returns reply and server contextId", async () => {
 		stubExecutor.mode = "ok";
 		const out = await delegateViaA2a(infoFor(), "ping", "ctx-1");
@@ -507,7 +534,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		if (first.status !== "input_required") return;
 		assert.equal(first.question, "Which color should I use?");
 		assert.equal(first.contextId, "ctx-ask");
-		const resumed = await delegateViaA2a(infoFor(), "blue", "ctx-ask", undefined, first.taskId);
+		const resumed = await delegateViaA2a(infoFor(), "blue", "ctx-ask", undefined, { resumeTaskId: first.taskId });
 		assert.equal(resumed.status, "completed");
 		assert.equal(resumed.taskId, first.taskId, "same A2A task resumed");
 		assert.equal(stubExecutor.started.at(-1)?.id, first.taskId);

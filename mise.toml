@@ -14,3 +14,7 @@ zellij = "0.46.1"
 "aqua:dprint/dprint" = { version = "0.67.1", lazy = true, lazy_bins = ["dprint"] }
 "aqua:asciinema/asciinema" = { version = "3.2.1", lazy = true, lazy_bins = ["asciinema"] }
 "aqua:asciinema/agg" = { version = "1.9.0", lazy = true, lazy_bins = ["agg"] }
+
+[tasks.setup]
+# One-command setup: pinned tools, then Pi extension dependencies (clean install from pi/package-lock.json).
+run = ["mise install", "npm ci --prefix pi"]

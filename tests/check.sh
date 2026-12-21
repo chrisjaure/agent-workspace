@@ -22,7 +22,6 @@ shellcheck \
 
 sh tests/portability.sh
 
-# Agent launcher harness: fake surface/pi/mise on PATH, no real terminal or
-# model. The TS extension tests run through tests/extension-check.sh (they
-# need pi/node_modules, like the existing session-search tests).
-sh tests/agent-launch.sh
+# The TS extension tests (including agent launcher lifecycle) run through
+# tests/extension-check.sh; they need pi/node_modules, like the existing
+# session-search tests.

@@ -1,23 +1,21 @@
 // Agent tool for root (depth-0) agents: delegate_agent. It goes through
-// the workspace launcher (`bench launch`): ensure the target is running,
-// deliver the task over A2A HTTP (async dispatch + getTask polling via
+// the internal subagent launcher: ensure the target is running, deliver
+// the task over A2A HTTP (async dispatch + getTask polling via
 // @a2a-js/sdk), return the reply plus a context handle. Caller abort
 // (Ctrl+C in the root session) or the overall deadline issues a
 // best-effort cancelTask with a fresh signal, so the subagent turn
 // actually stops instead of being orphaned. There is deliberately no
 // mode parameter: every delegation is a context-addressed instance
 // (fresh unless the caller threads a previous contextId). Spawning for
-// human visibility/interjection is `bench launch` itself, not a model
+// human visibility/interjection is the launcher's stacked pane, not a model
 // tool: an endpoint without the instance token is not callable, so a
 // standalone ensure tool would be a dead end for models.
 //
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
-import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
@@ -31,6 +29,7 @@ import {
 	type Task,
 } from "./lib/subagent/client.ts";
 import { deadlineSignal, pollUntil, signalOrDeadline } from "./lib/subagent/async.ts";
+import { ensureSubagent, resolveWorkspaceRoot, LauncherError, type LaunchInfo } from "./lib/subagent/launcher.ts";
 
 type DelegateErrorKind =
 	| "aborted"
@@ -54,17 +53,9 @@ class DelegateError extends Error {
 	}
 }
 
-// Deterministic launcher failures (definition/argument validation in
-// bin/bench-commands/launch): retrying the same launch cannot succeed,
-// so these are not retryable. Patterns mirror the launcher's validation
-// messages; anything else (lock waits, readiness, spawn failures) stays
-// retryable by default.
-const PERMANENT_LAUNCHER_FAILURE =
-	/--mode was removed|--context needs a value|invalid --context|--context is too long|--context <id> is required|unknown option|unexpected argument|invalid agent name|an agent name is required|subagents cannot launch|AGENT_WORKSPACE_DIR is not set|no agent definition at agents\/|does not match filename|has no model|removed mode field|invalid thinking level|invalid max_turns|names unknown skill|declares mcp servers but .* is missing|cannot parse|names unknown MCP server/;
-
-function permanentLauncherFailure(text: string): boolean {
-	return PERMANENT_LAUNCHER_FAILURE.test(text);
-}
+// Launcher failures arrive typed (LauncherError from the launcher
+// module): permanent validation failures are not retryable, transient
+// launch failures (lock waits, readiness, spawn) stay retryable.
 
 function retryableFor(kind: DelegateErrorKind): boolean {
 	return kind === "budget_exceeded" || kind === "timeout" || kind === "empty_reply" || kind === "launcher_error" || kind === "transport_error";
@@ -81,33 +72,8 @@ interface DelegateDetails {
 	endpoint?: string;
 }
 
-interface LaunchInfo {
-	name: string;
-	endpoint: string;
-	context?: string;
-	pane?: number | null;
-	reused?: boolean;
-	token?: string;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-	return typeof value === "string" ? value : undefined;
-}
-
-const execFileAsync = promisify(execFile);
-
-function benchPath(): string {
-	const local = path.join(process.cwd(), "bin", "bench");
-	if (existsSync(local)) return local;
-	return "bench";
-}
-
 function listAgents(): string {
-	const roots = [process.cwd(), process.env.AGENT_WORKSPACE_DIR].filter(Boolean) as string[];
+	const roots = [resolveWorkspaceRoot(), process.cwd(), process.env.AGENT_WORKSPACE_DIR].filter(Boolean) as string[];
 	for (const root of roots) {
 		const dir = path.join(root, "agents");
 		if (!existsSync(dir)) continue;
@@ -130,62 +96,46 @@ function abortError(): Error {
 	return err;
 }
 
-async function ensure(name: string, contextId?: string, signal?: AbortSignal): Promise<LaunchInfo> {
-	const args = ["launch", name];
-	// The context identifies the instance to ensure/resume.
-	if (contextId) args.push("--context", contextId);
-	let stdout: string;
+export interface DelegateDeps {
+	ensureSubagent?: typeof ensureSubagent;
+}
+
+async function ensure(
+	name: string,
+	contextId: string | undefined,
+	signal: AbortSignal | undefined,
+	ensureFn: typeof ensureSubagent = ensureSubagent,
+): Promise<LaunchInfo> {
 	try {
-		({ stdout } = await execFileAsync(benchPath(), args, {
-			timeout: 120_000,
-			cwd: process.cwd(),
-			env: process.env,
-			signal,
-		}));
+		const info = await ensureFn(name, contextId ?? "", { signal });
+		// Validate before trusting: a stale or foreign process must never
+		// silently become this delegation's endpoint.
+		if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(info.endpoint) || info.name !== name) {
+			throw new DelegateError(
+				"launcher_error",
+				`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(info)?.slice(0, 200)}`,
+				false,
+			);
+		}
+		return info;
 	} catch (err) {
-		if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+		if (err instanceof DelegateError) throw err;
+		if (
+			signal?.aborted ||
+			(err instanceof Error && err.name === "AbortError") ||
+			(err instanceof LauncherError && err.kind === "aborted")
+		) {
 			throw new DelegateError("aborted", "delegate_agent aborted (caller cancelled)");
 		}
-		const msg = errMessage(err);
-		// A killed child means the exec timeout fired, with or without
-		// "timed out" text in the message.
-		if ((err as { killed?: unknown } | null)?.killed || /timed out/i.test(msg)) {
-			throw new DelegateError("timeout", msg);
+		if (err instanceof LauncherError) {
+			throw new DelegateError(
+				"launcher_error",
+				`launcher failed for agent '${name}': ${err.message}`,
+				err.permanent ? false : undefined,
+			);
 		}
-		const stderr = asString((err as { stderr?: unknown } | null)?.stderr) ?? "";
-		throw new DelegateError(
-			"launcher_error",
-			`launcher failed for agent '${name}': ${msg}`,
-			permanentLauncherFailure(`${msg}\n${stderr}`) ? false : undefined,
-		);
+		throw new DelegateError("launcher_error", `launcher failed for agent '${name}': ${errMessage(err)}`);
 	}
-	const lines = stdout.trim().split("\n").filter(Boolean);
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(lines[lines.length - 1] ?? "null");
-	} catch {
-		throw new DelegateError("launcher_error", `launcher returned unparseable output for agent '${name}': ${stdout.slice(0, 200)}`, false);
-	}
-	// Validate before trusting: a stale or foreign process answering the
-	// launcher's port scan must never silently become this delegation's
-	// endpoint. Rebuild a typed object from validated fields only.
-	const infoRec = asRecord(parsed);
-	const endpoint = asString(infoRec?.endpoint);
-	if (!endpoint || !/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) {
-		throw new DelegateError("launcher_error", `launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(parsed)?.slice(0, 200)}`, false);
-	}
-	if (infoRec?.name !== name) {
-		throw new DelegateError("launcher_error", `launcher returned agent '${String(infoRec?.name)}' for requested '${name}' (endpoint identity mismatch)`, false);
-	}
-	const info: LaunchInfo = { name, endpoint };
-	const context = asString(infoRec?.context);
-	if (context !== undefined) info.context = context;
-	const pane = infoRec?.pane;
-	if (typeof pane === "number" || pane === null) info.pane = pane;
-	if (typeof infoRec?.reused === "boolean") info.reused = infoRec.reused;
-	const token = asString(infoRec?.token);
-	if (token !== undefined) info.token = token;
-	return info;
 }
 
 // --- A2A delegation client ---
@@ -277,7 +227,8 @@ function terminalFailure(task: Task): DelegateError {
 	return new DelegateError("agent_error", `subagent task ended in state ${String(state)}: ${detail}`);
 }
 
-async function delegateViaA2a(
+/** Delegation client over an ensured endpoint. Exported for tests. */
+export async function delegateViaA2a(
 	info: LaunchInfo,
 	text: string,
 	contextId: string,
@@ -389,7 +340,8 @@ async function delegateViaA2a(
 	}
 }
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
+	const ensureWithDeps = deps.ensureSubagent ?? ensureSubagent;
 	if (process.env.AGENT_DEPTH === "1") return;
 	const catalog = listAgents();
 
@@ -411,7 +363,7 @@ export default function (pi: ExtensionAPI) {
 			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 			let endpoint: string | undefined;
 			try {
-				const info = await ensure(params.name, contextId, signal);
+				const info = await ensure(params.name, contextId, signal, ensureWithDeps);
 				endpoint = info.endpoint;
 				const { reply, contextId: serverContextId } = await delegateViaA2a(
 					info,

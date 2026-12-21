@@ -62,18 +62,17 @@ For contract details and known limitations, see the [agent POC notes](../researc
 
 Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input instead returns `{ "status": "input_required", "question", "contextId", "taskId", "endpoint" }` (not an error): answer `question` by delegating again with that `contextId` and `taskId`, which resumes the same paused task; the `contextId` alone would start a new task in the same conversation. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
 
-| `kind`               | Meaning                                                                                                  | Retryable                            |
-| -------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `budget_exceeded`    | Job hit the definition's `max_turns`                                                                     | Yes: fresh context or a smaller task |
-| `timeout`            | Job or request exceeded its deadline                                                                     | Yes                                  |
-| `empty_reply`        | Subagent settled with no reply text                                                                      | Yes                                  |
-| `launcher_error`     | Transient spawn failure                                                                                  | Yes                                  |
-| `launcher_error`     | Definition invalid / identity mismatch (message says which)                                              | No: fix the definition               |
-| `transport_error`    | Endpoint refused the connection (stale subagent); re-ensuring respawns it                                | Yes                                  |
-| `unauthorized`       | Subagent instance token rejected (HTTP 401)                                                              | No: configuration problem            |
-| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent, or an input-required task carried no question | No                                   |
-| `aborted`            | The root agent was interrupted; the subagent job was cancelled                                           | No (deliberate cancel)               |
-| `agent_error`        | Any other subagent-side failure, including mid-request resets where the job may already have run         | No: retry could duplicate work       |
+| `kind`               | Meaning                                                                                                                 | Retryable                                |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `budget_exceeded`    | Job hit the definition's `max_turns`                                                                                    | Yes: fresh context or a smaller task     |
+| `timeout`            | Job or request exceeded its deadline                                                                                    | Yes                                      |
+| `empty_reply`        | Subagent settled with no reply text                                                                                     | Yes                                      |
+| `launcher_error`     | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
+| `transport_error`    | Endpoint refused the connection (stale subagent); re-ensuring respawns it                                               | Yes                                      |
+| `unauthorized`       | Subagent instance token rejected (HTTP 401)                                                                             | No: configuration problem                |
+| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent, or an input-required task carried no question                | No                                       |
+| `aborted`            | The root agent was interrupted; the subagent job was cancelled                                                          | No (deliberate cancel)                   |
+| `agent_error`        | Any other subagent-side failure, including mid-request resets where the job may already have run                        | No: retry could duplicate work           |
 
 ## Malleability scorecard
 

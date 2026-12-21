@@ -273,6 +273,19 @@ invalid=$(bench_meta_invalid "$fixture" bench-requires)
 [ "$invalid" = "bad\$tool" ] || fail "invalid metadata: $invalid"
 ok "metadata parsing"
 
+# Node commands use // comments: same fields must parse there too.
+fixture=$tmp/fixture-node-command
+{
+    printf '%s\n' '#!/usr/bin/env node'
+    printf '%s\n' '// bench-description: Fixture.'
+    printf '%s\n' '// bench-requires: node zellij'
+    printf '%s\n' 'console.log(1);'
+    printf '%s\n' '// bench-requires: not-in-header'
+} >"$fixture"
+required=$(bench_meta_tools "$fixture" bench-requires)
+[ "$required" = "$(printf 'node\nzellij')" ] || fail "node required metadata: $required"
+ok "node metadata parsing"
+
 # The dispatcher refuses a command whose required tool is missing.
 if out=$(
     env PATH=/usr/bin:/bin WORKSPACE_PROVIDER=path "$repo_root/bin/bench" diff 2>&1
@@ -360,6 +373,16 @@ out=$(
 case $out in
     *'Available commands'*) ;;
     *) fail "help output: $out" ;;
+esac
+# Both comment prefixes must yield descriptions in help output: `#` for
+# shell commands (diff) and `//` for the Node command (agents).
+case $out in
+    *'agents'*'List launched subagent instances'*) ;;
+    *) fail "help missing agents description: $out" ;;
+esac
+case $out in
+    *'diff'*'Review the working-tree diff'*) ;;
+    *) fail "help missing diff description: $out" ;;
 esac
 ok "help runs without mise"
 

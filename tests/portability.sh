@@ -566,4 +566,53 @@ case $out in
 esac
 ok "real mise smoke test"
 
+# Documentation drift: hand-maintained lists must match their primary
+# sources. Each check compares the doc claim with the source itself, not
+# just the source's behavior.
+bench_help=$(env WORKSPACE_PROVIDER=path "$repo_root/bin/bench" --help) ||
+    fail "bench --help failed for the documentation drift check"
+help_names=$(printf '%s\n' "$bench_help" |
+    awk '/^Available commands:/ { f=1; next } f && NF { print $1 }')
+readme_names=$(sed -n 's/^| `bench \([a-z][a-z-]*\).*/\1/p' "$repo_root/README.md")
+for name in $help_names; do
+    case $name in
+        -*) continue ;;
+        *) ;;
+    esac
+    if ! printf '%s\n' "$readme_names" | grep -qx "$name"; then
+        fail "README command table is missing bench command: $name"
+    fi
+done
+for name in $readme_names; do
+    if ! printf '%s\n' "$help_names" | grep -qx "$name"; then
+        fail "README command table lists a command bench --help lacks: $name"
+    fi
+done
+ok "README command table matches bench --help"
+
+packages=$(awk '/"packages"[[:space:]]*:/ { f=1; next } f && /^[[:space:]]*\]/ { f=0 } f' "$repo_root/pi/settings.json" |
+    sed -n 's/.*"npm:\([^"]*\)".*/\1/p')
+# shellcheck disable=SC2013 # package specs are one token per line
+for pkg in $packages; do
+    if ! grep -qF "$pkg" "$repo_root/pi/README.md"; then
+        fail "pi/README.md does not list the settings.json package: $pkg"
+    fi
+done
+ok "pi/README.md packages match settings.json"
+
+for guide in "$repo_root"/docs/guides/*.md; do
+    base=$(basename "$guide")
+    [ "$base" = "README.md" ] && continue
+    if ! grep -qF "./$base" "$repo_root/docs/guides/README.md"; then
+        fail "guides index does not link: $base"
+    fi
+done
+# shellcheck disable=SC2013 # linked filenames are one token per line
+for link in $(sed -n 's/.*](\.\/\([A-Za-z0-9._-]*\.md\)).*/\1/p' "$repo_root/docs/guides/README.md"); do
+    if [ ! -f "$repo_root/docs/guides/$link" ]; then
+        fail "guides index links a missing file: $link"
+    fi
+done
+ok "guides index matches docs/guides files"
+
 printf 'all portability tests passed\n'

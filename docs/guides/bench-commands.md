@@ -40,7 +40,7 @@ When the note is saved, it is an ordinary project file the agent can read.
 
 ## Declare command requirements
 
-Executable commands can declare the commands they need in header comments beside the description comment (`# bench-description:` for shell, `// bench-description:` for Node; both prefixes are recognized, see `bin/bench-commands/agents` for a Node example):
+Executable commands can declare the commands they need in header comments beside the description comment (see above for the per-language syntax; `bin/bench-commands/agents` is a Node example):
 
 ```sh
 #!/bin/sh

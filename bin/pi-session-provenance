@@ -1,0 +1,22 @@
+#!/bin/sh
+# Print the unique Pi-Session trailer values from commits in a range,
+# space-separated on one line (the roll-up an ADR Provenance line cites).
+#
+# Usage: pi-session-provenance [range]
+# Default range: merge-base with origin/main..HEAD, or all of HEAD when
+# origin/main is unavailable. Prints nothing when no commit is stamped.
+set -eu
+
+range=${1:-}
+if [ -z "$range" ]; then
+    if base=$(git merge-base origin/main HEAD 2>/dev/null); then
+        range="$base..HEAD"
+    else
+        range=HEAD
+    fi
+fi
+
+git log --format='%(trailers:key=Pi-Session,valueonly)' "$range" |
+    grep -v '^$' |
+    LC_ALL=C sort -u |
+    paste -sd' ' -

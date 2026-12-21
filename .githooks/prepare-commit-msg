@@ -1,0 +1,27 @@
+#!/bin/sh
+# Stamp commits with the pi session that created them, as a Pi-Session
+# trailer, so decisions can be traced back to the session that made them
+# (rolled up into ADR Provenance lines at ADR drafting time).
+#
+# No-ops outside pi (PI_SESSION_ID unset), on merge commits (branch
+# commits already carry the trailers), and when a trailer is already
+# present (amends). Never blocks a commit.
+set -eu
+
+[ -n "${PI_SESSION_ID:-}" ] || exit 0
+
+case "${2:-}" in
+merge) exit 0 ;;
+esac
+
+msg_file=$1
+[ -s "$msg_file" ] || exit 0
+grep -q '^Pi-Session:' "$msg_file" && exit 0
+
+tmp_file=$(mktemp "${msg_file}.XXXXXX")
+if git interpret-trailers --trailer "Pi-Session=$PI_SESSION_ID" "$msg_file" >"$tmp_file"; then
+    mv "$tmp_file" "$msg_file"
+else
+    rm -f "$tmp_file"
+fi
+exit 0

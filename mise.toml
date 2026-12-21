@@ -17,4 +17,4 @@ zellij = "0.46.1"
 
 [tasks.setup]
 # One-command setup: pinned tools, then Pi extension dependencies (clean install from pi/package-lock.json).
-run = ["mise install", "npm ci --prefix pi"]
+run = ["mise install", "npm ci --prefix pi", "git config core.hooksPath \"$PWD/.githooks\""]

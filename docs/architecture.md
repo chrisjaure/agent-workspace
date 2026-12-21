@@ -12,7 +12,7 @@ This workspace combines a pinned CLI toolchain, Pi agent configuration, workspac
 
 ## Agent delegation
 
-`delegate_agent` (`pi/extensions/agent-tools.ts`) launches subagents through the internal TypeScript launcher and talks A2A to the receiver running in the subagent's pane. Ownership inside `pi/extensions/lib/subagent/`:
+`delegate_agent` (`pi/extensions/subagents/agent-tools.ts`) launches subagents through the internal TypeScript launcher and talks A2A to the receiver running in the subagent's pane. Ownership inside `pi/extensions/subagents/`:
 
 - `job-engine.ts` owns job semantics and is transport-independent: per-context serialization, reply attribution, queue/run deadlines, abort/settle handling, turn budget, and heartbeat touch. It exposes `submit`/`cancel` plus `turn_end`/`agent_settled` seams.
 - `launcher.ts` and `definition.ts` own subagent launch: definition compilation and validation (frontmatter parsed with the `yaml` package, the same parser Pi uses for skill frontmatter), per-context registry and filesystem locks (shared via `registry.ts` with the receiver heartbeat and the `bench agents` node entry), port allocation, stacked-pane spawn through the surface seam, readiness, and lazy idle reaping. `agent-tools.ts` calls `ensureSubagent` and maps typed `LauncherError`s (permanent vs retryable) to delegate errors.

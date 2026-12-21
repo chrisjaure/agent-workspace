@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bench-description: List launched subagent instances (observation only).
 // bench-requires: zellij node
-// Listing logic lives in pi/extensions/lib/subagent/registry.ts (shared
+// Listing logic lives in pi/extensions/subagents/registry.ts (shared
 // with the launcher); this entry only handles argv and printing. It is
 // plain JS because bench command names reject a `.ts` suffix and Node
 // only strips types for `.ts` files (imported libs included).
@@ -10,7 +10,7 @@ import {
 	agentStateDir,
 	listSubagentInstances,
 	listVisiblePanes,
-} from "../../pi/extensions/lib/subagent/registry.ts";
+} from "../../pi/extensions/subagents/registry.ts";
 
 function usage() {
 	console.error("Usage: bench agents [--json]");

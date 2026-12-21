@@ -1,4 +1,4 @@
-// Subagent launcher (lib/subagent/launcher.ts + definition.ts)
+// Subagent launcher (subagents/launcher.ts + definition.ts)
 // against an in-process fake surface: no zellij, no real Pi. The fake
 // surface starts a tiny Agent Card HTTP server on the allocated port
 // when a pane "opens".
@@ -14,11 +14,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { after, describe, test } from "node:test";
-import { compileDefinition, parseDefinition, LauncherError } from "../pi/extensions/lib/subagent/definition.ts";
+import { compileDefinition, parseDefinition, LauncherError } from "../pi/extensions/subagents/definition.ts";
 import {
 	ensureSubagent,
 	type Surface,
-} from "../pi/extensions/lib/subagent/launcher.ts";
+} from "../pi/extensions/subagents/launcher.ts";
 
 const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
@@ -97,8 +97,8 @@ after(async () => {
 function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: Record<string, unknown>) {
 	const root = mkdtempSync(path.join(tmpdir(), "agent-launcher-test-"));
 	mkdirSync(path.join(root, "agents"), { recursive: true });
-	mkdirSync(path.join(root, "pi", "extensions"), { recursive: true });
-	writeFileSync(path.join(root, "pi", "extensions", "agent-receiver.ts"), "// dummy receiver\n");
+	mkdirSync(path.join(root, "pi", "extensions", "subagents"), { recursive: true });
+	writeFileSync(path.join(root, "pi", "extensions", "subagents", "agent-receiver.ts"), "// dummy receiver\n");
 	writeFileSync(path.join(root, "agents", "tester.md"), definitionText);
 	if (mcpConfig !== undefined) {
 		writeFileSync(path.join(root, "pi", "mcp.json"), JSON.stringify(mcpConfig));
@@ -254,7 +254,7 @@ describe("compileDefinition validation", () => {
 			text,
 			workspaceRoot: root,
 			sessionId: "agent-tester-ctx",
-			receiverPath: "/ws/pi/extensions/agent-receiver.ts",
+			receiverPath: "/ws/pi/extensions/subagents/agent-receiver.ts",
 		});
 
 	test("name mismatch is permanent", () => {
@@ -297,7 +297,7 @@ describe("compileDefinition validation", () => {
 		const excludeIdx = compiled.argv.indexOf("--exclude-tools");
 		assert.match(compiled.argv[excludeIdx + 1], /delegate_agent/);
 		assert.equal(compiled.argv.at(-2), "-e");
-		assert.equal(compiled.argv.at(-1), "/ws/pi/extensions/agent-receiver.ts");
+		assert.equal(compiled.argv.at(-1), "/ws/pi/extensions/subagents/agent-receiver.ts");
 		assert.equal(compiled.hash.length, 32);
 	});
 
@@ -562,7 +562,7 @@ function writeFakeSurface(root: string): string {
 }
 
 function writeRunner(root: string): string {
-	const launcherUrl = pathToFileURL(path.join(repoRoot, "pi/extensions/lib/subagent/launcher.ts")).href;
+	const launcherUrl = pathToFileURL(path.join(repoRoot, "pi/extensions/subagents/launcher.ts")).href;
 	const runnerPath = path.join(root, "runner.mjs");
 	writeFileSync(
 		runnerPath,

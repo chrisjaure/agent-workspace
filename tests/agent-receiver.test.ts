@@ -24,7 +24,7 @@ import {
 	TaskState,
 	type Client,
 	type Task,
-} from "../pi/extensions/lib/subagent/client.ts";
+} from "../pi/extensions/subagents/client.ts";
 
 type Handler = (event: unknown, ctx: Ctx) => unknown;
 
@@ -162,7 +162,7 @@ let importCounter = 0;
 async function loadReceiver(env: Record<string, string>) {
 	for (const k of ENV_KEYS) delete process.env[k];
 	Object.assign(process.env, env);
-	const mod = await import(`../pi/extensions/agent-receiver.ts?v=${++importCounter}`);
+	const mod = await import(`../pi/extensions/subagents/agent-receiver.ts?v=${++importCounter}`);
 	return mod.default as (pi: unknown) => void;
 }
 

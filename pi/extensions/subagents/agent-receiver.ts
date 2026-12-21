@@ -1,7 +1,7 @@
 // Agent receiver: serves A2A tasks (@a2a-js/sdk) by injecting them into
 // this host TUI session, so the task, tool calls, and reply are all visible
 // in the agent's own pane. The receiver is layered under
-// pi/extensions/lib/subagent/: job-engine.ts (transport-agnostic job
+// pi/extensions/subagents/: job-engine.ts (transport-agnostic job
 // serialization, reply attribution, deadlines, abort/budget semantics),
 // executor.ts (SDK AgentExecutor adapter over the engine), server.ts
 // (Express transport: Agent Card + bearer auth + JSON-RPC handler), and
@@ -26,9 +26,9 @@ import {
 	HostSessionJobEngine,
 	type HostSession,
 	type SessionEntryLike,
-} from "./lib/subagent/job-engine.ts";
-import { HostSessionExecutor } from "./lib/subagent/executor.ts";
-import { createSubagentApp, DEFAULT_MAX_BODY_BYTES, listenSubagentServer } from "./lib/subagent/server.ts";
+} from "./job-engine.ts";
+import { HostSessionExecutor } from "./executor.ts";
+import { createSubagentApp, DEFAULT_MAX_BODY_BYTES, listenSubagentServer } from "./server.ts";
 
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

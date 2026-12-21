@@ -27,9 +27,9 @@ import {
 	TaskState,
 	type Client,
 	type Task,
-} from "./lib/subagent/client.ts";
-import { deadlineSignal, pollUntil, signalOrDeadline } from "./lib/subagent/async.ts";
-import { ensureSubagent, resolveWorkspaceRoot, LauncherError, type LaunchInfo } from "./lib/subagent/launcher.ts";
+} from "./client.ts";
+import { deadlineSignal, pollUntil, signalOrDeadline } from "./async.ts";
+import { ensureSubagent, resolveWorkspaceRoot, LauncherError, type LaunchInfo } from "./launcher.ts";
 
 type DelegateErrorKind =
 	| "aborted"

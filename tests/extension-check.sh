@@ -46,7 +46,7 @@ for file in $changed; do
 	pi/extensions/*)
 		rest=${file#pi/extensions/}
 		case "$rest" in
-		lib/subagent/launcher.ts | lib/subagent/definition.ts | lib/subagent/registry.ts) add_name agent-launcher ;;
+		subagents/launcher.ts | subagents/definition.ts | subagents/registry.ts) add_name agent-launcher ;;
 		*/*) add_name "${rest%%/*}" ;;
 		*.ts) add_name "${rest%.ts}" ;;
 		esac

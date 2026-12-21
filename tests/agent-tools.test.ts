@@ -9,8 +9,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { after, describe, test } from "node:test";
-import { Role, TaskState, type Message, type Part } from "../pi/extensions/lib/subagent/client.ts";
-import { LauncherError, type LaunchInfo } from "../pi/extensions/lib/subagent/launcher.ts";
+import { Role, TaskState, type Message, type Part } from "../pi/extensions/subagents/client.ts";
+import { LauncherError, type LaunchInfo } from "../pi/extensions/subagents/launcher.ts";
 import {
 	AgentEvent,
 	createSubagentApp,
@@ -18,7 +18,7 @@ import {
 	type AgentExecutor,
 	type ExecutionEventBus,
 	type RequestContext,
-} from "../pi/extensions/lib/subagent/server.ts";
+} from "../pi/extensions/subagents/server.ts";
 
 const TOKEN = "sekret-token-xyz";
 
@@ -227,7 +227,7 @@ function resetEnsure() {
 }
 
 delete process.env.AGENT_DEPTH;
-const mod = await import("../pi/extensions/agent-tools.ts");
+const mod = await import("../pi/extensions/subagents/agent-tools.ts");
 const { delegateViaA2a } = mod;
 interface ToolDef {
 	name: string;
@@ -386,7 +386,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 
 	test("depth cap: AGENT_DEPTH=1 registers no tools", async () => {
 		process.env.AGENT_DEPTH = "1";
-		const depthMod = await import("../pi/extensions/agent-tools.ts?v=depth");
+		const depthMod = await import("../pi/extensions/subagents/agent-tools.ts?v=depth");
 		const depthTools: ToolDef[] = [];
 		depthMod.default({ registerTool: (t: ToolDef) => depthTools.push(t) } as never);
 		delete process.env.AGENT_DEPTH;

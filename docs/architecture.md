@@ -10,6 +10,17 @@ This workspace combines a pinned CLI toolchain, Pi agent configuration, workspac
 - **Zellij configuration** — `zellij/` contains the session configuration, layouts, and project-directory picker. `ZELLIJ_CONFIG_DIR` points Zellij here. See [`zellij/README.md`](../zellij/README.md) for layout details.
 - **Workspace commands**: `bin/` contains repo-level CLI commands. The launcher adds `bin/` to `PATH` for Zellij panes. The `bench` dispatcher runs executable command files from `bin/bench-commands/`, honoring their header requirements; file editing and Git diff review open in floating panes through `workspace-open`, and `bench diff` maps `BENCH_PAGER` to `GIT_PAGER` and otherwise lets Git own pager selection. See [`README.md`](../README.md#commands) for the command reference.
 
+## Agent delegation
+
+`delegate_agent` (`pi/extensions/agent-tools.ts`) launches subagents through `bench launch` and talks A2A to the receiver running in the subagent's pane. Ownership inside `pi/extensions/lib/subagent/`:
+
+- `job-engine.ts` owns job semantics and is transport-independent: per-context serialization, reply attribution, queue/run deadlines, abort/settle handling, turn budget, and heartbeat touch. It exposes `submit`/`cancel` plus `turn_end`/`agent_settled` seams.
+- `executor.ts` adapts the engine to the SDK `AgentExecutor`: publishes task, artifact, and status events; failures carry a structured `data` part (`errorKind`, timeout stage) beside detail text.
+- `server.ts` is the Express app: bearer auth, Agent Card, and the JSON-RPC handler over the in-memory task store.
+- `client.ts` holds SDK client helpers (card fetch, text message building, reply/failure extraction). Dispatch, polling, cancel-on-abort, the overall deadline, and error-kind mapping policy live in `agent-tools.ts`.
+
+Two SDK behaviors shape the client: the `cancelTask` RPC blocks until the task reaches a terminal state (the client races it with a 5s timeout under a fresh signal), and the SDK's generated request types require `tenant`/`metadata` fields. A second transport would replace the executor/server/client adapters and the dispatch policy in `agent-tools.ts`, reusing the job engine and the receiver's host-session wiring.
+
 ## How a session starts
 
 1. Optionally run `mise trust` and `mise install` to use the pinned tool versions; `./agent-workspace` also works without mise if the required commands are on `PATH`.

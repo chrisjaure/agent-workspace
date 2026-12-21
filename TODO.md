@@ -22,3 +22,17 @@ The intent is to control how much effort (tokens, cost, wall-clock) a delegated 
 The core problem is not where in a turn an abort lands, or which unit the budget counts: it is aborting after the agent has done substantial work but before it has returned a reply, so the spend is stranded in the subagent's context and never reaches the caller. Any budget (tokens, wall-clock, or turns) therefore needs a soft threshold well before the hard stop that prompts the agent to stop gathering work and return what it already has as a partial reply; the hard abort is only a backstop if the agent ignores the wrap-up prompt.
 
 Open directions: measure spend in tokens (per-turn usage is visible to the receiver) or wall-clock (the job deadline already exists) rather than rounds; make any budget visible to the agent so it can pace itself; and give the agent a wrap-up opportunity at the soft threshold instead of discarding its work at a hard abort. Stopgap in place: both shipped definitions (`reviewer`, `architect`) set a temporary `max_turns: 40` so effort is bounded by default, marked temporary in each definition. It inherits the stranded-work problem above; removing it waits on the soft-threshold wrap-up mechanism landing. `thinking` remains the only other effort knob.
+
+## 10b3df64-9c47-4953-a74b-5df8754a5937: Replace advisor plugin with a subagent -- 2026-12-20
+
+The advisor plugin has a large configuration surface; the goal is something simpler. First explore how it has actually been used, then decide which features need to be ported to a subagent replacement.
+
+## f266b685-1f3e-4b25-8d93-e2644e459858: Improve test runner/test suite -- 2026-12-20
+
+Motivation: slow and flaky runs; full runs are slow. The TypeScript files need a proper runner. Also add the suite to CI.
+
+## 66a9f309-6826-49e2-b68e-9f3079e243bc: Explore gh aw for a workflows primitive -- 2026-12-20
+
+Experimental. Explore `gh aw` to add another primitive later: workflows. First workflow would be dependency bumps, with the Pi agent engine driving it. More details need exploration, including whether gh aw can drive Pi as its engine. Ref: https://github.github.com/gh-aw/
+
+Research done 2026-12-20: [outcomes](docs/research/gh-aw-research.md), [process and pitfalls](docs/research/gh-aw-research-process.md). Pi is a built-in gh aw engine, but the workspace's `opencode-go/...` models have no sandboxed credential route (compile-verified rejection); a credential route (Copilot, direct API key, or the documented OpenRouter recipe) is the open decision. The process artifact also specifies a researcher subagent (tools, method, effort needs) for the other two research TODOs, blocked on per-definition timeouts / soft wrap-up (TODO `996319e6`).

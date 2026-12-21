@@ -38,7 +38,8 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 - [`pi/`](./pi/README.md) — Pi agent directory, instructions, settings, and extensions.
 - [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
 - `bin/` — workspace CLI tools; see the command reference below.
-- `agent-workspace` — sets the workspace environment and starts the `Agent` layout.
+- `scripts/` — standalone helper tools, each documented by its own `--help`.
+- `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
 
 ## Commands
 

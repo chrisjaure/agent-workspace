@@ -8,11 +8,10 @@ Status: accepted Date: 2026-12-21 (PR #14)
 
 ## Decision
 
-Replace the plugin with `agents/advisor.md`, consulted via `delegate_agent`. The definition is read-only, `max_turns: 4`, with a visible read budget (at most three named or governing files, no tree sweeps), a required Coverage section (Read / Not read or not provided), and a budget guard that delivers a partial verdict instead of aborting. Deliberately dropped: plan/failure/completion/loop gates, Scout and Jev screening, outcome logging, per-call usage display, automatic history reconstruction, the same-model guard, and the fallback model. Continuity, when wanted, is `contextId` reuse; diff context arrives via attachments ([ADR-0003](0003-subagent-attachments.md)). The plugin package, `pi/advisor.json`, its permission allow, and its README line were removed.
+Replace the plugin with `agents/advisor.md`, consulted via `delegate_agent`. The definition is read-only, `max_turns: 4`, with a visible read budget (at most three named or governing files, no tree sweeps), a required Coverage section (Read / Not read or not provided), and a budget guard that delivers a partial verdict instead of aborting. Not carried over: plan/failure/completion/loop gates, Scout and Jev screening, outcome logging, per-call usage display, automatic history reconstruction, the same-model guard, and the fallback model. Continuity, when wanted, is `contextId` reuse; diff context arrives via attachments ([ADR-0003](0003-subagent-attachments.md)). The plugin package, `pi/advisor.json`, its permission allow, and its README line were removed.
 
 ## Alternatives considered
 
-- Keep the plugin and tune its persisted overrides: rejected, the surface stays global-only and mostly unused, and every default keeps shaping calls invisibly.
 - Port the full feature set to tooling around the subagent: rejected, measured use does not justify it; `followUpTo` and `force` were effectively never used, and attachments plus `contextId` reuse cover the two real needs.
 
 ## Consequences

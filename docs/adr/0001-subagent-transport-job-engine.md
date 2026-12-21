@@ -12,7 +12,7 @@ Use the A2A SDK (`@a2a-js/sdk`) behind a transport-independent job engine. `job-
 
 ## Alternatives considered
 
-- Synchronous hand-rolled transport: rejected, cannot meet the Ctrl+C requirement.
+- Synchronous hand-rolled transport: rejected, cannot meet the Ctrl+C requirement. Hardening its Ctrl+C instead (propagating the client AbortSignal and making receiver disconnect-abort reliable) was considered in the 2026-12-20 review and not taken: the pre-registered reversal criteria framed the SDK as keep-with-conditions, and reverting was rejected.
 - Adopt `pi-a2a` wholesale: rejected for now; revisit if a reversal trigger fires.
 
 ## Consequences

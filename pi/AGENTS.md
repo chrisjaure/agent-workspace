@@ -65,10 +65,6 @@ Pause after each checkpoint. Do not proceed to the next without confirmation.
   Don't immediately build. Help them refine the request before executing. Ensure the intent is clear and an MVP is defined with **vertical slices** as milestones. When it appears to be finalized, get a second opinion: delegate to the `advisor` subagent (`delegate_agent` with name `advisor`) with the draft/question in the task. For changes, redirect command output (for example `git diff > /tmp/advisor.patch`) to a scratch file and pass it via the delegation's `attachments` parameter instead of pasting the output into the task: pasted output sits in your context for every later turn, while the advisor cannot run git itself and receives the file in its prompt. The advisor is budgeted for a brief one-shot verdict and ends with a Coverage section naming what it read and what it did not; if a material item lands in the not-read list, follow up on the same `contextId` with that file attached rather than re-asking from scratch.
 </important>
 
-<important if="the user has signalled intent to merge a PR that embodies a significant trade-off">
-  Before the merge, draft the ADR in the PR branch (format and index in `docs/adr/README.md`; lanes, significance test, and the no-ADR line are in `CONTRIBUTING.md` "Architecture decision records"). Do not draft or maintain an ADR while the decision is still churning in checkpoints or discussion; merge intent is the trigger, drafting happens once, against the settled decision.
-</important>
-
 <important if="you want to get the user's opinion on different options or explain something to them">
   Show don't tell. The user really likes to see multi-modal explanations. They will be more likely to understand what you are presenting if you use diagrams, charts, tables, etc., to convey information quickly.
 </important>

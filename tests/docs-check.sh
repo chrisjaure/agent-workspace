@@ -46,7 +46,7 @@ archived='agent-primitive-poc\.md|replace-advisor-exploration\.md|subagent-attac
 stale=$(grep -rnE "$archived" \
     CONTRIBUTING.md TODO.md docs/architecture.md docs/glossary.md \
     docs/guides docs/personas.md docs/philosophy.md docs/malleability-slope.md \
-    pi/AGENTS.md agents 2>/dev/null || true)
+    AGENTS.md pi/AGENTS.md agents 2>/dev/null || true)
 if [ -n "$stale" ]; then
     note_failure "living docs link archived research files (link the research index or an ADR instead): $stale"
 fi

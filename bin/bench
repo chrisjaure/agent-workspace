@@ -37,7 +37,7 @@ valid_command_name() {
 }
 
 command_description() {
-    description=$(sed -n '2{s/^# bench-description: //p; q;}' "$1")
+    description=$(sed -n '2{s|^# bench-description: ||p; s|^// bench-description: ||p; q;}' "$1")
     if [ -z "$description" ]; then
         description='No description provided.'
     fi

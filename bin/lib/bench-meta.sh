@@ -3,7 +3,9 @@
 #
 # A command's header is the run of comment and blank lines after the shebang.
 # It ends at the first line of code. Leading whitespace before a comment is
-# allowed. Recognized fields:
+# allowed. Both shell (`#`) and Node (`//`) comment prefixes are recognized,
+# so extensionless Node commands (for example `bench agents`, which cannot
+# use `#` comments) declare the same fields. Recognized fields:
 #
 #   # bench-requires: git zellij
 #   # bench-requires-optional: less fzf
@@ -20,10 +22,11 @@ _bench_meta_field() {
     awk -v field="$_bench_field" -v mode="$_bench_mode" '
         NR == 1 { next }
         /^[[:space:]]*$/ { next }
-        /^[[:space:]]*#/ {
+        /^[[:space:]]*(#|\/\/)/ {
             line = $0
             sub(/^[[:space:]]+/, "", line)
-            prefix = "# " field ":"
+            sub(/^(#|\/\/) /, "", line)
+            prefix = field ":"
             if (index(line, prefix) == 1) {
                 count = split(substr(line, length(prefix) + 1), parts, /[[:space:]]+/)
                 for (i = 1; i <= count; i++) {

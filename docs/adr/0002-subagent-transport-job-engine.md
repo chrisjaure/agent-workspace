@@ -17,6 +17,6 @@ Use the A2A SDK (`@a2a-js/sdk`) behind a transport-independent job engine. `job-
 
 ## Consequences
 
-- Delegation is async-internal only: the root turn stays occupied until the reply lands. Parallelism works only via concurrent calls at distinct contexts. Recorded as a known limitation in the [creating-agents guide](../guides/creating-agents.md#known-limitations).
+- Delegation is async-internal only: the root turn stays occupied until the reply lands (recorded as a known limitation in the [creating-agents guide](../guides/creating-agents.md#known-limitations)).
 - Reversal triggers (dogfooding tripwires): Ctrl+C producing no terminal task within 5s or the subagent acting after cancel; replies crossing task/context identity; required behavior needing SDK patches or SDK types leaking inward; an independent stock A2A implementation failing async dispatch/poll/cancel; startup/RSS/CPU regressing past budget. Response is an engine fix or a transport swap behind the engine, not a revert to the sync design.
-- A second transport would replace only the executor/server/client adapters and the dispatch policy in `agent-tools.ts`, reusing the job engine and receiver host-session wiring.
+- A second transport stays behind the engine boundary specified in [architecture](../architecture.md#agent-delegation).

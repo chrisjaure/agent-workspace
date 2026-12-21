@@ -112,6 +112,6 @@ Two lanes:
 - **Direct to `main`**: small changes with no significant trade-off. Commit message only, existing checks apply. If a trade-off emerges before pushing, escalate to the PR lane (commits are local, so this costs nothing); never downgrade a PR to direct to dodge the ADR question.
 - **PR branch**: everything else. At merge intent, answer the ADR question from the PR's Decisions section: either draft the ADR, or state one line, `No ADR: <reason>`. The PR description's Decisions section is where the question is answered either way.
 
-Cardinality is per separable decision, not per PR: one PR may record several ADRs (PR #14 records ADR-0006 and ADR-0007, two decisions with different scopes), and one ADR may span several PRs, dated by the merge that completed it.
+Cardinality is per separable decision, not per PR: one PR may record several ADRs when it carries several decisions with different scopes, and one ADR may span several PRs, dated by the merge that completed it.
 
 Retroactive ADRs (recording already-merged decisions) cite the merging PR and carry its merge date. Accepted limitations of a shipped mechanism are not ADRs: they live in the owning guide's known-limitations list and are pruned when fixed. Findings and measurements with no binding decision graduate to git history via the [research index](docs/research/README.md), not to an ADR.

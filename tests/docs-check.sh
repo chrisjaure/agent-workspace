@@ -4,7 +4,8 @@
 #   Context/Decision/Alternatives/Consequences headings, and the
 #   docs/adr/README.md index lists it (and nothing else).
 # - Research links: no living doc links to archived research files
-#   (they survive only as history-blob links in docs/research/README.md).
+#   (they survive only as history-blob links in docs/research/README.md),
+#   and every active research file is linked from the research index.
 set -eu
 
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
@@ -50,6 +51,17 @@ stale=$(grep -rnE "$archived" \
 if [ -n "$stale" ]; then
     note_failure "living docs link archived research files (link the research index or an ADR instead): $stale"
 fi
+
+# Every active (not archived) research file must be reachable from the
+# research index, so the index stays a complete landing page.
+for research in docs/research/*.md; do
+    [ -e "$research" ] || continue
+    base=$(basename "$research")
+    [ "$base" = "README.md" ] && continue
+    if ! grep -q "$base" docs/research/README.md; then
+        note_failure "$base is not linked from docs/research/README.md"
+    fi
+done
 
 if [ "$failures" -gt 0 ]; then
     printf 'docs-check: %s failure(s)\n' "$failures" >&2

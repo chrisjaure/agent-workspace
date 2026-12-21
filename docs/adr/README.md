@@ -2,7 +2,7 @@
 
 Permanent records of significant decisions: the ones a future change could plausibly re-litigate, or whose constraints bound future work. ADRs are immutable once merged; a superseding ADR replaces one, the old file is never rewritten except to mark it superseded.
 
-When an ADR is created, and which changes take the PR lane, is defined in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#architecture-decision-records). In short: a decision is made when its PR merges, so the ADR is drafted in the PR branch only once merge is intended, and lands accepted with that merge.
+When an ADR is created, and which changes take the PR lane, is defined in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#architecture-decision-records).
 
 Numbers are chronological by decision date.
 

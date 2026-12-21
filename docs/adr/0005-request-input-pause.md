@@ -22,4 +22,4 @@ Root-to-subagent communication was initiation-one-way: a subagent could only ret
 
 - One extra turn per question; the paused task survives idle reap because the pause lives in task state, not a parked process.
 - Callers must thread `taskId` to answer a question; `contextId`-only replies start a new task.
-- Accepted limitations are recorded in the [creating-agents guide](../guides/creating-agents.md#known-limitations) (no mid-turn parked asks).
+- Accepted limitations are recorded in the [creating-agents guide](../guides/creating-agents.md#known-limitations).

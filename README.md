@@ -38,7 +38,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 - [`pi/`](./pi/README.md) — Pi agent directory, instructions, settings, and extensions.
 - [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
 - `bin/` — workspace CLI tools; see the command reference below.
-- `scripts/` — standalone helper tools (`session-clean`, `demo-record`); see [Scripts](#scripts) below.
+- `scripts/` — standalone helper tools, each documented by its own `--help`.
 - `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
 
 ## Commands
@@ -55,11 +55,6 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line description comment on the second line (after the shebang) so the picker and help output can explain the command: `# bench-description: ...` for shell commands, `// bench-description: ...` for Node commands. The dispatcher passes arguments, standard streams, and exit status through.
 
 See the [Git tools guide](./docs/guides/git-tools.md) for pager configuration and Delta theme details.
-
-## Scripts
-
-- `scripts/session-clean` — clean a Pi session export for sharing; contract in `scripts/session-clean --help`, examples in [`sessions/`](./sessions/).
-- `scripts/demo-record` — record a demo session as a GIF; see [`docs/demos/`](./docs/demos/README.md).
 
 ## Customize
 

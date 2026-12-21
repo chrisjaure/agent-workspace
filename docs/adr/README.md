@@ -4,17 +4,7 @@ Permanent records of significant decisions: the ones a future change could plaus
 
 When an ADR is created, and which changes take the PR lane, is defined in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#architecture-decision-records).
 
-Numbers are chronological by decision date.
-
-## Index
-
-- [0001. Portability: explicit tool provider, one root resolver, surface as its own primitive](0001-portability-model.md)
-- [0002. Subagent transport behind a transport-independent job engine](0002-subagent-transport-job-engine.md)
-- [0003. Agent primitive shape: caller-launched, context-addressed, definitions at workspace root](0003-agent-primitive-shape.md)
-- [0004. Documentation: one canonical home per fact, lists pinned by drift checks](0004-documentation-single-source.md)
-- [0005. Subagent questions pause at turn end and resume by taskId](0005-request-input-pause.md)
-- [0006. Replace the advisor plugin with an advisor subagent](0006-replace-advisor-plugin.md)
-- [0007. Attachments by receiver-reads-by-path](0007-subagent-attachments.md)
+Numbers are chronological by decision date. There is deliberately no index here: the directory listing already indexes the files in this tree, unlike the [research index](../research/README.md), whose entries are deleted files no listing can show.
 
 ## Template
 

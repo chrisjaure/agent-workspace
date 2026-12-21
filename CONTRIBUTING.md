@@ -48,7 +48,7 @@ Run the workspace checks before opening a pull request:
 sh tests/check.sh
 ```
 
-`tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`) and the docs check (`tests/docs-check.sh`: ADR form/index integrity and research-link hygiene). Run the suite alone while iterating.
+`tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`) and the docs check (`tests/docs-check.sh`: ADR form integrity and research-link hygiene). Run the suite alone while iterating.
 
 `tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs `pi/node_modules`, i.e. `npm ci --prefix pi`):
 

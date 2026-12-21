@@ -414,6 +414,22 @@ export async function ensureSubagent(
 	const compiled = compileDefinition({ agentName: name, text: definitionText, workspaceRoot, sessionId });
 	const defHash = compiled.hash;
 
+	// The pane discovers its receiver (and tools) from the agent dir, and
+	// the workspace pi/ is the agent home regardless of the caller's cwd or
+	// exported PI_CODING_AGENT_DIR (docs/architecture.md). When the workspace
+	// has a pi/ directory, panes must use it: inheriting a foreign agent dir
+	// would silently serve another checkout's receiver and permission
+	// policy. Credentials live in that directory's auth.json, so a workspace
+	// pi/ without one cannot run a pane at all; fail clearly instead of
+	// falling back. Workspaces without pi/ keep the inherited agent dir.
+	const workspacePiDir = path.join(workspaceRoot, "pi");
+	const effectiveAgentDir = existsSync(workspacePiDir) ? workspacePiDir : "";
+	if (effectiveAgentDir && !existsSync(path.join(workspacePiDir, "auth.json"))) {
+		throw permanentError(
+			`launch: ${workspacePiDir} has no auth.json; subagent panes use the workspace agent dir and need credentials there (run pi /login with PI_CODING_AGENT_DIR=${workspacePiDir}, or link/copy auth.json into it)`,
+		);
+	}
+
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
 	const registryFile = path.join(stateDir, `${name}--${contextId}${REGISTRY_SUFFIX}`);
@@ -436,11 +452,19 @@ export async function ensureSubagent(
 		token: reg.token ?? "",
 	});
 
+	// A registry is stale when the definition changed or the pane was
+	// launched under a different effective agent dir (including pre-fix
+	// registries with no agentDir recorded): reuse would keep serving
+	// under the old environment.
+	const registryStale = (reg: Partial<Registry>) =>
+		reg.defHash !== defHash || (reg.agentDir ?? "") !== effectiveAgentDir;
+
 	const tryReuse = async (checkHash: boolean): Promise<LaunchInfo | undefined> => {
 		const reg = readRegistry(registryFile);
 		const port = reg.port;
 		if (!port) return undefined;
 		if (checkHash && reg.defHash !== defHash) return undefined;
+		if ((reg.agentDir ?? "") !== effectiveAgentDir) return undefined;
 		if (!(await cardMatches(port, name, signal))) return undefined;
 		if (!(await surface.paneExists(reg.paneId ?? ""))) return undefined;
 		return infoFromRegistry(reg, true);
@@ -460,7 +484,7 @@ export async function ensureSubagent(
 	// here and the lock loop below serializes the respawn (closing the
 	// pane under the lock).
 	if (!existsSync(lockDir) && existsSync(registryFile)) {
-		if (readRegistry(registryFile).defHash !== defHash) {
+		if (registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
 		}
 	}
@@ -493,7 +517,7 @@ export async function ensureSubagent(
 
 	try {
 		// Definition-change and reuse re-checks under the lock.
-		if (existsSync(registryFile) && readRegistry(registryFile).defHash !== defHash) {
+		if (existsSync(registryFile) && registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
 		}
 		const underLockReuse = await tryReuse(true);
@@ -544,6 +568,7 @@ export async function ensureSubagent(
 				label: paneLabel,
 				token: agentToken,
 				defHash,
+				agentDir: effectiveAgentDir,
 			});
 		} finally {
 			allocLock.release();
@@ -560,17 +585,7 @@ export async function ensureSubagent(
 			AGENT_TOKEN: agentToken,
 			AGENT_MAX_TURNS: compiled.definition.maxTurns || "0",
 		};
-		// The pane discovers its receiver (and tools) from the agent dir, so
-		// point it at this workspace's pi/ rather than inheriting whatever
-		// agent dir the launching shell/zellij session exported, which may
-		// belong to a different checkout and would serve a foreign receiver.
-		// Only when the workspace pi/ carries credentials: without auth.json
-		// there the pane has no provider keys and cannot run at all, so it
-		// keeps the inherited agent dir as the lesser evil.
-		const workspacePiDir = path.join(workspaceRoot, "pi");
-		if (existsSync(path.join(workspacePiDir, "auth.json"))) {
-			paneEnv.PI_CODING_AGENT_DIR = workspacePiDir;
-		}
+		if (effectiveAgentDir) paneEnv.PI_CODING_AGENT_DIR = effectiveAgentDir;
 		const paneId = await surface.openStacked(paneLabel, process.cwd(), paneEnv, compiled.argv);
 
 		// Persist the pane id before the readiness wait: if this
@@ -584,6 +599,7 @@ export async function ensureSubagent(
 			label: paneLabel,
 			token: agentToken,
 			defHash,
+			agentDir: effectiveAgentDir,
 		});
 
 		let ready = false;
@@ -614,6 +630,7 @@ export async function ensureSubagent(
 			label: paneLabel,
 			token: agentToken,
 			defHash,
+			agentDir: effectiveAgentDir,
 		});
 		return {
 			name,

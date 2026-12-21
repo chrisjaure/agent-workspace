@@ -22,6 +22,8 @@ export interface Registry {
 	label: string;
 	token: string;
 	defHash: string;
+	/** Effective pane agent dir at launch ("" when inherited). Absent in pre-fix registries, which reuse must treat as stale. */
+	agentDir?: string;
 }
 
 export function agentStateDir(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -52,7 +54,8 @@ function isValidRegistry(value: unknown): value is Registry {
 		typeof r.token === "string" &&
 		r.token.length > 0 &&
 		typeof r.defHash === "string" &&
-		r.defHash.length > 0
+		r.defHash.length > 0 &&
+		(r.agentDir === undefined || typeof r.agentDir === "string")
 	);
 }
 

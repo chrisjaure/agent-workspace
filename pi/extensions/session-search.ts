@@ -9,13 +9,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import {
-	createMatcher,
-	resolveSessionDirs,
-	searchSessions,
-	type Matcher,
-	type SessionDirs,
-} from "./session-search/core.ts";
+import { createMatcher, resolveSessionDirs, searchSessions } from './session-search/core.ts';
+import type { Matcher, SessionDirs } from './session-search/core.ts';
 
 const INDEX_FILENAME = "session-search.sqlite";
 
@@ -63,7 +58,7 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 				const { SessionIndexStore } = await import("./session-search/sqlite-index.ts");
 				const store = SessionIndexStore.open(path.join(dirs.sessionsRoot, INDEX_FILENAME));
 				try {
-					if (signal?.aborted) throw new Error("aborted");
+					if (signal?.aborted) {throw new Error("aborted");}
 					store.ensureFresh(dirs.sessionsRoot, { excludePath: currentSessionFile });
 					const outcome = store.searchStructured({
 						query,
@@ -96,11 +91,11 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 				} finally {
 					store.close();
 				}
-			} catch (err) {
+			} catch (error) {
 				// Fall through to raw text search. The result text stays a plain
 				// label, but the cause is kept in details so a recurring index
 				// failure is diagnosable instead of silently invisible.
-				fallbackReason = err instanceof Error ? err.message : String(err);
+				fallbackReason = error instanceof Error ? error.message : String(error);
 			}
 
 			let matcher: Matcher;
@@ -144,7 +139,9 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 	});
 }
 
-function textResult(text: string, details: Record<string, unknown>) {
+const MIN_PHRASE_QUERY_LENGTH = 3;
+
+function textResult<T extends object>(text: string, details: T) {
 	return { content: [{ type: "text" as const, text }], details };
 }
 
@@ -155,7 +152,7 @@ function scopeLabel(scope?: string): string {
 /** Raw fallback semantics: exact substring of the query, quotes stripped if quoted. */
 function unquote(query: string): string {
 	const trimmed = query.trim();
-	if (trimmed.length >= 3 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+	if (trimmed.length >= MIN_PHRASE_QUERY_LENGTH && trimmed.startsWith('"') && trimmed.endsWith('"')) {
 		return trimmed.slice(1, -1);
 	}
 	return trimmed || query;

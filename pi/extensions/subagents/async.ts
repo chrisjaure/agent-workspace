@@ -37,16 +37,19 @@ export function signalOrDeadline(
 /** Abortable sleep: resolves early (does not reject) when the signal fires. */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
-		if (signal?.aborted) return resolve();
-		const onAbort = () => {
-			clearTimeout(timer);
+		if (signal?.aborted) {
 			resolve();
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		signal?.addEventListener("abort", onAbort, { once: true });
+		} else {
+			const onAbort = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+			const timer = setTimeout(() => {
+				signal?.removeEventListener("abort", onAbort);
+				resolve();
+			}, ms);
+			signal?.addEventListener("abort", onAbort, { once: true });
+		}
 	});
 }
 
@@ -78,10 +81,10 @@ export async function pollUntil<T>(options: PollOptions<T>): Promise<PollOutcome
 	const now = options.now ?? (() => performance.now());
 	let state = options.initial;
 	while (!options.isDone(state)) {
-		if (options.signal?.aborted) return { kind: "aborted", state };
-		if (now() >= options.deadlineAt) return { kind: "deadline", state };
+		if (options.signal?.aborted) {return { kind: "aborted", state };}
+		if (now() >= options.deadlineAt) {return { kind: "deadline", state };}
 		await sleep(options.intervalMs, options.signal);
-		if (options.signal?.aborted || now() >= options.deadlineAt) continue;
+		if (options.signal?.aborted || now() >= options.deadlineAt) {continue;}
 		state = await options.fetchState();
 	}
 	return { kind: "done", state };

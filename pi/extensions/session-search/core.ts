@@ -38,7 +38,7 @@ export interface Matcher {
 }
 
 export function createMatcher(mode: MatchMode, query: string): Matcher {
-	if (!query.trim()) throw new Error("query must not be empty");
+	if (!query.trim()) {throw new Error("query must not be empty");}
 	if (mode === "regex") {
 		// Throws on invalid patterns; callers turn this into a tool error.
 		const re = new RegExp(query, "i");
@@ -69,33 +69,38 @@ export function createMatcher(mode: MatchMode, query: string): Matcher {
 	};
 }
 
+function isTextBlock(block: unknown): block is { type: "text"; text: string } {
+	return (
+		typeof block === "object" && block !== null && "type" in block && block.type === "text" &&
+		"text" in block && typeof block.text === "string"
+	);
+}
+
 /** Text of a user/assistant message entry, or null for anything else. */
 export function extractMessageText(message: unknown): string | null {
-	if (!message || typeof message !== "object") return null;
+	if (!message || typeof message !== "object") {return null;}
 	const m = message as { role?: unknown; content?: unknown };
-	if (m.role !== "user" && m.role !== "assistant") return null;
-	if (typeof m.content === "string") return m.content;
+	if (m.role !== "user" && m.role !== "assistant") {return null;}
+	if (typeof m.content === "string") {return m.content;}
 	if (Array.isArray(m.content)) {
-		const parts: string[] = [];
+		const parts: Array<string> = [];
 		for (const block of m.content) {
-			if (
-				block &&
-				typeof block === "object" &&
-				(block as { type?: unknown }).type === "text" &&
-				typeof (block as { text?: unknown }).text === "string"
-			) {
-				parts.push((block as { text: string }).text);
-			}
+			if (isTextBlock(block)) {parts.push(block.text);}
 		}
 		return parts.length > 0 ? parts.join("\n") : null;
 	}
 	return null;
 }
 
-export function makeSnippet(text: string, index: number, matchLength: number, radius = 160): string {
+const DEFAULT_SNIPPET_RADIUS = 160;
+const DEFAULT_SEARCH_LIMIT = 20;
+const MAX_SEARCH_LIMIT = 50;
+const DEFAULT_MAX_TOTAL_CHARS = 12_000;
+
+export function makeSnippet(text: string, index: number, matchLength: number, radius = DEFAULT_SNIPPET_RADIUS): string {
 	const start = Math.max(0, index - radius);
 	const end = Math.min(text.length, index + Math.max(matchLength, 1) + radius);
-	const slice = text.slice(start, end).replace(/\s+/g, " ").trim();
+	const slice = text.slice(start, end).replaceAll(/\s+/g, " ").trim();
 	const prefix = start > 0 ? "..." : "";
 	const suffix = end < text.length ? "..." : "";
 	return `${prefix}${slice}${suffix}`;
@@ -109,7 +114,7 @@ export function makeSnippet(text: string, index: number, matchLength: number, ra
  * directory from the session file itself).
  */
 export function encodeProjectDirName(cwd: string): string {
-	const stripped = cwd.replace(/^[/\\]+/, "").replace(/[/\\:]/g, "-");
+	const stripped = cwd.replace(/^[/\\]+/, "").replaceAll(/[/\\:]/g, "-");
 	return `--${stripped}--`;
 }
 
@@ -166,30 +171,55 @@ export interface StructuredRecord {
 	relevance: string | null;
 	timestamp: string | null;
 	/** Observation: sourceEntryIds. Reflection: supportingObservationIds. */
-	linkedIds: string[];
-	supersedes: string[];
+	linkedIds: Array<string>;
+	supersedes: Array<string>;
 	origin: StructuredOrigin;
 	/** Id of the session entry this record was extracted from. */
 	entryId: string;
 }
 
 export interface StructuredExtraction {
-	records: StructuredRecord[];
-	droppedIds: string[];
+	records: Array<StructuredRecord>;
+	droppedIds: Array<string>;
 }
 
 const RELEVANCE_VALUES = new Set(["low", "medium", "high", "critical"]);
 
-function isRecordValue(v: unknown): v is Record<string, unknown> {
-	return typeof v === "object" && v !== null && !Array.isArray(v);
+type JsonValue = string | number | boolean | null | Array<JsonValue> | JsonObject;
+
+interface JsonObject {
+	[key: string]: JsonValue;
+}
+
+function isJsonValue(value: unknown, seen: Set<object> = new Set()): value is JsonValue {
+	if (value === null) {return true;}
+	switch (typeof value) {
+		case "string":
+		case "number":
+		case "boolean": {return true;}
+		case "object": {
+			if (seen.has(value)) {return false;}
+			seen.add(value);
+			const ok = Array.isArray(value)
+				? value.every((item) => isJsonValue(item, seen))
+				: Object.values(value).every((item) => isJsonValue(item, seen));
+			seen.delete(value);
+			return ok;
+		}
+		default: {return false;}
+	}
+}
+
+function isRecordValue(v: unknown): v is JsonObject {
+	return typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((item) => isJsonValue(item));
 }
 
 function nonEmptyString(v: unknown): string | null {
 	return typeof v === "string" && v.trim().length > 0 ? v : null;
 }
 
-function stringArray(v: unknown): string[] {
-	if (!Array.isArray(v)) return [];
+function stringArray(v: unknown): Array<string> {
+	if (!Array.isArray(v)) {return [];}
 	return v.filter((x): x is string => typeof x === "string");
 }
 
@@ -198,10 +228,10 @@ function normalizeRelevance(v: unknown): string | null {
 }
 
 function parseObservation(raw: unknown, origin: StructuredOrigin, entryId: string, entryTs: string | null): StructuredRecord | null {
-	if (!isRecordValue(raw)) return null;
+	if (!isRecordValue(raw)) {return null;}
 	const memoryId = nonEmptyString(raw.id);
 	const content = nonEmptyString(raw.content);
-	if (!memoryId || !content) return null;
+	if (!memoryId || !content) {return null;}
 	return {
 		memoryId,
 		kind: "observation",
@@ -216,10 +246,10 @@ function parseObservation(raw: unknown, origin: StructuredOrigin, entryId: strin
 }
 
 function parseReflection(raw: unknown, origin: StructuredOrigin, entryId: string, entryTs: string | null): StructuredRecord | null {
-	if (!isRecordValue(raw)) return null;
+	if (!isRecordValue(raw)) {return null;}
 	const memoryId = nonEmptyString(raw.id);
 	const content = nonEmptyString(raw.content);
-	if (!memoryId || !content) return null;
+	if (!memoryId || !content) {return null;}
 	return {
 		memoryId,
 		kind: "reflection",
@@ -239,36 +269,36 @@ function recordsFromMemoryLists(
 	origin: StructuredOrigin,
 	entryId: string,
 	entryTs: string | null,
-): StructuredRecord[] {
-	const out: StructuredRecord[] = [];
+): Array<StructuredRecord> {
+	const out: Array<StructuredRecord> = [];
 	if (Array.isArray(observations)) {
 		for (const o of observations) {
 			const r = parseObservation(o, origin, entryId, entryTs);
-			if (r) out.push(r);
+			if (r) {out.push(r);}
 		}
 	}
 	if (Array.isArray(reflections)) {
 		for (const r of reflections) {
 			const parsed = parseReflection(r, origin, entryId, entryTs);
-			if (parsed) out.push(parsed);
+			if (parsed) {out.push(parsed);}
 		}
 	}
 	return out;
 }
 
 /** om.folded MemoryDetails at details itself or nested one level (blackhole unwrap). */
-function memoryDetailsOf(details: unknown): Record<string, unknown> | null {
-	if (!isRecordValue(details)) return null;
-	if (details.type === "om.folded") return details;
+function memoryDetailsOf(details: unknown): JsonObject | null {
+	if (!isRecordValue(details)) {return null;}
+	if (details.type === "om.folded") {return details;}
 	const nested = details["om.folded"];
-	if (isRecordValue(nested) && nested.type === "om.folded") return nested;
+	if (isRecordValue(nested) && nested.type === "om.folded") {return nested;}
 	return null;
 }
 
 /** Structured records carried by one session entry; empty for ordinary messages. */
 export function extractStructuredRecords(entry: unknown): StructuredExtraction {
 	const empty: StructuredExtraction = { records: [], droppedIds: [] };
-	if (!isRecordValue(entry)) return empty;
+	if (!isRecordValue(entry)) {return empty;}
 	const entryId = typeof entry.id === "string" ? entry.id : "";
 	const entryTs = nonEmptyString(entry.timestamp);
 	const data = isRecordValue(entry.data) ? entry.data : {};
@@ -303,7 +333,7 @@ export function extractStructuredRecords(entry: unknown): StructuredExtraction {
 			const trail = nonEmptyString(entry.details.trailingSummary);
 			content = [seg, trail].filter(Boolean).join("\n") || null;
 		}
-		if (!content) return empty;
+		if (!content) {return empty;}
 		return {
 			records: [{
 				memoryId: entryId,
@@ -343,27 +373,28 @@ export interface SearchOptions {
 }
 
 export interface SearchOutcome {
-	hits: SearchHit[];
+	hits: Array<SearchHit>;
 	filesSearched: number;
 	truncated: boolean;
 }
 
-async function listSessionFiles(dirs: SessionDirs, scope: SearchScope): Promise<string[]> {
-	const collect = async (dir: string): Promise<string[]> => {
-		let names: string[];
-		try {
-			names = await readdir(dir);
-		} catch {
-			return [];
-		}
-		return names
-			.filter((n) => n.endsWith(".jsonl"))
-			.map((n) => path.join(dir, n));
-	};
-	let files: string[];
+async function collectSessionFiles(dir: string): Promise<Array<string>> {
+	let names: Array<string>;
+	try {
+		names = await readdir(dir);
+	} catch {
+		return [];
+	}
+	return names
+		.filter((n) => n.endsWith(".jsonl"))
+		.map((n) => path.join(dir, n));
+}
+
+async function listSessionFiles(dirs: SessionDirs, scope: SearchScope): Promise<Array<string>> {
+	let files: Array<string>;
 	if (scope === "all") {
 		files = [];
-		let projects: string[];
+		let projects: Array<string>;
 		try {
 			projects = await readdir(dirs.sessionsRoot, { withFileTypes: true }).then((es) =>
 				es.filter((e) => e.isDirectory()).map((e) => path.join(dirs.sessionsRoot, e.name)),
@@ -371,9 +402,9 @@ async function listSessionFiles(dirs: SessionDirs, scope: SearchScope): Promise<
 		} catch {
 			projects = [];
 		}
-		for (const p of projects) files.push(...(await collect(p)));
+		for (const p of projects) {files.push(...(await collectSessionFiles(p)));}
 	} else {
-		files = await collect(dirs.projectDir);
+		files = await collectSessionFiles(dirs.projectDir);
 	}
 	// Filenames are timestamp-prefixed, so descending order is newest first.
 	return files.sort((a, b) => path.basename(b).localeCompare(path.basename(a)));
@@ -385,18 +416,18 @@ export async function searchSessions(opts: SearchOptions, dirs?: SessionDirs): P
 		projectDir: opts.projectDir,
 	};
 	const scope = opts.scope ?? "project";
-	const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
-	const maxTotalChars = opts.maxTotalChars ?? 12_000;
+	const limit = Math.min(Math.max(opts.limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT);
+	const maxTotalChars = opts.maxTotalChars ?? DEFAULT_MAX_TOTAL_CHARS;
 	const current = opts.currentSessionFile ? path.resolve(opts.currentSessionFile) : null;
 
 	const files = await listSessionFiles(resolvedDirs, scope);
-	const hits: SearchHit[] = [];
+	const hits: Array<SearchHit> = [];
 	let filesSearched = 0;
 	let totalChars = 0;
 	let truncated = false;
 
 	outer: for (const file of files) {
-		if (current && !opts.includeCurrent && path.resolve(file) === current) continue;
+		if (current && !opts.includeCurrent && path.resolve(file) === current) {continue;}
 		if (opts.signal?.aborted) {
 			truncated = true;
 			break;
@@ -407,25 +438,23 @@ export async function searchSessions(opts: SearchOptions, dirs?: SessionDirs): P
 			crlfDelay: Infinity,
 		});
 		for await (const line of rl) {
-			if (!opts.matcher.testRaw(line)) continue;
+			if (!opts.matcher.testRaw(line)) {continue;}
 			let entry: unknown;
 			try {
 				entry = JSON.parse(line);
 			} catch {
 				continue;
 			}
-			const e = entry as {
-				type?: unknown;
-				id?: unknown;
-				timestamp?: unknown;
-				message?: unknown;
-			};
-			if (e.type !== "message") continue;
-			const text = extractMessageText(e.message);
-			if (!text) continue;
+			if (typeof entry !== "object" || entry === null || !("type" in entry) || entry.type !== "message") {continue;}
+			const message: unknown = "message" in entry ? entry.message : undefined;
+			const text = extractMessageText(message);
+			if (!text) {continue;}
 			const index = opts.matcher.find(text);
-			if (index < 0) continue;
-			const role = (e.message as { role: string }).role;
+			if (index < 0) {continue;}
+			const role =
+				typeof message === "object" && message !== null && "role" in message && typeof message.role === "string"
+					? message.role
+					: "";
 			const snippet = makeSnippet(
 				text,
 				index,
@@ -433,8 +462,8 @@ export async function searchSessions(opts: SearchOptions, dirs?: SessionDirs): P
 			);
 			hits.push({
 				sessionFile: file,
-				timestamp: typeof e.timestamp === "string" ? e.timestamp : "",
-				entryId: typeof e.id === "string" ? e.id : "",
+				timestamp: "timestamp" in entry && typeof entry.timestamp === "string" ? entry.timestamp : "",
+				entryId: "id" in entry && typeof entry.id === "string" ? entry.id : "",
 				role,
 				snippet,
 			});

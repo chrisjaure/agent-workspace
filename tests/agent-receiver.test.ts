@@ -19,22 +19,19 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
-import {
-	createSubagentClient,
-	inputRequest,
-	isTaskWaitDone,
-	replyText,
-	taskFailure,
-	userTextMessage,
-	TaskState,
-	type Client,
-	type Task,
-} from "../pi/extensions/subagents/client.ts";
+import { createSubagentClient, inputRequest, isTaskWaitDone, replyText, taskFailure, userTextMessage, TaskState } from '../pi/extensions/subagents/client.ts';
+import { toJsonObject } from '../pi/extensions/subagents/client.ts';
+import type { Client, Part, Task } from '../pi/extensions/subagents/client.ts';
 import { materializeAttachments, MAX_ATTACHMENT_BYTES } from "../pi/extensions/subagents/agent-receiver.ts";
 import { HostSessionExecutor } from "../pi/extensions/subagents/executor.ts";
 import { HostSessionJobEngine } from "../pi/extensions/subagents/job-engine.ts";
 
-type Handler = (event: unknown, ctx: Ctx) => unknown;
+type Handler = (event: unknown, ctx: Ctx) => Promise<void> | void;
+
+interface RegisteredTool {
+	name: string;
+	execute: (id: string, params: { question?: string }) => Promise<{ content: Array<{ type: string; text: string }> }>;
+}
 
 interface Entry {
 	type: string;
@@ -62,23 +59,23 @@ interface Behavior {
 }
 
 class FakeHost {
-	branch: Entry[] = [];
-	sent: string[] = [];
+	branch: Array<Entry> = [];
+	sent: Array<string> = [];
 	aborts = 0;
-	notices: string[] = [];
+	notices: Array<string> = [];
 	maxInFlight = 0;
 	private inFlight = 0;
-	private handlers = new Map<string, Handler[]>();
-	private eventHandlers = new Map<string, Handler[]>();
+	private handlers = new Map<string, Array<Handler>>();
+	private eventHandlers = new Map<string, Array<Handler>>();
 	private replyTimer: ReturnType<typeof setTimeout> | null = null;
 	private abortTimer: ReturnType<typeof setTimeout> | null = null;
 	readonly behavior: Behavior = { replyDelayMs: 10 };
 
-	registeredTools: Array<{ name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text: string }> }> }> = [];
+	registeredTools: Array<RegisteredTool> = [];
 
 	readonly pi = {
-		registerTool: (def: never) => {
-			this.registeredTools.push(def as never);
+		registerTool: (def: RegisteredTool) => {
+			this.registeredTools.push(def);
 		},
 		on: (event: string, cb: Handler) => {
 			this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb]);
@@ -97,8 +94,8 @@ class FakeHost {
 		this.inFlight++;
 		this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
 		const b = this.behavior;
-		if (b.silent) return;
-		this.replyTimer = setTimeout(async () => {
+		if (b.silent) {return;}
+		const runReply = async () => {
 			this.replyTimer = null;
 			this.inFlight--;
 			if (b.requestInputQuestion) {
@@ -106,15 +103,17 @@ class FakeHost {
 				b.requestInputQuestion = undefined;
 				const tool = this.registeredTools.find((t) => t.name === "request_input");
 				assert.ok(tool, "receiver must register request_input in launched panes");
-				await tool.execute("call-ask", { question } as never);
+				await tool.execute("call-ask", { question });
 			}
 			if (b.humanInterleave) {
-				this.branch.push({ type: "message", message: { role: "user", content: "human interjection" } });
-				this.branch.push({ type: "message", message: { role: "assistant", content: "human answer" } });
+				this.branch.push({ type: "message", message: { role: "user", content: "human interjection" } }, { type: "message", message: { role: "assistant", content: "human answer" } });
 			}
-			for (let i = 0; i < (b.turnEnds ?? 1); i++) this.emit("turn_end");
+			for (let i = 0; i < (b.turnEnds ?? 1); i++) {this.emit("turn_end");}
 			this.branch.push({ type: "message", message: { role: "assistant", content: `reply:${text}` } });
 			this.emit("agent_settled");
+		};
+		this.replyTimer = setTimeout(() => {
+			void runReply();
 		}, b.replyDelayMs);
 	}
 
@@ -129,13 +128,13 @@ class FakeHost {
 			abort: () => {
 				this.aborts++;
 				const b = this.behavior;
-				if (b.abortSettleDelayMs == null || this.abortTimer) return;
-				if (this.replyTimer) clearTimeout(this.replyTimer);
+				if (b.abortSettleDelayMs === null || b.abortSettleDelayMs === undefined || this.abortTimer) {return;}
+				if (this.replyTimer) {clearTimeout(this.replyTimer);}
 				this.replyTimer = null;
 				this.abortTimer = setTimeout(() => {
 					this.abortTimer = null;
 					this.inFlight--;
-					for (let i = 0; i < (b.turnEndsOnAbort ?? 1); i++) this.emit("turn_end");
+					for (let i = 0; i < (b.turnEndsOnAbort ?? 1); i++) {this.emit("turn_end");}
 					this.branch.push({
 						type: "message",
 						message: { role: "assistant", content: b.abortReply ?? "aborted partial" },
@@ -143,19 +142,19 @@ class FakeHost {
 					this.emit("agent_settled");
 				}, b.abortSettleDelayMs);
 			},
-		} as unknown as Ctx;
+		};
 	}
 
 	emit(event: string) {
-		for (const cb of this.handlers.get(event) ?? []) cb({}, this.ctx());
+		for (const cb of this.handlers.get(event) ?? []) {cb({}, this.ctx());}
 	}
 
 	async emitAsync(event: string) {
-		for (const cb of this.handlers.get(event) ?? []) await cb({}, this.ctx());
+		for (const cb of this.handlers.get(event) ?? []) {await cb({}, this.ctx());}
 	}
 
 	async emitEvent(event: string, data: unknown) {
-		for (const cb of this.eventHandlers.get(event) ?? []) await cb(data, this.ctx());
+		for (const cb of this.eventHandlers.get(event) ?? []) {await cb(data, this.ctx());}
 	}
 
 	/** A stray settle/reply from an earlier, already-timed-out job. */
@@ -166,7 +165,7 @@ class FakeHost {
 }
 
 interface Ctx {
-	sessionManager: { getBranch: () => Entry[] };
+	sessionManager: { getBranch: () => Array<Entry> };
 	ui: { notify: (msg: string) => void };
 	abort: () => void;
 }
@@ -183,17 +182,24 @@ const ENV_KEYS = [
 
 let importCounter = 0;
 async function loadReceiver(env: Record<string, string>) {
-	for (const k of ENV_KEYS) delete process.env[k];
+	for (const k of ENV_KEYS) {delete process.env[k];}
 	Object.assign(process.env, env);
-	const mod = await import(`../pi/extensions/subagents/agent-receiver.ts?v=${++importCounter}`);
-	return mod.default as (pi: unknown) => void;
+	const specifier: string = `../pi/extensions/subagents/agent-receiver.ts?v=${++importCounter}`;
+	const mod: { default: (pi: unknown) => void } = await import(specifier);
+	return mod.default;
 }
 
 async function freePort(): Promise<number> {
 	const srv = createServer();
-	await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
-	const port = (srv.address() as { port: number }).port;
-	await new Promise<void>((r) => srv.close(() => r()));
+	await new Promise<void>((r) => {
+		srv.listen(0, "127.0.0.1", r);
+	});
+	const address = srv.address();
+	if (address === null || typeof address === "string") {throw new Error("test server has no port");}
+	const port = address.port;
+	await new Promise<void>((r) => {
+		srv.close(() => r());
+	});
 	return port;
 }
 
@@ -222,19 +228,27 @@ async function startReceiver(
 }
 
 const TOKEN = "test-token-0123456789abcdef";
+const EMPTY_TENANT = "";
 
 function makeClient(base: string, token?: string): Promise<Client> {
 	return createSubagentClient({ baseUrl: base, token });
 }
 
 async function sendBlocking(client: Client, text: string, contextId?: string) {
-	return client.sendMessage({ message: userTextMessage(text, { contextId }) });
+	return client.sendMessage({
+		message: userTextMessage(text, { contextId }),
+		tenant: EMPTY_TENANT,
+		configuration: undefined,
+		metadata: undefined,
+	});
 }
 
 async function dispatchAsync(client: Client, text: string, contextId?: string): Promise<Task> {
 	const ack = await client.sendMessage({
 		message: userTextMessage(text, { contextId }),
-		configuration: { returnImmediately: true },
+		tenant: EMPTY_TENANT,
+		configuration: { returnImmediately: true, acceptedOutputModes: [], taskPushNotificationConfig: undefined },
+		metadata: undefined,
 	});
 	assert.ok("id" in ack, "async dispatch must acknowledge with a task");
 	return ack;
@@ -243,18 +257,22 @@ async function dispatchAsync(client: Client, text: string, contextId?: string): 
 async function pollTask(client: Client, taskId: string, timeoutMs = 8000): Promise<Task> {
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
-		const task = await client.getTask({ id: taskId });
-		if (task.status && isTaskWaitDone(task.status.state)) return task;
-		if (Date.now() > deadline) throw new Error(`pollTask timed out waiting for ${taskId}`);
-		await new Promise((r) => setTimeout(r, 15));
+		const task = await client.getTask({ id: taskId, tenant: EMPTY_TENANT });
+		if (task.status && isTaskWaitDone(task.status.state)) {return task;}
+		if (Date.now() > deadline) {throw new Error(`pollTask timed out waiting for ${taskId}`);}
+		await new Promise((r) => {
+			setTimeout(r, 15);
+		});
 	}
 }
 
 const waitFor = async (cond: () => boolean, ms = 3000) => {
 	const deadline = Date.now() + ms;
 	while (Date.now() < deadline) {
-		if (cond()) return;
-		await new Promise((r) => setTimeout(r, 10));
+		if (cond()) {return;}
+		await new Promise((r) => {
+			setTimeout(r, 10);
+		});
 	}
 	throw new Error("waitFor timed out");
 };
@@ -287,16 +305,16 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		const { base } = await start();
 		const res = await fetch(`${base}/.well-known/agent-card.json`);
 		assert.equal(res.status, 200);
-		const card = (await res.json()) as {
-			name: string;
-			supportedInterfaces: Array<{ protocolVersion: string }>;
-		};
+		const card = toJsonObject(await res.json());
+		assert.ok(card, "agent card is a JSON object");
 		assert.equal(card.name, "asker");
-		assert.equal(card.supportedInterfaces[0].protocolVersion, "1.0");
+		const interfaces = card.supportedInterfaces;
+		assert.ok(Array.isArray(interfaces), "agent card lists interfaces");
+		assert.equal(toJsonObject(interfaces[0])?.protocolVersion, "1.0");
 		// Legacy alias path keeps serving the same card.
 		const alias = await fetch(`${base}/.well-known/agent.json`);
 		assert.equal(alias.status, 200);
-		assert.equal(((await alias.json()) as { name: string }).name, "asker");
+		assert.equal(toJsonObject(await alias.json())?.name, "asker");
 	});
 
 	test("no/wrong token is rejected; correct token round-trips with context continuity", async () => {
@@ -305,8 +323,8 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 			let err: unknown;
 			try {
 				await sendBlocking(client, "hello there");
-			} catch (e) {
-				err = e;
+			} catch (error) {
+				err = error;
 			}
 			assert.ok(err, "send without a valid token must be rejected");
 			assert.match(String(err), /unauthorized|401/i);
@@ -350,6 +368,9 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		try {
 			const result = await client.sendMessage({
 				message: { ...userTextMessage("x"), parts: [] },
+				tenant: EMPTY_TENANT,
+				configuration: undefined,
+				metadata: undefined,
 			});
 			assert.ok("status" in result);
 			assert.equal(result.status?.state, TaskState.TASK_STATE_FAILED);
@@ -402,14 +423,14 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		const second = await dispatchAsync(client, "queued victim");
 		// The receiver submits to the engine on receipt; cancel after that.
 		await waitFor(() => host.notices.some((n) => n.includes("task received")));
-		await client.cancelTask({ id: second.id });
+		await client.cancelTask({ id: second.id, tenant: EMPTY_TENANT, metadata: undefined });
 		const cancelled = await pollTask(client, second.id);
 		assert.equal(cancelled.status?.state, TaskState.TASK_STATE_CANCELED);
 		const firstTask = await pollTask(client, first.id);
 		assert.equal(replyText(firstTask), "reply:slow first");
 		assert.ok(!host.sent.includes("queued victim"), "victim never dispatched to the host");
 		// Cancelling an already-terminal task must not resurrect or break it.
-		await client.cancelTask({ id: second.id }).catch(() => undefined);
+		await client.cancelTask({ id: second.id, tenant: EMPTY_TENANT, metadata: undefined }).catch(() => undefined);
 		const again = await pollTask(client, second.id);
 		assert.equal(again.status?.state, TaskState.TASK_STATE_CANCELED);
 		host.behavior.replyDelayMs = 10;
@@ -454,7 +475,9 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		// a new task and orphan the paused one).
 		const resumeAck = await client.sendMessage({
 			message: userTextMessage("blue", { contextId: "ctx-ask-1", taskId: ack.id }),
-			configuration: { returnImmediately: true },
+			tenant: EMPTY_TENANT,
+			configuration: { returnImmediately: true, acceptedOutputModes: [], taskPushNotificationConfig: undefined },
+			metadata: undefined,
 		});
 		assert.ok("id" in resumeAck);
 		assert.equal(resumeAck.id, ack.id, "answer resumes the original task");
@@ -478,8 +501,10 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		// Pre-fix this await hung: no live job existed to publish the
 		// terminal canceled event the SDK cancel flow waits for.
 		await Promise.race([
-			client.cancelTask({ id: ack.id }),
-			new Promise((_resolve, reject) => setTimeout(() => reject(new Error("cancelTask hung")), 5000)),
+			client.cancelTask({ id: ack.id, tenant: EMPTY_TENANT, metadata: undefined }),
+			new Promise((_resolve, reject) => {
+				setTimeout(() => reject(new Error("cancelTask hung")), 5000);
+			}),
 		]);
 		const cancelled = await pollTask(client, ack.id);
 		assert.equal(cancelled.status?.state, TaskState.TASK_STATE_CANCELED);
@@ -489,15 +514,14 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		const { host } = await start();
 		const tool = host.registeredTools.find((t) => t.name === "request_input");
 		assert.ok(tool, "request_input registered in launched pane");
-		const run = tool.execute as unknown as (id: string, params: unknown) => Promise<{ content: Array<{ text: string }> }>;
-		const empty = await run("c1", { question: "  " });
+		const empty = await tool.execute("c1", { question: "  " });
 		assert.match(empty.content[0].text, /non-empty/);
-		const idle = await run("c2", { question: "Anyone there?" });
+		const idle = await tool.execute("c2", { question: "Anyone there?" });
 		assert.match(idle.content[0].text, /No caller is waiting/);
 	});
 
 	test("engine: first question wins, outcome is input_required, no stale question leaks to the next job", async () => {
-		const branch: Entry[] = [];
+		const branch: Array<Entry> = [];
 		let aborts = 0;
 		const engine = new HostSessionJobEngine({
 			host: {
@@ -528,7 +552,7 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 	});
 
 	test("engine: a question recorded on the budget-trip turn still finishes input_required", async () => {
-		const branch: Entry[] = [];
+		const branch: Array<Entry> = [];
 		const engine = new HostSessionJobEngine({
 			host: {
 				branch: () => branch.slice(),
@@ -643,12 +667,14 @@ describe("agent-receiver: settle-after-abort race", () => {
 			// The SDK handler's cancelTask awaits the terminal event, so it
 			// only returns once the aborted turn settles (~300ms). Fire it
 			// without awaiting for the timing assertion below.
-			const cancelPromise = client.cancelTask({ id: first.id });
+			const cancelPromise = client.cancelTask({ id: first.id, tenant: EMPTY_TENANT, metadata: undefined });
 			await waitFor(() => h.host.aborts >= 1);
 			assert.ok(h.host.aborts >= 1, "cancel reached the host context as an abort");
 			// 100ms after the cancel: the aborted turn has not settled yet
 			// (settle at ~300ms), so the queued job must not be dispatched.
-			await new Promise((r) => setTimeout(r, 100));
+			await new Promise((r) => {
+			setTimeout(r, 100);
+		});
 			assert.ok(
 				!h.host.sent.includes("second clean task"),
 				"queued job dispatched before the aborted turn settled",
@@ -694,7 +720,9 @@ describe("agent-receiver: settle-after-abort race", () => {
 			// settles ~250ms later; the queued job must wait for that.
 			h.host.emit("turn_end");
 			h.host.emit("turn_end");
-			await new Promise((r) => setTimeout(r, 100));
+			await new Promise((r) => {
+			setTimeout(r, 100);
+		});
 			assert.ok(
 				!h.host.sent.includes("second clean task"),
 				"queued job dispatched before the budget-aborted turn settled",
@@ -735,7 +763,9 @@ describe("agent-receiver: settle-after-abort race", () => {
 			const first = await dispatchAsync(client, "timed out task");
 			await waitFor(() => h.host.aborts >= 1);
 			const second = await dispatchAsync(client, "late second task");
-			await new Promise((r) => setTimeout(r, 100));
+			await new Promise((r) => {
+			setTimeout(r, 100);
+		});
 			assert.ok(
 				!h.host.sent.includes("late second task"),
 				"second job dispatched while the timed-out turn was still winding down",
@@ -750,7 +780,9 @@ describe("agent-receiver: settle-after-abort race", () => {
 			const failure = taskFailure(secondTask);
 			assert.equal(failure.errorKind, "timeout");
 			assert.equal(failure.data?.stage, "queue");
-			await new Promise((r) => setTimeout(r, 150));
+			await new Promise((r) => {
+			setTimeout(r, 150);
+		});
 			assert.ok(!h.host.sent.includes("late second task"), "second job never dispatched");
 		} finally {
 			await h.stop();
@@ -759,11 +791,47 @@ describe("agent-receiver: settle-after-abort race", () => {
 
 });
 
+const WAIT_TIMEOUT_MS = 2000;
+const WAIT_POLL_MS = 5;
+const delay = (ms: number) =>
+	new Promise<void>((resolve) => {
+		setTimeout(resolve, ms);
+	});
+// The real Pi event bus cannot await handlers (emit returns void), so
+// wait for the registration effect instead of awaiting the handler.
+async function waitUntil(pred: () => boolean): Promise<void> {
+	const deadline = Date.now() + WAIT_TIMEOUT_MS;
+	while (!pred()) {
+		if (Date.now() > deadline) {throw new Error("waitUntil timed out");}
+		await delay(WAIT_POLL_MS);
+	}
+}
+
+interface FakeGeneration {
+	registered: Array<string>;
+	disposed: number;
+}
+
+type AuthorizerFn = (d: unknown) => Promise<{ kind: string; reason?: string }>;
+
+function serviceFor(gen: FakeGeneration, setAuthorize: (fn: AuthorizerFn) => void) {
+	return {
+		registerAuthorizer: (name: string, fn: AuthorizerFn) => {
+			gen.registered.push(name);
+			setAuthorize(fn);
+			return () => {
+				gen.disposed++;
+			};
+		},
+	};
+}
+
 describe("agent-receiver: agent-definition authorizer link", () => {
 	type Decision = { kind: string; reason?: string };
 	let authorize: (d: unknown) => Promise<Decision>;
 	let registeredName = "";
 
+	const REPEAT_EMIT_SETTLE_MS = 50;
 	test("link registers through the permissions:ready session registry", async () => {
 		const authorizeFn = await (async () => {
 			const factory = await loadReceiver({ AGENT_A2A_PORT: "19999" });
@@ -775,9 +843,10 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 				},
 			};
 			const key = Symbol.for("@gotgenes/pi-permission-system:session-services");
-			(globalThis as Record<symbol, unknown>)[key] = new Map([["sess-1", service]]);
+			Object.defineProperty(globalThis, key, { value: new Map([["sess-1", service]]), configurable: true });
 			factory(host.pi);
 			await host.emitEvent("permissions:ready", { sessionId: "sess-1" });
+			await waitUntil(() => registeredName === "agent-definition");
 			return authorize;
 		})();
 		assert.equal(registeredName, "agent-definition");
@@ -792,27 +861,22 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		// authorizer_chain_unregistered_link warning per ask).
 		const factory = await loadReceiver({});
 		const key = Symbol.for("@gotgenes/pi-permission-system:session-services");
-		const generations: { registered: string[]; disposed: number }[] = [];
-		const serviceFor = (gen: { registered: string[]; disposed: number }) => ({
-			registerAuthorizer: (name: string, fn: (d: unknown) => Promise<Decision>) => {
-				gen.registered.push(name);
-				authorize = fn;
-				return () => {
-					gen.disposed++;
-				};
-			},
-		});
-		const gen1 = { registered: [] as string[], disposed: 0 };
-		const gen2 = { registered: [] as string[], disposed: 0 };
-		const gen3 = { registered: [] as string[], disposed: 0 };
+		const generations: Array<FakeGeneration> = [];
+		const gen1 = { registered: [] as Array<string>, disposed: 0 };
+		const gen2 = { registered: [] as Array<string>, disposed: 0 };
+		const gen3 = { registered: [] as Array<string>, disposed: 0 };
 		generations.push(gen1, gen2, gen3);
 
 		const host1 = new FakeHost();
-		(globalThis as Record<symbol, unknown>)[key] = new Map([["sess-gen-1", serviceFor(gen1)]]);
+		Object.defineProperty(globalThis, key, { value: new Map([["sess-gen-1", serviceFor(gen1, (fn) => {
+					authorize = fn;
+				})]]), configurable: true });
 		factory(host1.pi);
 		await host1.emitEvent("permissions:ready", { sessionId: "sess-gen-1" });
+		await waitUntil(() => gen1.registered.length === 1);
 		// Repeat emission within a generation stays idempotent.
 		await host1.emitEvent("permissions:ready", { sessionId: "sess-gen-1" });
+		await delay(REPEAT_EMIT_SETTLE_MS);
 		assert.deepEqual(gen1.registered, ["agent-definition"]);
 
 		// Generation switch: shutdown disposes, next ready re-registers
@@ -821,17 +885,23 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		host1.emit("session_shutdown");
 		assert.equal(gen1.disposed, 1);
 		const host2 = new FakeHost();
-		(globalThis as Record<symbol, unknown>)[key] = new Map([["sess-gen-2", serviceFor(gen2)]]);
+		Object.defineProperty(globalThis, key, { value: new Map([["sess-gen-2", serviceFor(gen2, (fn) => {
+					authorize = fn;
+				})]]), configurable: true });
 		factory(host2.pi);
 		await host2.emitEvent("permissions:ready", { sessionId: "sess-gen-2" });
+		await waitUntil(() => gen2.registered.length === 1);
 		assert.deepEqual(gen2.registered, ["agent-definition"]);
 
 		// A ready for a newer generation without an intervening shutdown
 		// disposes the stale registration instead of skipping.
 		const host3 = new FakeHost();
-		(globalThis as Record<symbol, unknown>)[key] = new Map([["sess-gen-3", serviceFor(gen3)]]);
+		Object.defineProperty(globalThis, key, { value: new Map([["sess-gen-3", serviceFor(gen3, (fn) => {
+					authorize = fn;
+				})]]), configurable: true });
 		factory(host3.pi);
 		await host3.emitEvent("permissions:ready", { sessionId: "sess-gen-3" });
+		await waitUntil(() => gen3.registered.length === 1);
 		assert.equal(gen2.disposed, 1);
 		assert.deepEqual(gen3.registered, ["agent-definition"]);
 		assert.equal(generations.length, 3);
@@ -873,23 +943,32 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 
 });
 
+// Stub policy mirroring the measured production matrix: in-cwd path_read
+// allows except *.env denies; external_directory_read allows /tmp/* only.
+function stubCheck(surface: string, value?: string) {
+	const v = value ?? "";
+	if (surface === "path_read") {return { state: /(^|\/)\.env($|\.)/.test(v) && !v.endsWith(".env.example") ? "deny" : "allow" };}
+	if (surface === "external_directory_read") {return { state: v.startsWith("/tmp/") ? "allow" : "ask" };}
+	return { state: "ask" };
+}
+
+function stubRef(p: string, mediaType = "text/plain") {
+	return { url: pathToFileURL(p).href, filename: path.basename(p), mediaType };
+}
+
+function fakeCtx(parts: Array<Part>) {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake request context for executor tests
+	return { taskId: "t1", contextId: "c1", userMessage: { messageId: "m", contextId: "c1", taskId: "t1", role: 0, parts, metadata: {}, extensions: [], referenceTaskIds: [] } } as never;
+}
+
 describe("agent-receiver: attachment materialization", () => {
-	// Stub policy mirroring the measured production matrix: in-cwd path_read
-	// allows except *.env denies; external_directory_read allows /tmp/* only.
-	const check = (surface: string, value?: string) => {
-		const v = value ?? "";
-		if (surface === "path_read") return { state: /(^|\/)\.env($|\.)/.test(v) && !v.endsWith(".env.example") ? "deny" : "allow" };
-		if (surface === "external_directory_read") return { state: v.startsWith("/tmp/") ? "allow" : "ask" };
-		return { state: "ask" };
-	};
-	const ref = (p: string, mediaType = "text/plain") => ({ url: pathToFileURL(p).href, filename: path.basename(p), mediaType });
 
 	test("in-cwd allow becomes <file>-wrapped text; /tmp allow attaches", () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "attach-recv-"));
 		try {
 			writeFileSync(path.join(dir, "a.txt"), "hello");
 			writeFileSync("/tmp/attach-recv-scratch.patch", "diff body");
-			const parts = materializeAttachments([ref(path.join(dir, "a.txt")), ref("/tmp/attach-recv-scratch.patch")], { cwd: dir, checkPermission: check });
+			const parts = materializeAttachments([stubRef(path.join(dir, "a.txt")), stubRef("/tmp/attach-recv-scratch.patch")], { cwd: dir, checkPermission: stubCheck });
 			assert.equal(parts.length, 2);
 			assert.match(parts[0].type === "text" ? parts[0].text : "", /<file name=/);
 			assert.match(parts[0].type === "text" ? parts[0].text : "", /hello/);
@@ -904,7 +983,7 @@ describe("agent-receiver: attachment materialization", () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "attach-recv-"));
 		try {
 			writeFileSync(path.join(dir, ".env"), "SECRET=1");
-			assert.throws(() => materializeAttachments([ref(path.join(dir, ".env"))], { cwd: dir, checkPermission: check }), /denied by permission policy \(path_read=deny\)/);
+			assert.throws(() => materializeAttachments([stubRef(path.join(dir, ".env"))], { cwd: dir, checkPermission: stubCheck }), /denied by permission policy \(path_read=deny\)/);
 			const outside = path.join(homedir(), `.attach-recv-out-${process.pid}.txt`);
 			writeFileSync(outside, "outside");
 			const link = "/tmp/attach-recv-escape.txt";
@@ -912,10 +991,10 @@ describe("agent-receiver: attachment materialization", () => {
 			symlinkSync(outside, link);
 			// Lexical /tmp path would allow by stub, but realpath canonicalizes to
 			// $HOME -> external_directory_read ask -> reject fail-closed.
-			assert.throws(() => materializeAttachments([ref(link)], { cwd: dir, checkPermission: check }), /denied by permission policy/);
+			assert.throws(() => materializeAttachments([stubRef(link)], { cwd: dir, checkPermission: stubCheck }), /denied by permission policy/);
 			rmSync(link, { force: true });
 			rmSync(outside, { force: true });
-			assert.throws(() => materializeAttachments([ref(path.join(dir, ".env"))], { cwd: dir }), /path_read=unavailable/);
+			assert.throws(() => materializeAttachments([stubRef(path.join(dir, ".env"))], { cwd: dir }), /path_read=unavailable/);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -925,11 +1004,11 @@ describe("agent-receiver: attachment materialization", () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "attach-recv-"));
 		try {
 			writeFileSync(path.join(dir, "big.txt"), Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 65));
-			assert.throws(() => materializeAttachments([ref(path.join(dir, "big.txt"))], { cwd: dir, checkPermission: check }), /too large/);
+			assert.throws(() => materializeAttachments([stubRef(path.join(dir, "big.txt"))], { cwd: dir, checkPermission: stubCheck }), /too large/);
 			writeFileSync(path.join(dir, "bin.dat"), Buffer.from([0, 1, 2, 3]));
-			assert.throws(() => materializeAttachments([ref(path.join(dir, "bin.dat"))], { cwd: dir, checkPermission: check }), /binary/);
+			assert.throws(() => materializeAttachments([stubRef(path.join(dir, "bin.dat"))], { cwd: dir, checkPermission: stubCheck }), /binary/);
 			writeFileSync(path.join(dir, "img.png"), Buffer.from([137, 80, 78, 71]));
-			const parts = materializeAttachments([ref(path.join(dir, "img.png"), "image/png")], { cwd: dir, checkPermission: check });
+			const parts = materializeAttachments([stubRef(path.join(dir, "img.png"), "image/png")], { cwd: dir, checkPermission: stubCheck });
 			assert.equal(parts[0].type, "image");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -937,22 +1016,23 @@ describe("agent-receiver: attachment materialization", () => {
 	});
 
 	test("executor rejects raw parts and materializer failures as agent_error", async () => {
-		const published: unknown[] = [];
+		const published: Array<unknown> = [];
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake bus implements only publish()
 		const bus = { publish: (e: unknown) => published.push(e) } as never;
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
 		const fakeEngine = {
 			submit: () => ({ done: Promise.resolve({ kind: "completed", reply: "ok" }), settled: true, cancel: () => false }),
 			cancel: () => false,
 		} as never;
-		const ctx = (parts: never[]) => ({ taskId: "t1", contextId: "c1", userMessage: { messageId: "m", contextId: "c1", taskId: "t1", role: 0, parts, metadata: {}, extensions: [], referenceTaskIds: [] } }) as never;
-		const textP = { content: { $case: "text", value: "hi" }, metadata: {}, filename: "", mediaType: "text/plain" };
+		const textP: Part = { content: { $case: "text", value: "hi" }, metadata: {}, filename: "", mediaType: "text/plain" };
 		const rawExec = new HostSessionExecutor(fakeEngine);
-		await rawExec.execute(ctx([{ ...textP }, { content: { $case: "raw", value: Buffer.from("x") }, metadata: {}, filename: "x", mediaType: "text/plain" }] as never[]), bus);
+		await rawExec.execute(fakeCtx([{ ...textP }, { content: { $case: "raw", value: Buffer.from("x") }, metadata: {}, filename: "x", mediaType: "text/plain" }]), bus);
 		assert.match(JSON.stringify(published), /unsupported part kind/);
 		published.length = 0;
 		const deniedExec = new HostSessionExecutor(fakeEngine, {
 			materializeAttachments: async () => { throw new Error("attachment denied by permission policy (path_read=deny): /x/.env"); },
 		});
-		await deniedExec.execute(ctx([{ ...textP }, { content: { $case: "url", value: "file:///x/.env" }, metadata: {}, filename: ".env", mediaType: "text/plain" }] as never[]), bus);
+		await deniedExec.execute(fakeCtx([{ ...textP }, { content: { $case: "url", value: "file:///x/.env" }, metadata: {}, filename: ".env", mediaType: "text/plain" }]), bus);
 		assert.match(JSON.stringify(published), /denied by permission policy/);
 	});
 });

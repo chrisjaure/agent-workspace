@@ -12,16 +12,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { Role, TaskState, type Message, type Part } from "../pi/extensions/subagents/client.ts";
-import { LauncherError, type LaunchInfo } from "../pi/extensions/subagents/launcher.ts";
-import {
-	AgentEvent,
-	createSubagentApp,
-	listenSubagentServer,
-	type AgentExecutor,
-	type ExecutionEventBus,
-	type RequestContext,
-} from "../pi/extensions/subagents/server.ts";
+import { Role, TaskState, toJsonObject } from '../pi/extensions/subagents/client.ts';
+import type { JsonObject, Message, Part } from '../pi/extensions/subagents/client.ts';
+import { LauncherError } from '../pi/extensions/subagents/launcher.ts';
+import type { LaunchInfo } from '../pi/extensions/subagents/launcher.ts';
+import { AgentEvent, createSubagentApp, listenSubagentServer } from '../pi/extensions/subagents/server.ts';
+import type { AgentExecutor, ExecutionEventBus, RequestContext } from '../pi/extensions/subagents/server.ts';
 
 const TOKEN = "sekret-token-xyz";
 
@@ -36,7 +32,7 @@ function textPart(value: string): Part {
 	};
 }
 
-function dataPart(value: Record<string, unknown>): Part {
+function dataPart(value: JsonObject): Part {
 	return {
 		content: { $case: "data", value },
 		metadata: {},
@@ -45,7 +41,7 @@ function dataPart(value: Record<string, unknown>): Part {
 	};
 }
 
-function agentMessage(taskId: string, contextId: string, parts: Part[]): Message {
+function agentMessage(taskId: string, contextId: string, parts: Array<Part>): Message {
 	return {
 		messageId: crypto.randomUUID(),
 		contextId,
@@ -60,10 +56,10 @@ function agentMessage(taskId: string, contextId: string, parts: Part[]): Message
 
 class StubExecutor implements AgentExecutor {
 	mode: StubMode = "ok";
-	lastParts: Part[] = [];
+	lastParts: Array<Part> = [];
 	started: Array<{ id: string; text: string; contextId: string }> = [];
-	cancelSeen: string[] = [];
-	terminalPublished: string[] = [];
+	cancelSeen: Array<string> = [];
+	terminalPublished: Array<string> = [];
 	asked: Set<string> = new Set();
 	private hangResolvers = new Map<string, () => void>();
 
@@ -73,7 +69,7 @@ class StubExecutor implements AgentExecutor {
 		contextId: string,
 		state: TaskState,
 		detail: string,
-		data: Record<string, unknown>,
+		data: JsonObject,
 	) {
 		this.terminalPublished.push(taskId);
 		bus.publish(
@@ -114,7 +110,9 @@ class StubExecutor implements AgentExecutor {
 		);
 		switch (this.mode) {
 			case "hang":
-				await new Promise<void>((r) => this.hangResolvers.set(taskId, r));
+				await new Promise<void>((r) => {
+					this.hangResolvers.set(taskId, r);
+				});
 				this.publishFailure(eventBus, taskId, contextId, TaskState.TASK_STATE_CANCELED, "cancelled", {
 					errorKind: "cancelled",
 				});
@@ -176,6 +174,7 @@ class StubExecutor implements AgentExecutor {
 					return;
 				}
 				// Resumed task: fall through to the completed default.
+				// fallthrough
 			default:
 				this.terminalPublished.push(taskId);
 				eventBus.publish(
@@ -218,9 +217,15 @@ class StubExecutor implements AgentExecutor {
 
 async function freePort(): Promise<number> {
 	const srv = createServer();
-	await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
-	const port = (srv.address() as { port: number }).port;
-	await new Promise<void>((r) => srv.close(() => r()));
+	await new Promise<void>((r) => {
+		srv.listen(0, "127.0.0.1", r);
+	});
+	const address = srv.address();
+	if (address === null || typeof address === "string") {throw new Error("stub server has no port");}
+	const port = address.port;
+	await new Promise<void>((r) => {
+		srv.close(() => r());
+	});
 	return port;
 }
 
@@ -254,7 +259,7 @@ interface EnsureCall {
 	contextId: string;
 	signal?: AbortSignal;
 }
-const ensureCalls: EnsureCall[] = [];
+const ensureCalls: Array<EnsureCall> = [];
 let ensureBehavior: (call: EnsureCall) => Promise<LaunchInfo> = async (call) =>
 	infoFor({ name: call.name, context: call.contextId });
 const fakeEnsure = async (name: string, contextId: string, opts?: { signal?: AbortSignal }) => {
@@ -270,14 +275,36 @@ function resetEnsure() {
 delete process.env.AGENT_DEPTH;
 const mod = await import("../pi/extensions/subagents/agent-tools.ts");
 const { delegateViaA2a, attachmentRefs } = mod;
+interface ToolDetails {
+	status?: string;
+	reply?: string;
+	question?: string;
+	taskId?: string;
+	error?: { kind: string; message: string; retryable: boolean };
+	contextId?: string;
+	endpoint?: string;
+}
+
 interface ToolDef {
 	name: string;
-	execute: (id: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<{
+	description: string;
+	execute: (
+		id: string,
+		params: { name?: string; task?: string; contextId?: string; taskId?: string; attachments?: Array<string> },
+		signal?: AbortSignal,
+	) => Promise<{
 		content: Array<{ type: string; text: string }>;
-		details: Record<string, unknown>;
+		details: ToolDetails;
 	}>;
 }
-const tools: ToolDef[] = [];
+
+function parseResultObject(text: string): JsonObject {
+	const parsed = toJsonObject(JSON.parse(text));
+	assert.ok(parsed, "expected a JSON object result");
+	return parsed;
+}
+const tools: Array<ToolDef> = [];
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test registers through a fake pi
 (mod.default as (pi: unknown, deps: unknown) => void)(
 	{ registerTool: (t: ToolDef) => tools.push(t) },
 	{ ensureSubagent: fakeEnsure },
@@ -286,22 +313,34 @@ const tool = tools[0];
 
 type ToolResult = Awaited<ReturnType<ToolDef["execute"]>>;
 function expectErrorKind(res: ToolResult, kind: string, retryable: boolean) {
-	const out = JSON.parse(res.content[0].text) as {
-		error: { kind: string; message: string; retryable: boolean };
-		contextId?: string;
-	};
-	assert.equal(out.error.kind, kind);
-	assert.equal(out.error.retryable, retryable);
-	assert.ok(out.error.message.length > 0);
+	const out = parseResultObject(res.content[0].text);
+	const errorObj = toJsonObject(out.error);
+	assert.ok(errorObj, "error result carries an error object");
+	assert.equal(errorObj.kind, kind);
+	assert.equal(errorObj.retryable, retryable);
+	assert.ok(String(errorObj.message ?? "").length > 0);
 	assert.equal(typeof out.contextId, "string");
-	return out;
+	return {
+		error: {
+			kind: String(errorObj.kind ?? ""),
+			message: String(errorObj.message ?? ""),
+			retryable: errorObj.retryable === true,
+		},
+		contextId: String(out.contextId ?? ""),
+	};
 }
 
 async function errorKindOf(promise: Promise<unknown>): Promise<{ kind: string; message: string }> {
 	try {
 		await promise;
-	} catch (err) {
-		return err as { kind: string; message: string };
+	} catch (error) {
+		if (
+			typeof error === "object" && error !== null && "kind" in error && "message" in error &&
+			typeof error.kind === "string" && typeof error.message === "string"
+		) {
+			return { kind: error.kind, message: error.message };
+		}
+		throw error;
 	}
 	assert.fail("expected rejection");
 }
@@ -310,14 +349,18 @@ async function errorKindOf(promise: Promise<unknown>): Promise<{ kind: string; m
 const waitFor = async (cond: () => boolean, ms = 8000) => {
 	const deadline = Date.now() + ms;
 	while (Date.now() < deadline) {
-		if (cond()) return;
-		await new Promise((r) => setTimeout(r, 10));
+		if (cond()) {return;}
+		await new Promise((r) => {
+			setTimeout(r, 10);
+		});
 	}
 	throw new Error("waitFor timed out");
 };
 
 after(async () => {
-	await new Promise<void>((r) => server.close(() => r()));
+	await new Promise<void>((r) => {
+		server.close(() => r());
+	});
 });
 
 describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
@@ -331,7 +374,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		resetEnsure();
 		const startedBefore = stubExecutor.started.length;
 		const res = await tool.execute("t1", { name: "tester", task: "ping" });
-		const out = JSON.parse(res.content[0].text) as Record<string, unknown>;
+		const out = parseResultObject(res.content[0].text);
 		assert.equal(out.reply, "stub reply");
 		assert.equal(out.endpoint, endpoint);
 		assert.match(String(out.contextId), /^ctx-\d+-\d+$/);
@@ -349,7 +392,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		stubExecutor.mode = "ok";
 		resetEnsure();
 		const res = await tool.execute("t2", { name: "tester", task: "again", contextId: "ctx-fixed-1" });
-		const out = JSON.parse(res.content[0].text) as { contextId: string };
+		const out = parseResultObject(res.content[0].text);
 		assert.equal(out.contextId, "ctx-fixed-1");
 		assert.equal(ensureCalls[0].contextId, "ctx-fixed-1");
 		assert.equal(stubExecutor.started.at(-1)?.contextId, "ctx-fixed-1");
@@ -359,7 +402,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		stubExecutor.mode = "ask";
 		resetEnsure();
 		const res = await tool.execute("t-ask", { name: "tester", task: "paint it", contextId: "ctx-tool-ask" });
-		const out = JSON.parse(res.content[0].text) as Record<string, unknown>;
+		const out = parseResultObject(res.content[0].text);
 		assert.equal(out.status, "input_required");
 		assert.equal(out.question, "Which color should I use?");
 		assert.equal(out.contextId, "ctx-tool-ask");
@@ -369,10 +412,10 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		const answered = await tool.execute("t-ans", {
 			name: "tester",
 			task: "blue",
-			contextId: out.contextId,
-			taskId: out.taskId,
+			contextId: String(out.contextId),
+			taskId: String(out.taskId),
 		});
-		const done = JSON.parse(answered.content[0].text) as Record<string, unknown>;
+		const done = parseResultObject(answered.content[0].text);
 		assert.equal(done.status, "completed");
 		assert.equal(done.reply, "stub reply");
 		assert.equal(done.taskId, out.taskId);
@@ -450,9 +493,12 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 
 	test("depth cap: AGENT_DEPTH=1 registers no tools", async () => {
 		process.env.AGENT_DEPTH = "1";
-		const depthMod = await import("../pi/extensions/subagents/agent-tools.ts?v=depth");
-		const depthTools: ToolDef[] = [];
-		depthMod.default({ registerTool: (t: ToolDef) => depthTools.push(t) } as never);
+		// Query suffix busts the module cache at runtime; a variable specifier
+		// keeps tsrs from trying (and failing) to resolve it statically.
+		const depthSpecifier: string = "../pi/extensions/subagents/agent-tools.ts?v=depth";
+		const depthMod: { default: (pi: unknown) => void } = await import(depthSpecifier);
+		const depthTools: Array<ToolDef> = [];
+		depthMod.default({ registerTool: (t: ToolDef) => depthTools.push(t) });
 		delete process.env.AGENT_DEPTH;
 		assert.equal(depthTools.length, 0);
 	});
@@ -473,19 +519,20 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		const prev = process.env.AGENT_WORKSPACE_DIR;
 		process.env.AGENT_WORKSPACE_DIR = root;
 		try {
-			const captured: ToolDef[] = [];
+			const captured: Array<ToolDef> = [];
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test registers through a fake pi
 			(mod.default as (pi: unknown, deps: unknown) => void)(
 				{ registerTool: (t: ToolDef) => captured.push(t) },
 				{ ensureSubagent: fakeEnsure },
 			);
 			assert.equal(captured.length, 1);
-			const desc = (captured[0] as unknown as { description: string }).description;
+			const desc = captured[0].description;
 			assert.ok(desc.includes("- quoted: Quoted desc"), desc);
 			assert.ok(desc.includes("- folded: folded one two lines"), desc);
 			assert.ok(desc.includes("- broken: (definition failed to parse:"), desc);
 		} finally {
-			if (prev === undefined) delete process.env.AGENT_WORKSPACE_DIR;
-			else process.env.AGENT_WORKSPACE_DIR = prev;
+			if (prev === undefined) {delete process.env.AGENT_WORKSPACE_DIR;}
+			else {process.env.AGENT_WORKSPACE_DIR = prev;}
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
@@ -500,6 +547,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			writeFileSync(file, "secret diff body");
 			const refs = attachmentRefs([file]);
 			const out = await delegateViaA2a(infoFor(), "review", "ctx-1", undefined, { attachments: refs });
+			assert.ok(out.status === "completed");
 			assert.equal(out.reply, "stub reply");
 			const urlPart = stubExecutor.lastParts.find((p) => p.content?.$case === "url");
 			assert.ok(urlPart, "a url part reached the executor");
@@ -521,7 +569,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		stubExecutor.mode = "ok";
 		const out = await delegateViaA2a(infoFor(), "ping", "ctx-1");
 		assert.equal(out.status, "completed");
-		if (out.status === "completed") assert.equal(out.reply, "stub reply");
+		if (out.status === "completed") {assert.equal(out.reply, "stub reply");}
 		assert.equal(out.contextId, "ctx-1");
 		assert.ok(out.taskId.length > 0);
 		assert.equal(stubExecutor.started.at(-1)?.text, "ping");
@@ -531,7 +579,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		stubExecutor.mode = "ask";
 		const first = await delegateViaA2a(infoFor(), "paint it", "ctx-ask");
 		assert.equal(first.status, "input_required");
-		if (first.status !== "input_required") return;
+		if (first.status !== "input_required") {return;}
 		assert.equal(first.question, "Which color should I use?");
 		assert.equal(first.contextId, "ctx-ask");
 		const resumed = await delegateViaA2a(infoFor(), "blue", "ctx-ask", undefined, { resumeTaskId: first.taskId });
@@ -624,7 +672,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			const err = await errorKindOf(delegateViaA2a(infoFor(), "slow job deadline", "ctx-1"));
 			assert.equal(err.kind, "timeout");
 			assert.match(err.message, /overall deadline/);
-			assert.ok(Date.now() - startedAt < 10000, "deadline fired promptly");
+			assert.ok(Date.now() - startedAt < 10_000, "deadline fired promptly");
 			await waitFor(() => stubExecutor.started.some((s) => s.text === "slow job deadline"));
 			const task = stubExecutor.started.find((s) => s.text === "slow job deadline");
 			assert.ok(task, "task reached the stub executor");

@@ -19,21 +19,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import {
-	createSubagentClient,
-	inputRequest,
-	isTaskWaitDone,
-	replyText,
-	taskFailure,
-	userTextMessage,
-	type AttachmentRef,
-	TaskState,
-	type Client,
-	type Task,
-} from "./client.ts";
+import { createSubagentClient, inputRequest, isTaskWaitDone, replyText, taskFailure, userTextMessage, TaskState } from './client.ts';
+import type { AttachmentRef, Client, Task } from './client.ts';
 import { deadlineSignal, pollUntil, signalOrDeadline } from "./async.ts";
 import { parseDefinition } from "./definition.ts";
-import { ensureSubagent, resolveWorkspaceRoot, LauncherError, type LaunchInfo } from "./launcher.ts";
+import { ensureSubagent, resolveWorkspaceRoot, LauncherError } from './launcher.ts';
+import type { LaunchInfo } from './launcher.ts';
 
 type DelegateErrorKind =
 	| "aborted"
@@ -80,10 +71,10 @@ interface DelegateDetails {
 }
 
 function listAgents(): string {
-	const roots = [resolveWorkspaceRoot(), process.cwd(), process.env.AGENT_WORKSPACE_DIR].filter(Boolean) as string[];
+	const roots = [resolveWorkspaceRoot(), process.cwd(), process.env.AGENT_WORKSPACE_DIR].filter((root): root is string => Boolean(root));
 	for (const root of roots) {
 		const dir = path.join(root, "agents");
-		if (!existsSync(dir)) continue;
+		if (!existsSync(dir)) {continue;}
 		const lines = readdirSync(dir)
 			.filter((f) => f.endsWith(".md"))
 			.sort()
@@ -91,13 +82,13 @@ function listAgents(): string {
 				const name = f.replace(/\.md$/, "");
 				try {
 					const def = parseDefinition(readFileSync(path.join(dir, f), "utf8"));
-					return `- ${name}: ${def.description.replace(/\s+/g, " ").trim()}`;
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
+					return `- ${name}: ${def.description.replaceAll(/\s+/g, " ").trim()}`;
+				} catch (error) {
+					const msg = error instanceof Error ? error.message : String(error);
 					return `- ${name}: (definition failed to parse: ${msg})`;
 				}
 			});
-		if (lines.length) return lines.join("\n");
+		if (lines.length) {return lines.join("\n");}
 	}
 	return "(no agent definitions found)";
 }
@@ -125,28 +116,28 @@ async function ensure(
 		if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(info.endpoint) || info.name !== name) {
 			throw new DelegateError(
 				"launcher_error",
-				`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(info)?.slice(0, 200)}`,
+				`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(info)?.slice(0, ENDPOINT_PREVIEW_CHARS)}`,
 				false,
 			);
 		}
 		return info;
-	} catch (err) {
-		if (err instanceof DelegateError) throw err;
+	} catch (error) {
+		if (error instanceof DelegateError) {throw error;}
 		if (
 			signal?.aborted ||
-			(err instanceof Error && err.name === "AbortError") ||
-			(err instanceof LauncherError && err.kind === "aborted")
+			(error instanceof Error && error.name === "AbortError") ||
+			(error instanceof LauncherError && error.kind === "aborted")
 		) {
 			throw new DelegateError("aborted", "delegate_agent aborted (caller cancelled)");
 		}
-		if (err instanceof LauncherError) {
+		if (error instanceof LauncherError) {
 			throw new DelegateError(
 				"launcher_error",
-				`launcher failed for agent '${name}': ${err.message}`,
-				err.permanent ? false : undefined,
+				`launcher failed for agent '${name}': ${error.message}`,
+				error.permanent ? false : undefined,
 			);
 		}
-		throw new DelegateError("launcher_error", `launcher failed for agent '${name}': ${errMessage(err)}`);
+		throw new DelegateError("launcher_error", `launcher failed for agent '${name}': ${errMessage(error)}`);
 	}
 }
 
@@ -161,16 +152,36 @@ async function ensure(
 // raced with a timeout and never allowed to hold the result hostage; the
 // receiver stops the subagent turn server-side regardless.
 const POLL_INTERVAL_MS = 200;
-const CANCEL_TIMEOUT_MS = 5_000;
+const CANCEL_TIMEOUT_MS = 5000;
 // On caller abort, how long the dispatch ack is still awaited so the task id
 // is known and the task can be canceled instead of orphaned.
-const ACK_GRACE_MS = 2_000;
+const ACK_GRACE_MS = 2000;
+const DEFAULT_DEADLINE_MS = 260_000;
+const ENDPOINT_PREVIEW_CHARS = 200;
+const JSON_RPC_UNAUTHORIZED_CODE = -32_004;
+const HTTP_STATUS_UNAUTHORIZED = 401;
+const CONTEXT_ID_RANDOM_RANGE = 1_000_000;
 
 interface SdkErrorShape {
 	reason?: unknown;
 	envelopeCode?: unknown;
 	status?: unknown;
 	cause?: { code?: unknown; message?: unknown };
+}
+
+function parseSdkErrorShape(err: unknown): SdkErrorShape | null {
+	if (typeof err !== "object" || err === null) {return null;}
+	const shape: SdkErrorShape = {};
+	if ("reason" in err) {shape.reason = err.reason;}
+	if ("envelopeCode" in err) {shape.envelopeCode = err.envelopeCode;}
+	if ("status" in err) {shape.status = err.status;}
+	if ("cause" in err && typeof err.cause === "object" && err.cause !== null) {
+		const cause: { code?: unknown; message?: unknown } = {};
+		if ("code" in err.cause) {cause.code = err.cause.code;}
+		if ("message" in err.cause) {cause.message = err.cause.message;}
+		shape.cause = cause;
+	}
+	return shape;
 }
 
 function classifyDelegateError(
@@ -181,13 +192,13 @@ function classifyDelegateError(
 	timeoutError: () => DelegateError,
 ): DelegateError {
 	const name = err instanceof Error ? err.name : "";
-	if (callerSignal?.aborted) return new DelegateError("aborted", abortError().message);
-	if (performance.now() >= deadlineAt || name === "TimeoutError") return timeoutError();
-	if (name === "AbortError") return new DelegateError("aborted", abortError().message);
+	if (callerSignal?.aborted) {return new DelegateError("aborted", abortError().message);}
+	if (performance.now() >= deadlineAt || name === "TimeoutError") {return timeoutError();}
+	if (name === "AbortError") {return new DelegateError("aborted", abortError().message);}
 	const msg = errMessage(err);
-	const rec = err as SdkErrorShape | null;
+	const rec = parseSdkErrorShape(err);
 	const causeText = `${msg} ${String(rec?.cause?.code ?? "")} ${String(rec?.cause?.message ?? "")}`;
-	if (rec?.envelopeCode === -32004 || rec?.status === 401 || /unauthorized/i.test(msg)) {
+	if (rec?.envelopeCode === JSON_RPC_UNAUTHORIZED_CODE || rec?.status === HTTP_STATUS_UNAUTHORIZED || /unauthorized/i.test(msg)) {
 		return new DelegateError("unauthorized", `agent '${endpoint}' returned unauthorized: ${msg}`);
 	}
 	if (rec?.reason === "TASK_NOT_FOUND" || /task not found/i.test(msg)) {
@@ -231,17 +242,17 @@ function dispatchWithAbortGrace<T>(
 	taskIdOf: (ack: T) => string | undefined,
 	onLateTask: (taskId: string) => void,
 ): Promise<T> {
-	if (!callerSignal) return dispatch;
+	if (!callerSignal) {return dispatch;}
 	return new Promise<T>((resolve, reject) => {
 		let settled = false;
 		let gaveUp = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const cleanup = () => {
 			callerSignal.removeEventListener("abort", onAbort);
-			if (timer) clearTimeout(timer);
+			if (timer) {clearTimeout(timer);}
 		};
 		const onAbort = () => {
-			if (settled) return;
+			if (settled) {return;}
 			timer = setTimeout(() => {
 				gaveUp = true;
 				settled = true;
@@ -250,24 +261,24 @@ function dispatchWithAbortGrace<T>(
 			}, ACK_GRACE_MS);
 			timer.unref();
 		};
-		if (callerSignal.aborted) onAbort();
-		else callerSignal.addEventListener("abort", onAbort, { once: true });
+		if (callerSignal.aborted) {onAbort();}
+		else {callerSignal.addEventListener("abort", onAbort, { once: true });}
 		dispatch.then(
 			(ack) => {
 				if (settled) {
 					const id = taskIdOf(ack);
-					if (gaveUp && id) onLateTask(id);
+					if (gaveUp && id) {onLateTask(id);}
 					return;
 				}
 				settled = true;
 				cleanup();
 				resolve(ack);
 			},
-			(err) => {
-				if (settled) return;
+			(error: unknown) => {
+				if (settled) {return;}
 				settled = true;
 				cleanup();
-				reject(err);
+				reject(error);
 			},
 		);
 	});
@@ -319,7 +330,7 @@ export const MAX_ATTACHMENTS = 8;
  * caller's LLM context never carries the bytes. Throws DelegateError
  * (agent_error) on missing/non-file paths before any pane is ensured.
  */
-export function attachmentRefs(paths: string[]): AttachmentRef[] {
+export function attachmentRefs(paths: Array<string>): Array<AttachmentRef> {
 	if (paths.length > MAX_ATTACHMENTS) {
 		throw new DelegateError("agent_error", `too many attachments (${paths.length} > ${MAX_ATTACHMENTS})`);
 	}
@@ -331,7 +342,7 @@ export function attachmentRefs(paths: string[]): AttachmentRef[] {
 		} catch {
 			throw new DelegateError("agent_error", `attachment not found: ${abs}`);
 		}
-		if (!st.isFile()) throw new DelegateError("agent_error", `attachment is not a file: ${abs}`);
+		if (!st.isFile()) {throw new DelegateError("agent_error", `attachment is not a file: ${abs}`);}
 		return {
 			url: pathToFileURL(abs).href,
 			filename: path.basename(abs),
@@ -350,15 +361,15 @@ export async function delegateViaA2a(
 	text: string,
 	contextId: string,
 	callerSignal?: AbortSignal,
-	opts?: { attachments?: AttachmentRef[]; resumeTaskId?: string },
+	opts?: { attachments?: Array<AttachmentRef>; resumeTaskId?: string },
 ): Promise<DelegateOutcome> {
 	const { attachments, resumeTaskId } = opts ?? {};
 	const endpoint = info.endpoint;
-	const deadlineMs = Number(process.env.AGENT_DELEGATE_DEADLINE_MS || 260_000);
+	const deadlineMs = Number(process.env.AGENT_DELEGATE_DEADLINE_MS || DEFAULT_DEADLINE_MS);
 	const deadlineAt = performance.now() + deadlineMs;
 	const timeoutError = () =>
 		new DelegateError("timeout", `delegate request timed out (overall deadline ${deadlineMs}ms)`);
-	if (callerSignal?.aborted) throw new DelegateError("aborted", abortError().message);
+	if (callerSignal?.aborted) {throw new DelegateError("aborted", abortError().message);}
 
 	let client: Client;
 	try {
@@ -376,14 +387,14 @@ export async function delegateViaA2a(
 					signal: signalOrDeadline(init?.signal, deadlineAt),
 				}),
 		});
-	} catch (err) {
-		throw classifyDelegateError(err, endpoint, callerSignal, deadlineAt, timeoutError);
+	} catch (error) {
+		throw classifyDelegateError(error, endpoint, callerSignal, deadlineAt, timeoutError);
 	}
 
 	let taskId: string | undefined;
 	let cancelAttempted = false;
 	const cancelOnce = async () => {
-		if (!taskId || cancelAttempted) return;
+		if (!taskId || cancelAttempted) {return;}
 		cancelAttempted = true;
 		await bestEffortCancel(client, taskId);
 	};
@@ -410,7 +421,7 @@ export async function delegateViaA2a(
 		if (!("id" in ack)) {
 			// A server that answers with a bare message instead of a task.
 			const reply = replyText(ack);
-			if (!reply) throw new DelegateError("empty_reply", "agent returned an empty reply");
+			if (!reply) {throw new DelegateError("empty_reply", "agent returned an empty reply");}
 			return { status: "completed", reply, contextId: ack.contextId || contextId, taskId: ack.taskId || resumeTaskId || "" };
 		}
 		const id = ack.id;
@@ -459,7 +470,7 @@ export async function delegateViaA2a(
 		}
 		if (state === TaskState.TASK_STATE_COMPLETED) {
 			const reply = replyText(task);
-			if (!reply) throw new DelegateError("empty_reply", "agent returned an empty reply");
+			if (!reply) {throw new DelegateError("empty_reply", "agent returned an empty reply");}
 			return { status: "completed", reply, contextId: task.contextId, taskId: task.id };
 		}
 		if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
@@ -473,18 +484,18 @@ export async function delegateViaA2a(
 			return { status: "input_required", question, contextId: task.contextId, taskId: task.id };
 		}
 		throw terminalFailure(task);
-	} catch (err) {
-		if (err instanceof DelegateError) throw err;
+	} catch (error) {
+		if (error instanceof DelegateError) {throw error;}
 		if (taskId && (callerSignal?.aborted || performance.now() >= deadlineAt)) {
 			await cancelOnce();
 		}
-		throw classifyDelegateError(err, endpoint, callerSignal, deadlineAt, timeoutError);
+		throw classifyDelegateError(error, endpoint, callerSignal, deadlineAt, timeoutError);
 	}
 }
 
 export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 	const ensureWithDeps = deps.ensureSubagent ?? ensureSubagent;
-	if (process.env.AGENT_DEPTH === "1") return;
+	if (process.env.AGENT_DEPTH === "1") {return;}
 	const catalog = listAgents();
 
 	pi.registerTool({
@@ -514,7 +525,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 			),
 		}),
 		async execute(_id, params, signal): Promise<{ content: Array<{ type: "text"; text: string }>; details: DelegateDetails }> {
-			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
 			let endpoint: string | undefined;
 			try {
 				const refs = attachmentRefs(params.attachments ?? []);
@@ -553,13 +564,13 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 					}
 				}
 				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
-			} catch (err) {
+			} catch (error) {
 				const delegateErr =
-					err instanceof DelegateError
-						? err
-						: signal?.aborted || (err instanceof Error && err.name === "AbortError")
+					error instanceof DelegateError
+						? error
+						: signal?.aborted || (error instanceof Error && error.name === "AbortError")
 							? new DelegateError("aborted", abortError().message)
-							: new DelegateError("agent_error", errMessage(err));
+							: new DelegateError("agent_error", errMessage(error));
 				const out = {
 					error: {
 						kind: delegateErr.kind,
@@ -567,7 +578,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 						retryable: delegateErr.retryableOverride ?? retryableFor(delegateErr.kind),
 					},
 					contextId,
-					...(params.taskId ? { taskId: params.taskId } : {}),
+					...(params.taskId ? { taskId: params.taskId } : null),
 					endpoint,
 				};
 				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };

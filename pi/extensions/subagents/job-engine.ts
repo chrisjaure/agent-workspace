@@ -13,6 +13,8 @@
 // free of HTTP/protocol types lets transports be swapped (or a background
 // client added) without touching these semantics.
 
+const DEFAULT_HEARTBEAT_MS = 30_000;
+
 export interface SessionEntryLike {
 	type: string;
 	message?: { role?: string; content?: unknown };
@@ -26,9 +28,9 @@ export type JobContentPart =
 /** The host TUI session a job runs in, as the engine needs it. */
 export interface HostSession {
 	/** Current session branch entries, oldest first. */
-	branch(): SessionEntryLike[];
+	branch(): Array<SessionEntryLike>;
 	/** Deliver a user message that starts a turn (follow-up delivery). */
-	dispatch(content: string | JobContentPart[]): void;
+	dispatch(content: string | Array<JobContentPart>): void;
 	/** Abort the running turn (fire-and-forget; settle arrives separately). */
 	abort(): void;
 	/** Touch the launcher's last-seen registry (idle-reap heartbeat). */
@@ -70,7 +72,7 @@ interface InternalJob {
 	taskId: string;
 	contextId: string;
 	text: string;
-	content?: JobContentPart[];
+	content?: Array<JobContentPart>;
 	deadline: number;
 	settled: boolean;
 	dispatched: boolean;
@@ -89,19 +91,19 @@ interface InternalJob {
 }
 
 function entryText(e: SessionEntryLike): string {
-	if (e.type !== "message") return "";
+	if (e.type !== "message") {return "";}
 	const content: unknown = e.message?.content;
-	if (typeof content === "string") return content;
+	if (typeof content === "string") {return content;}
 	if (Array.isArray(content)) {
 		return content
 			.map((c: unknown) => {
-				if (typeof c === "string") return c;
-				const t = (c as { text?: unknown } | null)?.text;
-				return typeof t === "string" ? t : "";
+				if (typeof c === "string") {return c;}
+				if (typeof c === "object" && c !== null && "text" in c && typeof c.text === "string") {return c.text;}
+				return "";
 			})
 			.join("\n");
 	}
-	return content == null ? "" : String(content);
+	return content === null || content === undefined ? "" : String(content);
 }
 
 export class HostSessionJobEngine {
@@ -117,10 +119,10 @@ export class HostSessionJobEngine {
 		this.host = opts.host;
 		this.jobTimeoutMs = opts.jobTimeoutMs;
 		this.maxTurns = opts.maxTurns;
-		this.heartbeatMs = opts.heartbeatMs ?? 30_000;
+		this.heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 	}
 
-	submit(input: { taskId: string; contextId: string; text: string; content?: JobContentPart[] }): JobHandle {
+	submit(input: { taskId: string; contextId: string; text: string; content?: Array<JobContentPart> }): JobHandle {
 		const job: InternalJob = {
 			taskId: input.taskId,
 			contextId: input.contextId,
@@ -174,7 +176,7 @@ export class HostSessionJobEngine {
 	 */
 	cancel(taskId: string): boolean {
 		const job = this.jobs.get(taskId);
-		if (!job || job.settled) return false;
+		if (!job || job.settled) {return false;}
 		if (!job.dispatched) {
 			this.finish(job, { kind: "cancelled" });
 			return true;
@@ -195,14 +197,14 @@ export class HostSessionJobEngine {
 	 */
 	requestInput(question: string): { recorded: boolean; alreadyPending: boolean } {
 		const job = this.active;
-		if (!job) return { recorded: false, alreadyPending: false };
-		if (job.inputRequest !== null) return { recorded: false, alreadyPending: true };
+		if (!job) {return { recorded: false, alreadyPending: false };}
+		if (job.inputRequest !== null) {return { recorded: false, alreadyPending: true };}
 		job.inputRequest = question;
 		return { recorded: true, alreadyPending: false };
 	}
 
 	handleTurnEnd(): void {
-		if (!this.active) return;
+		if (!this.active) {return;}
 		this.active.turns++;
 		if (this.maxTurns > 0 && this.active.turns >= this.maxTurns && !this.active.budgetExceeded) {
 			this.active.budgetExceeded = true;
@@ -220,15 +222,15 @@ export class HostSessionJobEngine {
 		// late settle from a previously timed-out job is ignored here and
 		// cannot steal the next job's reply. An aborting job settles on its
 		// real agent_settled even when it produced no qualifying turn.
-		if (!this.active?.resolveSettled) return;
-		if (!this.active.aborting && !this.settleBelongsTo(this.active)) return;
+		if (!this.active?.resolveSettled) {return;}
+		if (!this.active.aborting && !this.settleBelongsTo(this.active)) {return;}
 		const r = this.active.resolveSettled;
 		this.active.resolveSettled = null;
 		r();
 	}
 
 	private finish(job: InternalJob, outcome: JobOutcome): void {
-		if (job.settled) return;
+		if (job.settled) {return;}
 		job.settled = true;
 		this.jobs.delete(job.taskId);
 		job.resolveDone?.(outcome);
@@ -238,17 +240,19 @@ export class HostSessionJobEngine {
 	// First abort reason wins (cancelled beats budget beats timeout): it
 	// decides the job's outcome after the real settle arrives.
 	private requestAbort(job: InternalJob, reason: AbortReason): void {
-		if (job.aborting) return;
+		if (job.aborting) {return;}
 		job.aborting = true;
 		job.abortReason = reason;
 		try {
 			this.host.abort();
-		} catch {}
+		} catch {
+			// abort is best-effort; wake the waiter regardless
+		}
 		job.wakeAbort?.();
 	}
 
 	private async run(job: InternalJob): Promise<void> {
-		if (job.settled) return; // cancelled while queued; done already resolved
+		if (job.settled) {return;} // cancelled while queued; done already resolved
 		if (Date.now() > job.deadline) {
 			this.finish(job, { kind: "timeout", stage: "queue" });
 			return;
@@ -272,7 +276,7 @@ export class HostSessionJobEngine {
 					}, remaining);
 				}),
 			]);
-			if (deadlineTimer) clearTimeout(deadlineTimer);
+			if (deadlineTimer) {clearTimeout(deadlineTimer);}
 			if (first !== "settled") {
 				// An abort was requested (cancel, budget, or the deadline
 				// above): hold the queue until the aborted turn's real
@@ -300,7 +304,7 @@ export class HostSessionJobEngine {
 			}
 		} finally {
 			clearInterval(heartbeat);
-			if (this.active === job) this.active = null;
+			if (this.active === job) {this.active = null;}
 			this.host.touchActivity();
 		}
 	}
@@ -326,9 +330,9 @@ export class HostSessionJobEngine {
 		const b = this.host.branch();
 		for (let i = b.length - 1; i >= index; i--) {
 			const e = b[i];
-			if (e?.type !== "message" || e.message?.role !== "assistant") continue;
+			if (e?.type !== "message" || e.message?.role !== "assistant") {continue;}
 			const text = entryText(e);
-			if (text.trim()) return text;
+			if (text.trim()) {return text;}
 		}
 		return "";
 	}
@@ -339,7 +343,7 @@ export class HostSessionJobEngine {
 	}
 
 	private settleBelongsTo(job: InternalJob): boolean {
-		if (this.userIndexAfter(job) < 0) return false;
+		if (this.userIndexAfter(job) < 0) {return false;}
 		// A turn (or budget abort) is the ownership signal. Assistant text
 		// after the user entry is not: a foreign/late entry appended in
 		// this window would otherwise qualify and steal the settle.

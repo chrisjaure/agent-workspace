@@ -13,7 +13,10 @@ import {
 	sleep,
 } from "../pi/extensions/subagents/async.ts";
 
-const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const tick = (ms: number) =>
+	new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
 
 describe("remainingMs", () => {
 	test("ceils fractional remainders to integer milliseconds", () => {

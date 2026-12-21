@@ -21,7 +21,10 @@ cd "$tmp/repo"
 git init -q
 git config user.email test@example.invalid
 git config user.name "Precommit Test"
-git config core.hooksPath "$repo_root/.githooks"
+# Hooks copied into the test repo: they self-scope to the repo owning
+# .githooks/, so a cross-repo hooksPath would no-op.
+cp -R "$repo_root/.githooks" .githooks
+git config core.hooksPath "$tmp/repo/.githooks"
 export PATH="$tmp/shim:$PATH"
 
 fail() {

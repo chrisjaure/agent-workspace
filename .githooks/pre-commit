@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
 # Pre-commit hook, versioned in .githooks/ and activated by injecting
-# core.hooksPath via GIT_CONFIG_* env at workspace launch
-# (workspace_export_env; nothing persists in git config).
+# core.hooksPath via GIT_CONFIG_* env, per pi session rooted in this
+# repo (project-local session-provenance extension; nothing persists
+# in git config). Self-scopes to the repo owning .githooks/ (see
+# prepare-commit-msg): the env pointer is process-wide, so without
+# the guard this formatting policy would leak into foreign repos.
 # Formats staged Markdown blobs into the index so the commit contains
 # formatted content. Blocks (exit 1) if a blob needs formatting but its
 # working-tree file also has unstaged changes (A1 policy), if the file
 # cannot be formatted, or if index flags could hide working-tree edits.
 set -u
+
+hook_dir=$(CDPATH='' cd -P "$(dirname "$0")" 2>/dev/null && pwd) || exit 0
+hook_root=$(dirname "$hook_dir")
+here_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+hook_common=$(git -C "$hook_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+[ "$here_common" = "$hook_common" ] || exit 0
 
 repo_root=$(git rev-parse --show-toplevel) || exit 127
 cd "$repo_root" || exit 127

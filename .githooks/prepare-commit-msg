@@ -8,6 +8,18 @@
 # present (amends). Never blocks a commit.
 set -eu
 
+# Self-scope: run only inside the repo that owns this .githooks/.
+# core.hooksPath arrives via process env (see ADR-0008), so without
+# this guard a session rooted in this workspace would impose
+# formatting/stamping on commits in any other repo it touches.
+# (That other repo's own hooks stay bypassed while hooksPath points
+# here; they are not ours to run. See the ADR limitation.)
+hook_dir=$(CDPATH='' cd -P "$(dirname "$0")" 2>/dev/null && pwd) || exit 0
+hook_root=$(dirname "$hook_dir")
+here_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+hook_common=$(git -C "$hook_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+[ "$here_common" = "$hook_common" ] || exit 0
+
 [ -n "${PI_SESSION_ID:-}" ] || exit 0
 
 case "${2:-}" in

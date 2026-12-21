@@ -11,7 +11,10 @@ cd "$tmp"
 git init -q
 git config user.email test@example.invalid
 git config user.name "Provenance Test"
-git config core.hooksPath "$repo_root/.githooks"
+# Hooks live in the test repo itself: the hooks self-scope to the repo
+# owning .githooks/, so pointing hooksPath across repos would no-op.
+cp -R "$repo_root/.githooks" .githooks
+git config core.hooksPath "$tmp/.githooks"
 
 fail() {
     printf 'FAIL: %s\n' "$1" >&2
@@ -64,22 +67,28 @@ git config --unset core.hooksPath
 echo five >>file.txt
 git add file.txt
 PI_SESSION_ID=44444444-4444-4444-4444-444444444444 \
-GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$repo_root/.githooks" \
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/.githooks" \
     git commit -q -m "env activated"
 git log -1 --format=%B | grep -q '^Pi-Session: 44444444-4444-4444-4444-444444444444$' \
     || fail "env-config commit missing Pi-Session trailer"
 [ -z "$(git config --get core.hooksPath || true)" ] \
     || fail "env activation leaked into persistent git config"
 
-# workspace_export_env injects the same env config at workspace launch.
-echo six >>file.txt
-git add file.txt
+# Self-scope: in a foreign repo whose hooksPath happens to point at
+# the workspace .githooks/, the hooks no-op (no stamp imposed).
+foreign=$(mktemp -d "$tmp/foreign.XXXXXX")
+git init -q "$foreign"
 (
-    . "$repo_root/bin/lib/workspace-env.sh"
-    workspace_export_env "$repo_root"
-    PI_SESSION_ID=55555555-5555-5555-5555-555555555555 git commit -q -m "workspace env"
+    cd "$foreign"
+    git config user.email test@example.invalid
+    git config user.name "Foreign Test"
+    git config core.hooksPath "$repo_root/.githooks"
+    echo foreign >file.txt
+    git add file.txt
+    PI_SESSION_ID=66666666-6666-6666-6666-666666666666 git commit -q -m "foreign"
+    if git log -1 --format=%B | grep -q '^Pi-Session:'; then
+        fail "foreign repo commit got a Pi-Session trailer from workspace hooks"
+    fi
 )
-git log -1 --format=%B | grep -q '^Pi-Session: 55555555-5555-5555-5555-555555555555$' \
-    || fail "workspace-env commit missing Pi-Session trailer"
 
 printf 'ok: commit provenance\n'

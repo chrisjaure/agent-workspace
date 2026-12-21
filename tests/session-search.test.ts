@@ -13,6 +13,7 @@ import {
 	resolveSessionDirs,
 	searchSessions,
 } from "../pi/extensions/session-search/core.ts";
+import type { SearchOptions } from "../pi/extensions/session-search/core.ts";
 import { SessionIndexStore } from "../pi/extensions/session-search/sqlite-index.ts";
 import sessionSearchExtension from "../pi/extensions/session-search.ts";
 
@@ -30,6 +31,45 @@ const entry = (id: string, role: string, content: unknown, ts = "2026-12-01T00:0
 		timestamp: ts,
 		message: { role, content, timestamp: 0 },
 	});
+
+interface ObservationExtra {
+	supersedes?: Array<string>;
+}
+
+function makeObservation(relevance: string) {
+	return (id: string, content: string, extra: ObservationExtra = {}) => ({
+		id,
+		content,
+		timestamp: "2026-12-01 10:00",
+		relevance,
+		sourceEntryIds: ["m1"],
+		tokenCount: 5,
+		...extra,
+	});
+}
+
+const obs = makeObservation("high");
+const idxObs = makeObservation("medium");
+const sobs = makeObservation("high");
+const wobs = makeObservation("high");
+
+function life(content: string): string {
+	return (
+		JSON.stringify({
+			type: "custom",
+			customType: "om.observations.recorded",
+			id: "cl1",
+			data: { observations: [sobs("eeee00000001", content)] },
+		}) + "\n"
+	);
+}
+
+function ctxFor(sessionFile: string) {
+	return {
+		cwd: "/proj",
+		sessionManager: { getSessionFile: () => sessionFile },
+	};
+}
 
 const currentFile = path.join(projectDir, "2026-12-16T00-00-00-000Z_current.jsonl");
 const oldFile = path.join(projectDir, "2026-11-01T00-00-00-000Z_old.jsonl");
@@ -66,7 +106,7 @@ writeFileSync(
 
 after(() => rmSync(root, { recursive: true, force: true }));
 
-const opts = (over: Record<string, unknown> = {}) => ({
+const opts = (over: Partial<SearchOptions> = {}): SearchOptions => ({
 	sessionsRoot: root,
 	projectDir,
 	matcher: createMatcher("literal", "zebra token"),
@@ -108,13 +148,13 @@ describe("createMatcher", () => {
 describe("searchSessions", () => {
 	test("project scope: user hits only, thinking/toolCall/toolResult ignored, current excluded", async () => {
 		const out = await searchSessions(opts());
-		const ids = out.hits.map((h) => h.entryId);
-		assert.ok(ids.includes("a1"), "a1 user hit present");
-		assert.ok(ids.includes("a4"), "a4 assistant hit present");
-		assert.ok(!ids.includes("a2"), "a2 text has no match; thinking/toolCall ignored");
-		assert.ok(!ids.includes("a3"), "a3 toolResult role ignored");
-		assert.ok(!ids.includes("cur1"), "cur1 current session excluded by default");
-		assert.ok(!ids.includes("b1"), "b1 other project excluded");
+		const ids = new Set(out.hits.map((h) => h.entryId));
+		assert.ok(ids.has("a1"), "a1 user hit present");
+		assert.ok(ids.has("a4"), "a4 assistant hit present");
+		assert.ok(!ids.has("a2"), "a2 text has no match; thinking/toolCall ignored");
+		assert.ok(!ids.has("a3"), "a3 toolResult role ignored");
+		assert.ok(!ids.has("cur1"), "cur1 current session excluded by default");
+		assert.ok(!ids.has("b1"), "b1 other project excluded");
 		assert.ok(out.hits[0].snippet.includes("zebra token"), "snippet contains match");
 		assert.equal(out.hits[0].sessionFile, oldFile);
 	});
@@ -128,7 +168,7 @@ describe("searchSessions", () => {
 	});
 	test("regex mode works", async () => {
 		const out = await searchSessions(
-			opts({ matcher: createMatcher("regex", "zebr.\\s+token") }),
+			opts({ matcher: createMatcher("regex", String.raw`zebr.\s+token`) }),
 		);
 		assert.ok(out.hits.map((h) => h.entryId).includes("a1"), "a1 matched by regex");
 	});
@@ -144,15 +184,6 @@ describe("searchSessions", () => {
 });
 
 describe("extractStructuredRecords", () => {
-	const obs = (id: string, content: string, extra: Record<string, unknown> = {}) => ({
-		id,
-		content,
-		timestamp: "2026-12-01 10:00",
-		relevance: "high",
-		sourceEntryIds: ["m1"],
-		tokenCount: 5,
-		...extra,
-	});
 	test("recorded observations and reflections", () => {
 		const o = extractStructuredRecords({
 			type: "custom",
@@ -228,37 +259,28 @@ describe("SessionIndexStore", () => {
 	const idxRoot = mkdtempSync(path.join(tmpdir(), "session-index-test-"));
 	const idxProject = path.join(idxRoot, "--proj--");
 	mkdirSync(idxProject, { recursive: true });
-	const obs = (id: string, content: string, extra: Record<string, unknown> = {}) => ({
-		id,
-		content,
-		timestamp: "2026-12-01 10:00",
-		relevance: "medium",
-		sourceEntryIds: ["m1"],
-		tokenCount: 5,
-		...extra,
-	});
 	const fileA = path.join(idxProject, "2026-12-01T00-00-00-000Z_a.jsonl");
 	const fileB = path.join(idxProject, "2026-12-02T00-00-00-000Z_b.jsonl");
 	writeFileSync(
 		fileA,
 		[
 			JSON.stringify({ type: "session", version: 3, id: "sess-a", timestamp: "2026-12-01T00:00:00.000Z", cwd: "/proj" }),
-			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c1", timestamp: "2026-12-01T01:00:00.000Z", data: { observations: [obs("aaaa00000001", "zebra token deployed"), obs("aaaa00000002", "plain thing")] } }),
+			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c1", timestamp: "2026-12-01T01:00:00.000Z", data: { observations: [idxObs("aaaa00000001", "zebra token deployed"), idxObs("aaaa00000002", "plain thing")] } }),
 			JSON.stringify({ type: "custom", customType: "om.reflections.recorded", id: "c2", data: { reflections: [{ id: "bbbb00000001", content: "durable zebra fact", supportingObservationIds: ["aaaa00000001"], tokenCount: 3 }] } }),
 			JSON.stringify({ type: "custom", customType: "om.observations.dropped", id: "c3", data: { observationIds: ["aaaa00000002"], coversUpToId: "m9" } }),
 			"{ malformed line",
-			JSON.stringify({ type: "compaction", id: "k1", details: { type: "om.folded", version: 1, fullFold: false, observations: [obs("aaaa00000001", "zebra token deployed"), obs("aaaa00000003", "newest zebra state", { supersedes: ["aaaa00000001"] })], reflections: [{ id: "bbbb00000001", content: "durable zebra fact", supportingObservationIds: ["aaaa00000001"], tokenCount: 3 }] } }),
+			JSON.stringify({ type: "compaction", id: "k1", details: { type: "om.folded", version: 1, fullFold: false, observations: [idxObs("aaaa00000001", "zebra token deployed"), idxObs("aaaa00000003", "newest zebra state", { supersedes: ["aaaa00000001"] })], reflections: [{ id: "bbbb00000001", content: "durable zebra fact", supportingObservationIds: ["aaaa00000001"], tokenCount: 3 }] } }),
 			JSON.stringify({ type: "compaction", id: "k2", summary: "legacy summary zebra", details: { readFiles: [] } }),
 		].join("\n") + "\n",
 	);
 	writeFileSync(
 		fileB,
 		[
-			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c9", data: { observations: [obs("aaaa00000001", "other session zebra")] } }),
+			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c9", data: { observations: [idxObs("aaaa00000001", "other session zebra")] } }),
 		].join("\n") + "\n",
 	);
 	const store = SessionIndexStore.open(path.join(idxRoot, "index.sqlite"));
-	const one = (sql: string, ...args: unknown[]) => store.db.prepare(sql).get(...args) as Record<string, unknown>;
+	const one = (sql: string, ...args: Array<string>) => store.db.prepare(sql).get(...args) ?? {};
 
 	after(() => {
 		store.close();
@@ -281,8 +303,8 @@ describe("SessionIndexStore", () => {
 		);
 		assert.equal(one("SELECT status s FROM records WHERE memory_id = 'aaaa00000002'").s, "dropped");
 		assert.equal(Number(one("SELECT superseded s FROM records WHERE memory_id = 'aaaa00000001' AND session_file = ?", fileA).s), 1);
-		const fts = store.db.prepare("SELECT COUNT(*) c FROM records_fts WHERE records_fts MATCH ?").get('"zebra token"') as { c: number };
-		assert.equal(Number(fts.c), 1, "only canonical obs in A matches the phrase");
+		const fts = store.db.prepare("SELECT COUNT(*) c FROM records_fts WHERE records_fts MATCH ?").get('"zebra token"');
+		assert.equal(Number(fts?.c ?? 0), 1, "only canonical obs in A matches the phrase");
 	});
 
 	test("unchanged files are skipped; changed file re-indexed; deleted pruned", () => {
@@ -291,7 +313,7 @@ describe("SessionIndexStore", () => {
 		assert.equal(again.skippedFiles, 2);
 		appendFileSync(
 			fileA,
-			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c8", data: { observations: [obs("aaaa00000009", "late addition")] } }) + "\n",
+			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c8", data: { observations: [idxObs("aaaa00000009", "late addition")] } }) + "\n",
 		);
 		const afterChange = store.ensureFresh(idxRoot);
 		assert.equal(afterChange.indexedFiles, 1);
@@ -307,7 +329,7 @@ describe("SessionIndexStore", () => {
 		const before = Number(one("SELECT COUNT(*) c FROM records").c);
 		appendFileSync(
 			fileA,
-			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c7", data: { observations: [obs("aaaa00000007", "excluded while live")] } }) + "\n",
+			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c7", data: { observations: [idxObs("aaaa00000007", "excluded while live")] } }) + "\n",
 		);
 		const skipped = store.ensureFresh(idxRoot, { excludePath: fileA });
 		assert.equal(skipped.indexedFiles, 0);
@@ -323,8 +345,8 @@ describe("SessionIndexStore", () => {
 			fileC,
 			[
 				JSON.stringify({ type: "custom", customType: "om.observations.dropped", id: "d0", data: { observationIds: ["eeee00000001"], coversUpToId: "m1" } }),
-				JSON.stringify({ type: "compaction", id: "k1", details: { type: "om.folded", version: 1, fullFold: false, observations: [obs("dddd00000001", "stale folded wordingzzold")], reflections: [] } }),
-				JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c1", data: { observations: [obs("dddd00000001", "fresh recorded wordingzznew"), obs("eeee00000001", "dropped despite order")] } }),
+				JSON.stringify({ type: "compaction", id: "k1", details: { type: "om.folded", version: 1, fullFold: false, observations: [idxObs("dddd00000001", "stale folded wordingzzold")], reflections: [] } }),
+				JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c1", data: { observations: [idxObs("dddd00000001", "fresh recorded wordingzznew"), idxObs("eeee00000001", "dropped despite order")] } }),
 			].join("\n") + "\n",
 		);
 		const fresh = store.ensureFresh(idxRoot);
@@ -332,7 +354,7 @@ describe("SessionIndexStore", () => {
 		assert.equal(one("SELECT content FROM records WHERE memory_id = 'dddd00000001'").content, "fresh recorded wordingzznew");
 		assert.equal(one("SELECT status s FROM records WHERE memory_id = 'eeee00000001'").s, "dropped");
 		const count = (term: string) =>
-			Number((store.db.prepare("SELECT COUNT(*) c FROM records_fts WHERE records_fts MATCH ?").get(term) as { c: number }).c);
+			Number(store.db.prepare("SELECT COUNT(*) c FROM records_fts WHERE records_fts MATCH ?").get(term)?.c ?? 0);
 		assert.equal(count("wordingzzold"), 0, "stale folded text never indexed");
 		assert.equal(count("wordingzznew"), 1);
 	});
@@ -344,15 +366,6 @@ describe("searchStructured (Checkpoint 2)", () => {
 	const sOther = path.join(sRoot, "--other--");
 	mkdirSync(sProj, { recursive: true });
 	mkdirSync(sOther, { recursive: true });
-	const sobs = (id: string, content: string, extra: Record<string, unknown> = {}) => ({
-		id,
-		content,
-		timestamp: "2026-12-01 10:00",
-		relevance: "high",
-		sourceEntryIds: ["m1"],
-		tokenCount: 5,
-		...extra,
-	});
 	const sFileP = path.join(sProj, "2026-12-01T00-00-00-000Z_p.jsonl");
 	const sFileC = path.join(sProj, "2026-12-03T00-00-00-000Z_cur.jsonl");
 	const sFileO = path.join(sOther, "2026-12-02T00-00-00-000Z_o.jsonl");
@@ -370,7 +383,8 @@ describe("searchStructured (Checkpoint 2)", () => {
 	writeFileSync(sFileO, JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "c8", data: { observations: [sobs("dddd00000001", "zebra token other project")] } }) + "\n");
 	const sStore = SessionIndexStore.open(path.join(sRoot, "index.sqlite"));
 	sStore.ensureFresh(sRoot);
-	const search = (over: Record<string, unknown> = {}) =>
+	type StructuredOpts = Parameters<SessionIndexStore["searchStructured"]>[0];
+	const search = (over: Partial<StructuredOpts> = {}) =>
 		sStore.searchStructured({ query: "zebra token", projectDir: sProj, currentSessionFile: sFileC, ...over });
 	after(() => {
 		sStore.close();
@@ -444,8 +458,6 @@ describe("searchStructured (Checkpoint 2)", () => {
 	});
 	test("lifecycle: reindex replaces FTS text; prune removes it", () => {
 		const lifeFile = path.join(sProj, "2026-12-04T00-00-00-000Z_life.jsonl");
-		const life = (content: string) =>
-			JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "cl1", data: { observations: [sobs("eeee00000001", content)] } }) + "\n";
 		writeFileSync(lifeFile, life("lifecycleoldtoken alpha"));
 		sStore.ensureFresh(sRoot);
 		assert.equal(search({ query: "lifecycleoldtoken" }).hits.length, 1);
@@ -468,14 +480,14 @@ describe("searchStructured (Checkpoint 2)", () => {
 		try {
 			writeFileSync(rFile, JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "cr1", data: { observations: [sobs("ffff00000001", "rollback original")] } }) + "\n");
 			rStore.ensureFresh(rRoot);
-			const before = Number((rStore.db.prepare("SELECT COUNT(*) c FROM records").get() as { c: number }).c);
+			const before = Number(rStore.db.prepare("SELECT COUNT(*) c FROM records").get()?.c ?? 0);
 			rStore.db.exec("DROP TABLE records_fts");
 			appendFileSync(rFile, JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "cr2", data: { observations: [sobs("ffff00000002", "rollback newcomer")] } }) + "\n");
 			assert.throws(() => rStore.ensureFresh(rRoot));
-			const afterCount = Number((rStore.db.prepare("SELECT COUNT(*) c FROM records").get() as { c: number }).c);
+			const afterCount = Number(rStore.db.prepare("SELECT COUNT(*) c FROM records").get()?.c ?? 0);
 			assert.equal(afterCount, before, "failed reindex left records unchanged");
 			assert.equal(
-				Number((rStore.db.prepare("SELECT COUNT(*) c FROM records WHERE memory_id = 'ffff00000001'").get() as { c: number }).c),
+				Number(rStore.db.prepare("SELECT COUNT(*) c FROM records WHERE memory_id = 'ffff00000001'").get()?.c ?? 0),
 				1,
 				"original record survived rollback",
 			);
@@ -510,39 +522,35 @@ describe("session_search tool wiring (Checkpoint 3)", () => {
 	type AnyTool = {
 		execute: (
 			id: string,
-			params: Record<string, unknown>,
+			params: { query?: string; scope?: string; limit?: number },
 			signal: undefined,
 			onUpdate: undefined,
-			ctx: Record<string, unknown>,
-		) => Promise<{ content: Array<{ text: string }>; details: Record<string, unknown>; isError?: boolean }>;
+			ctx: { cwd: string; sessionManager: { getSessionFile: () => string } },
+		) => Promise<{
+			content: Array<{ text: string }>;
+			details: { source?: string; relaxed?: boolean; fallbackReason?: string };
+			isError?: boolean;
+		}>;
 	};
 	let tool: AnyTool;
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake pi implements only the used surface
 	sessionSearchExtension({
 		registerTool: (t: AnyTool) => {
 			tool = t;
 		},
 	} as never);
-	const ctxFor = (sessionFile: string) => ({
-		cwd: "/proj",
-		sessionManager: { getSessionFile: () => sessionFile },
-	});
 	const wRoot = mkdtempSync(path.join(tmpdir(), "session-search-wiring-"));
 	const wProj = path.join(wRoot, "--proj--");
 	mkdirSync(wProj, { recursive: true });
 	const wCurrent = path.join(wProj, "2026-12-03T00-00-00-000Z_cur.jsonl");
 	const wOld = path.join(wProj, "2026-12-01T00-00-00-000Z_old.jsonl");
-	const wobs = (id: string, content: string) => ({
-		id,
-		content,
-		timestamp: "2026-12-01 10:00",
-		relevance: "high",
-		sourceEntryIds: ["m1"],
-		tokenCount: 5,
-	});
 	writeFileSync(wCurrent, JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "cw0", data: { observations: [wobs("abcd00000009", "zebra token in current session")] } }) + "\n");
 	writeFileSync(wOld, JSON.stringify({ type: "custom", customType: "om.observations.recorded", id: "cw1", data: { observations: [wobs("abcd00000001", "zebra token deployed")] } }) + "\n");
 	after(() => rmSync(wRoot, { recursive: true, force: true }));
-	const run = (params: Record<string, unknown>, ctx: Record<string, unknown>) =>
+	const run = (
+		params: { query?: string; scope?: string; limit?: number },
+		ctx: { cwd: string; sessionManager: { getSessionFile: () => string } },
+	) =>
 		tool.execute("t1", params, undefined, undefined, ctx);
 
 	test("structured search through the tool: defaults inferred, current excluded", async () => {
@@ -587,7 +595,7 @@ describe("session_search tool wiring (Checkpoint 3)", () => {
 		assert.equal(res.isError, undefined);
 		assert.equal(res.details.source, "raw-fallback");
 		assert.equal(typeof res.details.fallbackReason, "string", "fallback cause preserved in details for diagnosability");
-		assert.ok(res.details.fallbackReason.length > 0);
+		assert.ok((res.details.fallbackReason ?? "").length > 0);
 		assert.ok(res.content[0].text.includes("Structured index unavailable"));
 		assert.ok(res.content[0].text.includes("a1"), "raw hit from existing fixtures");
 	});

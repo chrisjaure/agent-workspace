@@ -26,19 +26,12 @@ import type { Server } from "node:http";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { REQUEST_INPUT_TOOL } from "./definition.ts";
-import {
-	HostSessionJobEngine,
-	type HostSession,
-	type JobContentPart,
-	type SessionEntryLike,
-} from "./job-engine.ts";
-import { HostSessionExecutor, type AttachmentRef } from "./executor.ts";
+import { HostSessionJobEngine } from './job-engine.ts';
+import type { HostSession, JobContentPart } from './job-engine.ts';
+import { HostSessionExecutor } from './executor.ts';
+import type { AttachmentRef } from './executor.ts';
 import { createSubagentApp, DEFAULT_MAX_BODY_BYTES, listenSubagentServer } from "./server.ts";
 
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
-}
 
 function asString(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
@@ -62,16 +55,16 @@ function errorMessage(err: unknown): string {
 //   undeclared tool      -> deny fast with a teaching reason
 // Root sessions (no launcher env) always defer.
 function toolPatternMatches(pattern: string, toolName: string): boolean {
-	if (!pattern.includes("*")) return pattern === toolName;
+	if (!pattern.includes("*")) {return pattern === toolName;}
 	const source = pattern
 		.split("*")
-		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+		.map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`))
 		.join(".*");
 	return new RegExp(`^${source}$`).test(toolName);
 }
 
 function isPathFamilySurface(surface: string | undefined): boolean {
-	if (!surface) return true;
+	if (!surface) {return true;}
 	return (
 		surface === "path" ||
 		surface.startsWith("path_") ||
@@ -92,7 +85,7 @@ type AuthorizerDecision =
 	| { kind: "deny"; reason: string };
 
 async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<AuthorizerDecision> {
-	if (!process.env.AGENT_A2A_PORT) return { kind: "defer" };
+	if (!process.env.AGENT_A2A_PORT) {return { kind: "defer" };}
 	const toolName: string = asString(details?.toolName) ?? "";
 	const surface: string | undefined =
 		asString(details?.accessIntent?.surface) ?? asString(details?.surface);
@@ -132,6 +125,8 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 // re-register per generation; repeat `permissions:ready` emissions
 // within one generation stay idempotent.
 let registeredSessionId: string | null = null;
+/** Serializes permissions:ready handling so overlapping emissions cannot race registration. */
+let permissionsReadyChain: Promise<void> = Promise.resolve();
 let disposeAuthorizer: (() => void) | undefined;
 /** This node's permissions service, captured for attachment policy checks. */
 let permissionService: PermissionServiceLike | undefined;
@@ -143,7 +138,9 @@ function clearAuthorizerRegistration(): void {
 	permissionService = undefined;
 	try {
 		dispose?.();
-	} catch {}
+	} catch {
+		// already disposed; nothing to clean up
+	}
 }
 
 interface PermissionServiceLike {
@@ -158,68 +155,91 @@ interface PermissionServiceLike {
 	) => { state?: unknown } | undefined;
 }
 
-function asPermissionService(value: unknown): PermissionServiceLike | undefined {
-	const record = asRecord(value);
-	return record && typeof record.registerAuthorizer === "function"
-		? (value as PermissionServiceLike)
-		: undefined;
+function isSessionGetter(value: unknown): value is (id: string) => PermissionServiceLike | undefined {
+	return typeof value === "function";
+}
+
+function isPermissionService(value: unknown): value is PermissionServiceLike {
+	return (
+		typeof value === "object" && value !== null && "registerAuthorizer" in value &&
+		typeof value.registerAuthorizer === "function"
+	);
 }
 
 function registerAgentDefinitionLink(pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => clearAuthorizerRegistration());
-	pi.events.on("permissions:ready", async (data: unknown) => {
-		const sessionId = asString(asRecord(data)?.sessionId);
-		if (!sessionId || registeredSessionId === sessionId) return;
-		// A stale registration from an earlier generation of this process:
-		// its registry is gone, so release it before registering anew.
-		if (registeredSessionId !== null) clearAuthorizerRegistration();
-		let service: PermissionServiceLike | undefined;
-		try {
-			// Non-literal specifier: the package lives in the npm extensions
-			// tree, not in this agent dir's resolution path (runtime loads
-			// it from pi's own module resolution).
-			const specifier: string = "@gotgenes/pi-permission-system";
-			const mod: unknown = await import(specifier);
-			const getter = asRecord(mod)?.getPermissionsService;
-			if (typeof getter === "function") {
-				service = asPermissionService((getter as (id: string) => unknown)(sessionId));
-			}
-		} catch {}
-		if (!service) {
-			try {
-				const registry: unknown = (globalThis as Record<symbol, unknown>) [
-					Symbol.for("@gotgenes/pi-permission-system:session-services")
-				];
-				const getFn = asRecord(registry)?.get;
-				service = asPermissionService(
-					typeof getFn === "function"
-						? (getFn as (id: string) => unknown).call(registry, sessionId)
-						: asRecord(registry)?.[sessionId],
-				);
-			} catch {}
-		}
-		if (!service) return;
-		permissionService = service;
-		try {
-			const dispose = service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
-			// Registration can land after a generation switch raced this
-			// handler; only claim the session if we are still current.
-			if (registeredSessionId === null) {
-				registeredSessionId = sessionId;
-				disposeAuthorizer = typeof dispose === "function" ? dispose : undefined;
-			} else if (typeof dispose === "function") {
-				// Duplicate emission registered alongside the current one;
-				// drop ours so exactly one link serves the session.
-				try { dispose(); } catch {}
-			}
-		} catch {
-			// Duplicate name in this node's registry (ready fires twice per
-			// docs, and concurrent emissions can race the check above); the
-			// existing link keeps serving this session.
-			if (registeredSessionId === null) registeredSessionId = sessionId;
-		}
+	pi.events.on("permissions:ready", (data: unknown) => {
+		permissionsReadyChain = permissionsReadyChain.catch(() => undefined).then(() => onPermissionsReady(data));
 	});
 }
+
+async function onPermissionsReady(data: unknown): Promise<void> {
+	const sessionId =
+		typeof data === "object" && data !== null && "sessionId" in data && typeof data.sessionId === "string"
+			? data.sessionId
+			: undefined;
+	if (!sessionId || registeredSessionId === sessionId) {return;}
+	// A stale registration from an earlier generation of this process:
+	// its registry is gone, so release it before registering anew.
+	if (registeredSessionId !== null) {clearAuthorizerRegistration();}
+	let service: PermissionServiceLike | undefined;
+	try {
+		// Non-literal specifier: the package lives in the npm extensions
+		// tree, not in this agent dir's resolution path (runtime loads
+		// it from pi's own module resolution).
+		const specifier: string = "@gotgenes/pi-permission-system";
+		const mod: unknown = await import(specifier);
+		if (
+			typeof mod === "object" && mod !== null && "getPermissionsService" in mod &&
+			isSessionGetter(mod.getPermissionsService)
+		) {
+			const candidate = mod.getPermissionsService(sessionId);
+			if (isPermissionService(candidate)) {service = candidate;}
+		}
+	} catch {
+		// fall through to the session-services registry below
+	}
+	if (!service) {
+		try {
+			const key = Symbol.for("@gotgenes/pi-permission-system:session-services");
+			const registry: unknown = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
+			let candidate: unknown;
+			if (typeof registry === "object" && registry !== null && "get" in registry && isSessionGetter(registry.get)) {
+				candidate = registry.get.call(registry, sessionId);
+			} else if (typeof registry === "object" && registry !== null) {
+				candidate = Object.entries(registry).find(([k]) => k === sessionId)?.[1];
+			}
+			if (isPermissionService(candidate)) {service = candidate;}
+		} catch {
+			// leave service undefined; registration below is skipped
+		}
+	}
+	if (!service) {return;}
+	permissionService = service;
+	try {
+		const dispose = service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
+		// Registration can land after a generation switch raced this
+		// handler; only claim the session if we are still current.
+		if (registeredSessionId === null) {
+			registeredSessionId = sessionId;
+			disposeAuthorizer = typeof dispose === "function" ? dispose : undefined;
+		} else if (typeof dispose === "function") {
+			// Duplicate emission registered alongside the current one;
+			// drop ours so exactly one link serves the session.
+			try {
+				dispose();
+			} catch {
+				// already disposed; nothing to clean up
+			}
+		}
+	} catch {
+		// Duplicate name in this node's registry (ready fires twice per
+		// docs, and concurrent emissions can race the check above); the
+		// existing link keeps serving this session.
+		if (registeredSessionId === null) {registeredSessionId = sessionId;}
+	}
+}
+
 
 // --- attachment materialization (receiver-reads-by-path) ---
 //
@@ -234,8 +254,9 @@ function registerAgentDefinitionLink(pi: ExtensionAPI) {
 // attachments at parity with `read` instead of inventing a second policy.
 
 export const MAX_ATTACHMENT_COUNT = 8;
-export const MAX_ATTACHMENT_BYTES = 512 * 1024;
-export const MAX_ATTACHMENTS_TOTAL_BYTES = 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 524_288;
+export const MAX_ATTACHMENTS_TOTAL_BYTES = 1_048_576;
+const DEFAULT_JOB_TIMEOUT_MS = 240_000;
 
 const ATTACHMENT_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -249,15 +270,17 @@ export interface AttachmentPolicy {
 	) => { state?: unknown } | undefined;
 }
 
-export function materializeAttachments(files: AttachmentRef[], policy: AttachmentPolicy): JobContentPart[] {
+export function materializeAttachments(files: Array<AttachmentRef>, policy: AttachmentPolicy): Array<JobContentPart> {
 	if (files.length > MAX_ATTACHMENT_COUNT) {
 		throw new Error(`too many attachments (${files.length} > ${MAX_ATTACHMENT_COUNT})`);
 	}
 	let cwdReal = policy.cwd;
 	try {
 		cwdReal = realpathSync(policy.cwd);
-	} catch {}
-	const parts: JobContentPart[] = [];
+	} catch {
+		// cwd vanished; keep the lexical path for policy checks
+	}
+	const parts: Array<JobContentPart> = [];
 	let total = 0;
 	for (const f of files) {
 		let lexical: string;
@@ -293,7 +316,7 @@ export function materializeAttachments(files: AttachmentRef[], policy: Attachmen
 			parts.push({ type: "image", data: bytes.toString("base64"), mimeType: f.mediaType });
 			continue;
 		}
-		if (bytes.includes(0)) throw new Error(`attachment is binary, not text or image: ${resolved}`);
+		if (bytes.includes(0)) {throw new Error(`attachment is binary, not text or image: ${resolved}`);}
 		let text: string;
 		try {
 			text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -305,15 +328,19 @@ export function materializeAttachments(files: AttachmentRef[], policy: Attachmen
 	return parts;
 }
 
+function requestInputReply(text: string) {
+	return { content: [{ type: "text" as const, text }], details: {} };
+}
+
 // --- receiver wiring ---
 export default function (pi: ExtensionAPI) {
 	registerAgentDefinitionLink(pi);
 	const port = Number(process.env.AGENT_A2A_PORT || 0);
-	if (!port) return;
+	if (!port) {return;}
 	const name = process.env.AGENT_NAME || "agent";
 	const description = process.env.AGENT_DESCRIPTION || "";
 	const authToken = process.env.AGENT_TOKEN || "";
-	const jobTimeoutMs = Number(process.env.AGENT_JOB_TIMEOUT_MS || 240_000);
+	const jobTimeoutMs = Number(process.env.AGENT_JOB_TIMEOUT_MS || DEFAULT_JOB_TIMEOUT_MS);
 	const maxTurns = Number(process.env.AGENT_MAX_TURNS || 0); // 0 = unlimited
 	// Launcher registry file for ephemeral instances: touched on each task
 	// (and heartbeat while a task runs) so the launcher's lazy reap only
@@ -325,24 +352,28 @@ export default function (pi: ExtensionAPI) {
 	const host: HostSession = {
 		branch: () => {
 			try {
-				return (ctxRef?.sessionManager?.getBranch?.() ?? []) as unknown as SessionEntryLike[];
+				return ctxRef?.sessionManager?.getBranch?.() ?? [];
 			} catch {
 				return [];
 			}
 		},
-		dispatch: (content: string | JobContentPart[]) => {
+		dispatch: (content: string | Array<JobContentPart>) => {
 			pi.sendUserMessage(content, { deliverAs: "followUp" });
 		},
 		abort: () => {
 			try {
 				ctxRef?.abort?.();
-			} catch {}
+			} catch {
+				// session already gone; abort is best-effort
+			}
 		},
 		touchActivity: () => {
-			if (!lastSeenFile) return;
+			if (!lastSeenFile) {return;}
 			try {
 				utimesSync(lastSeenFile, new Date(), new Date());
-			} catch {}
+			} catch {
+				// heartbeat is advisory; a failed touch only risks an early reap
+			}
 		},
 	};
 	const engine = new HostSessionJobEngine({ host, jobTimeoutMs, maxTurns });
@@ -366,21 +397,20 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_id: string, params: { question: string }) {
 			const question = typeof params?.question === "string" ? params.question.trim() : "";
-			const reply = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 			if (!question) {
-				return reply("request_input needs a non-empty question. Ask one specific question, or continue without it.");
+				return requestInputReply("request_input needs a non-empty question. Ask one specific question, or continue without it.");
 			}
 			if (question.length > MAX_QUESTION_CHARS) {
-				return reply(`question is too long (${question.length} chars, max ${MAX_QUESTION_CHARS}); shorten it to the essentials.`);
+				return requestInputReply(`question is too long (${question.length} chars, max ${MAX_QUESTION_CHARS}); shorten it to the essentials.`);
 			}
 			const { recorded, alreadyPending } = engine.requestInput(question);
 			if (alreadyPending) {
-				return reply("A question is already pending for this task. End your turn now; the caller will answer it.");
+				return requestInputReply("A question is already pending for this task. End your turn now; the caller will answer it.");
 			}
 			if (!recorded) {
-				return reply("No caller is waiting on a task right now, so there is nobody to answer this. Continue working, or finish with your best answer.");
+				return requestInputReply("No caller is waiting on a task right now, so there is nobody to answer this. Continue working, or finish with your best answer.");
 			}
-			return reply("Question recorded; it will be delivered to the caller when this turn ends and the task pauses for their answer. End your turn now with a brief note that you are waiting; do not do further work on this task.");
+			return requestInputReply("Question recorded; it will be delivered to the caller when this turn ends and the task pauses for their answer. End your turn now with a brief note that you are waiting; do not do further work on this task.");
 		},
 	});
 
@@ -404,7 +434,9 @@ export default function (pi: ExtensionAPI) {
 			onTaskReceived: () => {
 				try {
 					ctx.ui.notify(`${name}: task received via HTTP :${port}`, "info");
-				} catch {}
+				} catch {
+					// UI layer gone; the task itself still runs
+				}
 			},
 		});
 		const app = createSubagentApp({
@@ -417,16 +449,16 @@ export default function (pi: ExtensionAPI) {
 		});
 		try {
 			server = await listenSubagentServer(app, port);
-		} catch (err: unknown) {
+		} catch (error: unknown) {
 			ctx.ui.notify(
-				`${name}: receiver failed to listen on 127.0.0.1:${port}: ${errorMessage(err)}`,
+				`${name}: receiver failed to listen on 127.0.0.1:${port}: ${errorMessage(error)}`,
 				"error",
 			);
-			console.error(`${name}: receiver listen failed on :${port}`, err);
+			process.stderr.write(`${name}: receiver listen failed on :${port}: ${errorMessage(error)}\n`);
 			return;
 		}
 		server.on("error", (err: Error) => {
-			console.error(`${name}: receiver error`, err);
+			process.stderr.write(`${name}: receiver error: ${err.stack ?? err.message}\n`);
 		});
 		ctx.ui.notify(`${name}: agent receiver listening on 127.0.0.1:${port}`, "info");
 	});
@@ -434,6 +466,10 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		const current = server;
 		server = null;
-		if (current) await new Promise<void>((r) => current.close(() => r()));
+		if (current) {
+			await new Promise<void>((resolve) => {
+				current.close(() => resolve());
+			});
+		}
 	});
 }

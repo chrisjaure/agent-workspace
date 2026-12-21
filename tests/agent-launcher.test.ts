@@ -8,19 +8,41 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { after, describe, test } from "node:test";
 import { compileDefinition, parseDefinition, LauncherError } from "../pi/extensions/subagents/definition.ts";
-import {
-	defaultSurface,
-	ensureSubagent,
-	type Surface,
-} from "../pi/extensions/subagents/launcher.ts";
+import { defaultSurface, ensureSubagent } from '../pi/extensions/subagents/launcher.ts';
+import type { Surface } from '../pi/extensions/subagents/launcher.ts';
 import { readRegistry, writeRegistry } from "../pi/extensions/subagents/registry.ts";
+import { toJsonObject } from "../pi/extensions/subagents/client.ts";
+import type { JsonObject } from "../pi/extensions/subagents/client.ts";
+
+interface BenchAgentRow {
+	subagent: string;
+	name: string;
+	context: string;
+	port: string;
+	pane: string;
+}
+
+function isBenchAgentRow(value: unknown): value is BenchAgentRow {
+	return (
+		typeof value === "object" && value !== null && "subagent" in value && typeof value.subagent === "string" &&
+		"name" in value && typeof value.name === "string" && "context" in value && typeof value.context === "string" &&
+		"port" in value && typeof value.port === "string" && "pane" in value && typeof value.pane === "string"
+	);
+}
+
+function parseJsonObject(text: string): JsonObject {
+	const parsed = toJsonObject(JSON.parse(text));
+	assert.ok(parsed, "expected a JSON object");
+	return parsed;
+}
 
 const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
@@ -28,17 +50,17 @@ interface FakePane {
 	name: string;
 	cwd: string;
 	env: Record<string, string>;
-	argv: string[];
+	argv: Array<string>;
 	server?: Server;
 }
 
 class FakeSurface implements Surface {
 	seq = 0;
 	panes = new Map<string, FakePane>();
-	closed: string[] = [];
+	closed: Array<string> = [];
 	startServer = true;
 
-	async openStacked(name: string, cwd: string, env: Record<string, string>, argv: string[]): Promise<string> {
+	async openStacked(name: string, cwd: string, env: Record<string, string>, argv: Array<string>): Promise<string> {
 		const id = `terminal_${++this.seq}`;
 		const pane: FakePane = { name, cwd, env: { ...env }, argv: [...argv] };
 		if (this.startServer) {
@@ -51,7 +73,9 @@ class FakeSurface implements Surface {
 					res.end();
 				}
 			});
-			await new Promise<void>((resolve) => server.listen(Number(env.AGENT_A2A_PORT), "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => {
+				server.listen(Number(env.AGENT_A2A_PORT), "127.0.0.1", resolve);
+			});
 			pane.server = server;
 		}
 		this.panes.set(id, pane);
@@ -67,16 +91,18 @@ class FakeSurface implements Surface {
 		const pane = this.panes.get(id);
 		this.panes.delete(id);
 		if (pane?.server) {
-			await new Promise<void>((resolve) => pane.server?.close(() => resolve()));
+			await new Promise<void>((resolve) => {
+				pane.server?.close(() => resolve());
+			});
 		}
 	}
 
-	async listPanes(): Promise<string[]> {
+	async listPanes(): Promise<Array<string>> {
 		return [...this.panes.keys()];
 	}
 
 	async closeAll(): Promise<void> {
-		for (const id of [...this.panes.keys()]) await this.closePane(id);
+		for (const id of Array.from(this.panes.keys())) {await this.closePane(id);}
 	}
 }
 
@@ -93,10 +119,10 @@ You are tester.
 
 const cleanups: Array<() => Promise<void> | void> = [];
 after(async () => {
-	for (const fn of cleanups.reverse()) await fn();
+	for (const fn of cleanups.reverse()) {await fn();}
 });
 
-function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: Record<string, unknown>) {
+function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: unknown) {
 	const root = mkdtempSync(path.join(tmpdir(), "agent-launcher-test-"));
 	mkdirSync(path.join(root, "agents"), { recursive: true });
 	mkdirSync(path.join(root, "pi", "extensions", "subagents"), { recursive: true });
@@ -125,13 +151,13 @@ function registryPath(stateDir: string, context: string): string {
 	return path.join(stateDir, `tester--${context}.json`);
 }
 
-function throwsPermanent(fn: () => unknown, pattern: RegExp) {
+function throwsPermanent<T>(fn: () => T, pattern: RegExp) {
 	try {
 		fn();
-	} catch (err) {
-		assert.ok(err instanceof LauncherError, `expected LauncherError, got ${String(err)}`);
-		assert.equal(err.permanent, true, `expected permanent: ${err.message}`);
-		assert.match(err.message, pattern);
+	} catch (error) {
+		assert.ok(error instanceof LauncherError, `expected LauncherError, got ${String(error)}`);
+		assert.equal(error.permanent, true, `expected permanent: ${error.message}`);
+		assert.match(error.message, pattern);
 		return;
 	}
 	assert.fail(`expected permanent LauncherError matching ${pattern}`);
@@ -226,18 +252,21 @@ body
 	});
 
 	test("non-native YAML types are permanent parse failures", () => {
-		const wrap = (fm: string) => `---\nname: tester\nmodel: m\n${fm}\n---\nbody\n`;
-		throwsPermanent(() => parseDefinition(wrap("tools: read, grep")), /tools must be a list/);
-		throwsPermanent(() => parseDefinition(wrap("tools: \"[read, grep]\"" )), /tools must be a list/);
-		throwsPermanent(() => parseDefinition(wrap("tools: [read, 5]")), /tools items must be strings/);
-		throwsPermanent(() => parseDefinition(wrap("max_turns: \"40\"")), /max_turns must be an integer/);
+		throwsPermanent(() => parseDefinition(wrapFrontmatter("tools: read, grep")), /tools must be a list/);
+		throwsPermanent(() => parseDefinition(wrapFrontmatter("tools: \"[read, grep]\"" )), /tools must be a list/);
+		throwsPermanent(() => parseDefinition(wrapFrontmatter("tools: [read, 5]")), /tools items must be strings/);
+		throwsPermanent(() => parseDefinition(wrapFrontmatter("max_turns: \"40\"")), /max_turns must be an integer/);
 		throwsPermanent(
 			() => parseDefinition("---\nname: tester\nmodel: 123\n---\nbody\n"),
 			/model must be a string/,
 		);
-		throwsPermanent(() => parseDefinition(wrap("thinking: true")), /thinking must be a string/);
+		throwsPermanent(() => parseDefinition(wrapFrontmatter("thinking: true")), /thinking must be a string/);
 	});
 });
+
+function wrapFrontmatter(fm: string): string {
+	return `---\nname: tester\nmodel: m\n${fm}\n---\nbody\n`;
+}
 
 function ValidDefWith(extraFrontmatterLine: string): string {
 	return `---
@@ -250,14 +279,16 @@ You are tester.
 `;
 }
 
+function compile(text: string, root = "/ws") {
+	return compileDefinition({
+		agentName: "tester",
+		text,
+		workspaceRoot: root,
+		sessionId: "agent-tester-ctx",
+	});
+}
+
 describe("compileDefinition validation", () => {
-	const compile = (text: string, root = "/ws") =>
-		compileDefinition({
-			agentName: "tester",
-			text,
-			workspaceRoot: root,
-			sessionId: "agent-tester-ctx",
-		});
 
 	test("name mismatch is permanent", () => {
 		throwsPermanent(() => compile(VALID_DEF.replace("name: tester", "name: other")), /does not match filename/);
@@ -361,7 +392,7 @@ describe("ensureSubagent lifecycle", () => {
 
 		const regFile = registryPath(ws.stateDir, "ctx-spawn");
 		assert.equal(statSync(regFile).mode & 0o777, 0o600);
-		const reg = JSON.parse(readFileSync(regFile, "utf8")) as Record<string, unknown>;
+		const reg = parseJsonObject(readFileSync(regFile, "utf8"));
 		assert.equal(typeof reg.port, "number");
 		assert.equal(reg.paneId, "terminal_1");
 		assert.match(String(reg.defHash), /^[0-9a-f]{32}$/);
@@ -371,13 +402,15 @@ describe("ensureSubagent lifecycle", () => {
 
 		// bench agents regression: the node entry parses the TS-written
 		// registry through the shared registry lib.
-		const agentsEnv = { ...process.env, AGENT_WORKSPACE_DIR: ws.root, XDG_STATE_HOME: ws.xdg };
+		const agentsEnv: NodeJS.ProcessEnv = { ...process.env, AGENT_WORKSPACE_DIR: ws.root, XDG_STATE_HOME: ws.xdg };
 		delete agentsEnv.SURFACE_BIN;
 		const agentsOut = execFileSync(path.join(repoRoot, "bin", "bench-commands", "agents"), ["--json"], {
 			encoding: "utf8",
 			env: agentsEnv,
 		});
-		const rows = JSON.parse(agentsOut) as Array<Record<string, string>>;
+		const parsedRows: unknown = JSON.parse(agentsOut);
+		assert.ok(Array.isArray(parsedRows), `bench agents output is not a JSON array: ${agentsOut}`);
+		const rows = parsedRows.filter(isBenchAgentRow);
 		const row = rows.find((r) => r.subagent === "tester--ctx-spawn");
 		assert.ok(row, `bench agents row missing: ${agentsOut}`);
 		const port = info.endpoint.split(":").at(-1);
@@ -436,7 +469,7 @@ describe("ensureSubagent lifecycle", () => {
 		const info = await ensureSubagent("tester", "ctx-agentdir", opts);
 		const pane = ws.surface.panes.get(info.pane!)!;
 		assert.equal(pane.env.PI_CODING_AGENT_DIR, path.join(ws.root, "pi"));
-		const reg = JSON.parse(readFileSync(registryPath(ws.stateDir, "ctx-agentdir"), "utf8")) as Record<string, unknown>;
+		const reg = parseJsonObject(readFileSync(registryPath(ws.stateDir, "ctx-agentdir"), "utf8"));
 		assert.equal(reg.agentDir, path.join(ws.root, "pi"));
 	});
 
@@ -458,7 +491,7 @@ describe("ensureSubagent lifecycle", () => {
 		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
 		const first = await ensureSubagent("tester", "ctx-foreign", opts);
 		const regFile = registryPath(ws.stateDir, "ctx-foreign");
-		const reg = JSON.parse(readFileSync(regFile, "utf8")) as Record<string, unknown>;
+		const reg = parseJsonObject(readFileSync(regFile, "utf8"));
 		reg.agentDir = "/foreign/agent-dir";
 		writeFileSync(regFile, `${JSON.stringify(reg, null, 2)}\n`);
 		const second = await ensureSubagent("tester", "ctx-foreign", opts);
@@ -517,7 +550,9 @@ describe("ensureSubagent lifecycle", () => {
 			signal: controller.signal,
 		});
 		pending.catch(() => {});
-		await new Promise((r) => setTimeout(r, 200));
+		await new Promise((r) => {
+			setTimeout(r, 200);
+		});
 		controller.abort();
 		await assert.rejects(pending, (err: unknown) => {
 			assert.ok(err instanceof LauncherError);
@@ -670,7 +705,7 @@ function writeFakeSurface(root: string): string {
 			"  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);",
 			'  fs.mkdirSync(path.join(dir, "panes"), { recursive: true });',
 			'  const id = "terminal_" + (fs.readdirSync(path.join(dir, "panes")).length + 1);',
-			'  fs.appendFileSync(path.join(dir, "surface.log"), JSON.stringify({ id, argv: process.argv.slice(2) }) + "\\n");',
+			String.raw`  fs.appendFileSync(path.join(dir, "surface.log"), JSON.stringify({ id, argv: process.argv.slice(2) }) + "\n");`,
 			"  const child = spawn(process.execPath, [path.join(__dirname, 'card-server.cjs'), String(env.AGENT_A2A_PORT), env.AGENT_NAME], { detached: true, stdio: 'ignore' });",
 			"  child.unref();",
 			'  fs.writeFileSync(path.join(dir, "panes", id + ".json"), JSON.stringify({ pid: child.pid }));',
@@ -699,15 +734,21 @@ function killFakePanes(root: string) {
 	try {
 		for (const f of readdirSync(panesDir)) {
 			try {
-				const rec = JSON.parse(readFileSync(path.join(panesDir, f), "utf8")) as { pid?: number };
-				if (rec.pid) process.kill(rec.pid, "SIGTERM");
-			} catch {}
+				const rec: unknown = JSON.parse(readFileSync(path.join(panesDir, f), "utf8"));
+				if (typeof rec === "object" && rec !== null && "pid" in rec && typeof rec.pid === "number") {
+					process.kill(rec.pid, "SIGTERM");
+				}
+			} catch {
+				// pane record vanished or is unreadable; nothing to kill
+			}
 		}
-	} catch {}
+	} catch {
+		// no panes directory; nothing to kill
+	}
 }
 
 async function runEnsureChild(runnerPath: string, root: string, stateDir: string, context: string, surfaceBin: string) {
-	const env = { ...process.env, SURFACE_BIN: surfaceBin, AGENT_WORKSPACE_DIR: root };
+	const env: NodeJS.ProcessEnv = { ...process.env, SURFACE_BIN: surfaceBin, AGENT_WORKSPACE_DIR: root };
 	delete env.AGENT_DEPTH;
 	const { stdout } = await execFileAsync(process.execPath, [runnerPath, "tester", context, root, stateDir], {
 		env,
@@ -715,7 +756,15 @@ async function runEnsureChild(runnerPath: string, root: string, stateDir: string
 		maxBuffer: 4 * 1024 * 1024,
 	});
 	const lastLine = stdout.trim().split("\n").at(-1) ?? "{}";
-	return JSON.parse(lastLine) as { reused: boolean; endpoint: string; pane: string };
+	const parsed: unknown = JSON.parse(lastLine);
+	if (
+		typeof parsed !== "object" || parsed === null || !("reused" in parsed) || typeof parsed.reused !== "boolean" ||
+		!("endpoint" in parsed) || typeof parsed.endpoint !== "string" || !("pane" in parsed) ||
+		typeof parsed.pane !== "string"
+	) {
+		throw new Error(`unexpected ensure-child output: ${lastLine}`);
+	}
+	return { reused: parsed.reused, endpoint: parsed.endpoint, pane: parsed.pane };
 }
 
 describe("default surface adapter", () => {
@@ -734,7 +783,10 @@ describe("default surface adapter", () => {
 			const entries = readFileSync(path.join(ws.root, "surface.log"), "utf8")
 				.trim()
 				.split("\n")
-				.map((l) => JSON.parse(l) as { argv: string[] });
+				.map((l) => {
+					const argv = toJsonObject(JSON.parse(l))?.argv;
+					return { argv: Array.isArray(argv) ? argv : [] };
+				});
 			assert.ok(!entries[0].argv.includes("mise"), "path provider: no mise prefix");
 			if (hasMise) {
 				const argv = entries[1].argv;
@@ -782,15 +834,17 @@ describe("ensureSubagent across processes", () => {
 			]);
 			assert.equal(a.endpoint, b.endpoint);
 			assert.equal(a.pane, b.pane);
-			assert.deepEqual([a.reused, b.reused].sort(), [false, true]);
+			assert.deepEqual([a.reused, b.reused].sort((x, y) => Number(x) - Number(y)), [false, true]);
 			const logLines = readFileSync(path.join(ws.root, "surface.log"), "utf8").trim().split("\n");
 			assert.equal(logLines.length, 1, "exactly one pane opened");
-			const entry = JSON.parse(logLines[0]) as { argv: string[] };
-			assert.ok(entry.argv.includes("open-stacked"));
-			assert.ok(entry.argv.includes("AGENT_DEPTH=1"), "pane env assignments recorded");
-			assert.ok(entry.argv.includes("-u"), "scrubbed vars passed via env -u");
-			assert.ok(entry.argv.includes("PI_SUBAGENT_PARENT_SESSION"));
-			assert.ok(entry.argv.includes("agent-tester-ctx-multi"), "session id in pane argv");
+			const entry: unknown = JSON.parse(logLines[0]);
+			const argv: Array<unknown> =
+				typeof entry === "object" && entry !== null && "argv" in entry && Array.isArray(entry.argv) ? entry.argv : [];
+			assert.ok(argv.includes("open-stacked"));
+			assert.ok(argv.includes("AGENT_DEPTH=1"), "pane env assignments recorded");
+			assert.ok(argv.includes("-u"), "scrubbed vars passed via env -u");
+			assert.ok(argv.includes("PI_SUBAGENT_PARENT_SESSION"));
+			assert.ok(argv.includes("agent-tester-ctx-multi"), "session id in pane argv");
 		} finally {
 			killFakePanes(ws.root);
 		}

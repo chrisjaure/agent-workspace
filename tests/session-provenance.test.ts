@@ -16,7 +16,7 @@ type Handler = (_event: unknown, ctx: { cwd: string }) => Promise<void>;
 const savedEnv = { ...process.env };
 after(() => {
 	for (const key of Object.keys(process.env)) {
-		if (!(key in savedEnv)) delete process.env[key];
+		if (!(key in savedEnv)) {delete process.env[key];}
 	}
 	Object.assign(process.env, savedEnv);
 });
@@ -28,7 +28,8 @@ function captureHandler(): Handler {
 			handler = fn;
 		},
 	};
-	sessionProvenanceExtension(fakePi as never);
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake pi implements only the used surface
+	sessionProvenanceExtension(fakePi as Parameters<typeof sessionProvenanceExtension>[0]);
 	assert.ok(handler, "extension registered no session_start handler");
 	return handler;
 }
@@ -45,7 +46,7 @@ function gitRepo(withHooks: boolean): string {
 
 function clearGitConfigEnv() {
 	for (const key of Object.keys(process.env)) {
-		if (key.startsWith("GIT_CONFIG_")) delete process.env[key];
+		if (key.startsWith("GIT_CONFIG_")) {delete process.env[key];}
 	}
 }
 

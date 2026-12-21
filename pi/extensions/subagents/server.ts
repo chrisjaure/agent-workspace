@@ -5,14 +5,11 @@
 // loopback for launcher readiness checks, as before.
 import { timingSafeEqual } from "node:crypto";
 import type { Server } from "node:http";
-import express, { type NextFunction, type Request, type Response } from "express";
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import type { AgentCard } from "@a2a-js/sdk";
-import {
-	DefaultRequestHandler,
-	InMemoryTaskStore,
-	type AgentExecutor,
-	type TaskStore,
-} from "@a2a-js/sdk/server";
+import { DefaultRequestHandler, InMemoryTaskStore } from '@a2a-js/sdk/server';
+import type { AgentExecutor, TaskStore } from '@a2a-js/sdk/server';
 import { agentCardHandler, jsonRpcHandler, UserBuilder } from "@a2a-js/sdk/server/express";
 
 export { AgentEvent } from "@a2a-js/sdk/server";
@@ -61,17 +58,20 @@ export function buildAgentCard(opts: {
 	};
 }
 
+const BEARER_PREFIX = "Bearer ";
+const HTTP_STATUS_UNAUTHORIZED = 401;
+
 function bearerAuth(token: string) {
 	return (req: Request, res: Response, next: NextFunction) => {
 		const header = String(req.headers.authorization ?? "");
-		const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
+		const provided = header.startsWith(BEARER_PREFIX) ? header.slice(BEARER_PREFIX.length) : "";
 		const a = Buffer.from(provided);
 		const b = Buffer.from(token);
 		if (a.length !== b.length || !timingSafeEqual(a, b)) {
-			res.status(401).json({
+			res.status(HTTP_STATUS_UNAUTHORIZED).json({
 				jsonrpc: "2.0",
 				id: null,
-				error: { code: -32004, message: "unauthorized" },
+				error: { code: -32_004, message: "unauthorized" },
 			});
 			return;
 		}

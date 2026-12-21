@@ -5,10 +5,10 @@
 # extension inputs changed relative to HEAD (including untracked files).
 #
 #   no relevant changes            -> print a skip message, exit 0
-#   pi/package.json, pi/package-lock.json, pi/tsconfig.json, mise.toml
-#                                    -> full: version-sync check, tsc, all tests/*.test.ts
+#   pi/package.json, pi/package-lock.json, pi/tsconfig.json, pi/oxlint.config.ts, mise.toml
+#                                    -> full: version-sync check, tsc, oxlint (extensions + tests), all tests/*.test.ts
 #   pi/extensions/<name>.ts or pi/extensions/<name>/...
-#                                    -> tsc + tests/<name>.test.ts (if it exists)
+#                                    -> tsc + oxlint + tests/<name>.test.ts (if it exists)
 #   .pi/extensions/<name>.ts         -> tsc + tests/<name>.test.ts (project-local)
 #   tests/<name>.test.ts             -> tsc + that test file
 #
@@ -41,7 +41,7 @@ full=0
 names=""
 for file in $changed; do
 	case "$file" in
-	pi/package.json | pi/package-lock.json | pi/tsconfig.json | mise.toml)
+	pi/package.json | pi/package-lock.json | pi/tsconfig.json | pi/oxlint.config.ts | mise.toml)
 		full=1
 		;;
 	.pi/extensions/*.ts)
@@ -90,6 +90,12 @@ fi
 
 printf 'extension-check: typechecking pi/extensions\n'
 pi/node_modules/.bin/tsc --noEmit -p pi/tsconfig.json
+
+printf 'extension-check: linting pi/extensions\n'
+(cd pi && ./node_modules/.bin/oxlint extensions)
+
+printf 'extension-check: linting tests\n'
+(cd pi && ./node_modules/.bin/oxlint "$repo_root/tests")
 
 test_files=""
 if [ "$full" -eq 1 ]; then

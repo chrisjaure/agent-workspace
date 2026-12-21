@@ -100,6 +100,12 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 				"path/external-directory access needs human approval, and launched subagents fail fast instead of prompting (the caller is blocked waiting for a reply)",
 		};
 	}
+	// request_input is always available to launched subagents: explicit
+	// allowlists get it appended at compile time, and no-allowlist
+	// definitions (empty AGENT_TOOLS) must not deny the ask tool.
+	if (toolName === REQUEST_INPUT_TOOL) {
+		return { kind: "allow" };
+	}
 	const declared = (process.env.AGENT_TOOLS || "")
 		.split(",")
 		.map((s) => s.trim())

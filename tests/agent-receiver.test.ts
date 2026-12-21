@@ -462,6 +462,23 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		assert.ok(texts.some((t) => t.includes("blue")), "answer retained in history");
 	});
 
+	test("cancelling a paused (input-required) task terminates it instead of hanging", async () => {
+		const { base, host } = await start();
+		host.behavior.requestInputQuestion = "Which color should I use?";
+		const client = await makeClient(base, TOKEN);
+		const ack = await dispatchAsync(client, "paint the fence", "ctx-ask-cancel");
+		const paused = await pollTask(client, ack.id);
+		assert.equal(paused.status?.state, TaskState.TASK_STATE_INPUT_REQUIRED);
+		// Pre-fix this await hung: no live job existed to publish the
+		// terminal canceled event the SDK cancel flow waits for.
+		await Promise.race([
+			client.cancelTask({ id: ack.id }),
+			new Promise((_resolve, reject) => setTimeout(() => reject(new Error("cancelTask hung")), 5000)),
+		]);
+		const cancelled = await pollTask(client, ack.id);
+		assert.equal(cancelled.status?.state, TaskState.TASK_STATE_CANCELED);
+	});
+
 	test("request_input tool validates input and refuses when no caller waits", async () => {
 		const { host } = await start();
 		const tool = host.registeredTools.find((t) => t.name === "request_input");
@@ -502,6 +519,26 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		engine.handleTurnEnd();
 		engine.handleAgentSettled();
 		assert.deepEqual(await second.done, { kind: "completed", reply: "done" });
+	});
+
+	test("engine: a question recorded on the budget-trip turn still finishes input_required", async () => {
+		const branch: Entry[] = [];
+		const engine = new HostSessionJobEngine({
+			host: {
+				branch: () => branch.slice(),
+				dispatch: (text: string) => branch.push({ type: "message", message: { role: "user", content: text } }),
+				abort: () => {},
+				touchActivity: () => {},
+			},
+			jobTimeoutMs: 5000,
+			maxTurns: 1,
+		});
+		const first = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		await waitFor(() => branch.length === 1);
+		assert.deepEqual(engine.requestInput("color?"), { recorded: true, alreadyPending: false });
+		engine.handleTurnEnd(); // turns=1 trips the budget on the asking turn
+		engine.handleAgentSettled();
+		assert.deepEqual(await first.done, { kind: "input_required", question: "color?" });
 	});
 });
 
@@ -816,6 +853,16 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		const pathAsk = await decide({ toolName: "read", accessIntent: { surface: "external_directory_read" } });
 		assert.equal(pathAsk.kind, "deny");
 		assert.match(pathAsk.reason ?? "", /fail fast/);
+	});
+
+	test("launched with no allowlist (empty AGENT_TOOLS): request_input allowed, other tools still denied", async () => {
+		process.env.AGENT_A2A_PORT = "19999";
+		process.env.AGENT_TOOLS = "";
+		assert.deepEqual(await decide({ toolName: "request_input", accessIntent: { surface: "tool" } }), {
+			kind: "allow",
+		});
+		const read = await decide({ toolName: "read", accessIntent: { surface: "tool" } });
+		assert.equal(read.kind, "deny");
 	});
 
 });

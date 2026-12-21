@@ -277,13 +277,16 @@ export class HostSessionJobEngine {
 				this.finish(job, { kind: "timeout", stage: "run" });
 			} else if (job.abortReason === "cancelled") {
 				this.finish(job, { kind: "cancelled" });
-			} else if (job.budgetExceeded) {
-				this.finish(job, { kind: "budget_exceeded", turns: job.turns });
 			} else if (job.inputRequest !== null) {
-				// Cancelled/timeout/budget above outrank a pending question;
-				// a normally settled turn with a recorded question is
+				// Cancelled/timeout above outrank a pending question, but a
+				// recorded question outranks budget: budget may trip on the
+				// very turn that asked (max_turns: 1 asks always would),
+				// and the caller must still receive the question. A
+				// normally settled turn with a recorded question is
 				// input_required, never a reply.
 				this.finish(job, { kind: "input_required", question: job.inputRequest ?? "" });
+			} else if (job.budgetExceeded) {
+				this.finish(job, { kind: "budget_exceeded", turns: job.turns });
 			} else {
 				const reply = this.replyFor(job);
 				this.finish(job, reply ? { kind: "completed", reply } : { kind: "empty_reply" });

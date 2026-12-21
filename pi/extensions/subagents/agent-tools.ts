@@ -404,22 +404,34 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 				const info = await ensure(params.name, contextId, signal, ensureWithDeps);
 				endpoint = info.endpoint;
 				const outcome = await delegateViaA2a(info, params.task, contextId, signal, params.taskId);
-				const out: DelegateDetails & { endpoint: string } =
-					outcome.status === "completed"
-						? {
-								status: "completed",
-								reply: outcome.reply,
-								contextId: outcome.contextId,
-								taskId: outcome.taskId,
-								endpoint: info.endpoint,
-							}
-						: {
-								status: "input_required",
-								question: outcome.question,
-								contextId: outcome.contextId,
-								taskId: outcome.taskId,
-								endpoint: info.endpoint,
-							};
+				// Exhaustive over DelegateOutcome: a new status must fail
+				// compilation here until it is deliberately mapped, rather
+				// than silently falling into the input_required shape.
+				let out: DelegateDetails & { endpoint: string };
+				switch (outcome.status) {
+					case "completed":
+						out = {
+							status: "completed",
+							reply: outcome.reply,
+							contextId: outcome.contextId,
+							taskId: outcome.taskId,
+							endpoint: info.endpoint,
+						};
+						break;
+					case "input_required":
+						out = {
+							status: "input_required",
+							question: outcome.question,
+							contextId: outcome.contextId,
+							taskId: outcome.taskId,
+							endpoint: info.endpoint,
+						};
+						break;
+					default: {
+						const unreachable: never = outcome;
+						throw new Error(`unhandled delegate outcome: ${JSON.stringify(unreachable)}`);
+					}
+				}
 				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
 			} catch (err) {
 				const delegateErr =

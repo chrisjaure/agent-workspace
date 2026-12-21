@@ -30,6 +30,7 @@ const FULL_INPUTS = new Set([
 	"pi/package.json",
 	"pi/package-lock.json",
 	"pi/tsconfig.json",
+	"pi/oxlint.config.ts",
 	"pi/scripts/affected.mjs",
 	"tests/check-fast.sh",
 	"tests/extension-check.sh",

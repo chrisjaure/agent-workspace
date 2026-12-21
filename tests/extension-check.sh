@@ -9,7 +9,8 @@
 #                          FULL for configuration inputs, unresolved imports, or
 #                          TypeScript no test reaches; else the affected tests
 #
-# The selector is conservative: unknown inputs escalate to a full run rather
+# Triggered runs typecheck (tsc) and lint (oxlint) before the tests. The
+# selector is conservative: unknown inputs escalate to a full run rather
 # than silently skipping. --all forces full mode regardless of changes.
 #
 # Requires pi/node_modules (run: npm --prefix pi install) when triggered.
@@ -72,6 +73,12 @@ fi
 
 printf 'extension-check: typechecking pi/extensions\n'
 pi/node_modules/.bin/tsc --noEmit -p pi/tsconfig.json
+
+printf 'extension-check: linting pi/extensions\n'
+(cd pi && ./node_modules/.bin/oxlint extensions)
+
+printf 'extension-check: linting tests\n'
+(cd pi && ./node_modules/.bin/oxlint "$repo_root/tests")
 
 if [ "$full" -eq 1 ]; then
 	for t in tests/*.test.ts; do

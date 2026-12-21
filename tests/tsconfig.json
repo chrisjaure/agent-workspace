@@ -1,0 +1,9 @@
+{
+	"extends": "../pi/tsconfig.json",
+	"compilerOptions": {
+		"types": ["node"],
+		"typeRoots": ["../pi/node_modules/@types"]
+	},
+	"include": ["*.test.ts", "../pi/extensions/**/*.ts"],
+	"exclude": ["../pi/extensions/node_modules", "../pi/node_modules"]
+}

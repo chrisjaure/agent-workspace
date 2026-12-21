@@ -15,9 +15,11 @@ import {
 	select,
 } from "../pi/scripts/affected.mjs";
 
-const dirs: string[] = [];
+const dirs: Array<string> = [];
 after(() => {
-	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+	for (const dir of dirs) {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 function fixture(files: Record<string, string>): string {
@@ -32,7 +34,7 @@ function fixture(files: Record<string, string>): string {
 }
 
 const noInputs = new Set<string>();
-const sorted = (values: string[]) => [...values].sort();
+const sorted = (values: Array<string>) => [...values].sort();
 
 describe("importSpecifiers", () => {
 	test("static, type-only, side-effect, and literal dynamic imports", () => {
@@ -113,19 +115,29 @@ describe("select", () => {
 	const graph = selectGraph;
 	const one = path.join(root, "tests/one.test.ts");
 	const two = path.join(root, "tests/two.test.ts");
+	const selectedTests = (
+		changed: Array<string>,
+		options: { fullInputs?: Set<string>; opaque?: Set<string> } = {},
+	): Array<string> => {
+		const result = select(changed, graph, { root, ...options });
+		if (result.full) {
+			assert.fail(result.reason);
+		}
+		return result.tests;
+	};
 
 	test("a changed test file selects itself", () => {
-		assert.deepEqual(select(["tests/one.test.ts"], graph, { root, fullInputs: noInputs }).tests, [one]);
+		assert.deepEqual(selectedTests(["tests/one.test.ts"]), [one]);
 	});
 
 	test("a shared dependency selects every test that reaches it", () => {
-		assert.deepEqual(select(["src/shared.ts"], graph, { root, fullInputs: noInputs }).tests, sorted([one, two]));
+		assert.deepEqual(selectedTests(["src/shared.ts"]), sorted([one, two]));
 	});
 
 	test("a test with an opaque import runs whenever a TS file changed", () => {
 		const opaque = new Set([one]);
-		assert.deepEqual(select(["src/b.ts"], graph, { root, fullInputs: noInputs }).tests, [two]);
-		assert.deepEqual(select(["src/b.ts"], graph, { root, fullInputs: noInputs, opaque }).tests, sorted([one, two]));
+		assert.deepEqual(selectedTests(["src/b.ts"]), [two]);
+		assert.deepEqual(selectedTests(["src/b.ts"], { opaque }), sorted([one, two]));
 	});
 
 	test("a TS file no test reaches escalates to full", () => {

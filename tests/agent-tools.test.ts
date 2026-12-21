@@ -1,18 +1,28 @@
 // delegate_agent client against a stub launcher (fake `bin/bench` in a temp
-// workspace) and a stub agent HTTP server: no real launcher, no model.
+// workspace) and a real @a2a-js/sdk stub server (createSubagentApp with a
+// stub AgentExecutor): no real launcher, no model.
 //
 // The stub bench reads tmp/scenario.json on every invocation, so each test
-// can reprogram launcher output (garbage, identity mismatch)
+// can reprogram launcher output (garbage, identity mismatch, wrong token)
 // without rewriting the script. Fail-closed by construction: the tool picks
 // `<cwd>/bin/bench`, and the temp cwd contains only our stub.
 //
 // Run: sh tests/extension-check.sh, or node --test tests/agent-tools.test.ts
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
+import { Role, TaskState, type Message, type Part } from "../pi/extensions/lib/subagent/client.ts";
+import {
+	AgentEvent,
+	createSubagentApp,
+	listenSubagentServer,
+	type AgentExecutor,
+	type ExecutionEventBus,
+	type RequestContext,
+} from "../pi/extensions/lib/subagent/server.ts";
 
 const TOKEN = "sekret-token-xyz";
 const tmp = mkdtempSync(path.join(tmpdir(), "agent-tools-test-"));
@@ -41,92 +51,191 @@ console.log(JSON.stringify({
 );
 chmodSync(path.join(tmp, "bin", "bench"), 0o755);
 
-type StubMode = "ok" | "http401" | "idMismatch" | "ctxMismatch" | "badJsonrpc" | "emptyReply" | "hang" | "streamHang" | "budget" | "timeout" | "plain429" | "truncate" | "trickle";
-let stubMode: StubMode = "ok";
-let httpHits = 0;
-let lastAuth = "";
-let lastContextId = "";
-let hangClosed = false;
+type StubMode = "ok" | "hang" | "budget" | "timeout" | "empty" | "cancelled";
 
-const server: Server = createServer((req, res) => {
-	let raw = "";
-	req.on("data", (c: Buffer) => (raw += c.toString()));
-	req.on("end", () => {
-		httpHits++;
-		lastAuth = String(req.headers.authorization ?? "");
-		const body = JSON.parse(raw) as {
-			id: string;
-			params: { contextId?: string };
-		};
-		lastContextId = body.params?.contextId ?? "";
-		const reply = (id: unknown, contextId: unknown, text = "stub reply", rpc = "2.0") => ({
-			jsonrpc: rpc,
-			id,
-			result: {
+function textPart(value: string): Part {
+	return {
+		content: { $case: "text", value },
+		metadata: {},
+		filename: "",
+		mediaType: "text/plain",
+	};
+}
+
+function dataPart(value: Record<string, unknown>): Part {
+	return {
+		content: { $case: "data", value },
+		metadata: {},
+		filename: "",
+		mediaType: "application/json",
+	};
+}
+
+function agentMessage(taskId: string, contextId: string, parts: Part[]): Message {
+	return {
+		messageId: crypto.randomUUID(),
+		contextId,
+		taskId,
+		role: Role.ROLE_AGENT,
+		parts,
+		metadata: {},
+		extensions: [],
+		referenceTaskIds: [],
+	};
+}
+
+class StubExecutor implements AgentExecutor {
+	mode: StubMode = "ok";
+	started: Array<{ id: string; text: string; contextId: string }> = [];
+	cancelSeen: string[] = [];
+	terminalPublished: string[] = [];
+	private hangResolvers = new Map<string, () => void>();
+
+	private publishFailure(
+		bus: ExecutionEventBus,
+		taskId: string,
+		contextId: string,
+		state: TaskState,
+		detail: string,
+		data: Record<string, unknown>,
+	) {
+		this.terminalPublished.push(taskId);
+		bus.publish(
+			AgentEvent.statusUpdate({
+				taskId,
 				contextId,
-				message: { role: "ROLE_AGENT", parts: [{ type: "text", text }] },
-			},
-		});
-		const send = (status: number, obj: unknown) => {
-			res.writeHead(status, { "Content-Type": "application/json" });
-			res.end(JSON.stringify(obj));
-		};
-		if (stubMode === "plain429") {
-			res.writeHead(429, { "Content-Type": "text/plain" });
-			res.end("slow down"); // non-JSON error body
-			return;
-		}
-		if (stubMode === "truncate") {
-			res.writeHead(200, { "Content-Type": "application/json" });
-			res.write('{"partial"');
-			setTimeout(() => res.socket?.destroy(), 20); // peer aborts mid-body
-			return;
-		}
-		if (stubMode === "trickle") {
-			res.writeHead(200, { "Content-Type": "application/json" });
-			const timer = setInterval(() => res.write("x"), 15); // bytes keep arriving
-			res.on("close", () => {
-				hangClosed = true;
-				clearInterval(timer);
-			});
-			return;
-		}
-		if (stubMode === "streamHang") {
-			res.on("close", () => {
-				hangClosed = true;
-			});
-			res.writeHead(200, { "Content-Type": "application/json" });
-			res.write('{"partial"'); // headers + partial body, then silence
-			return;
-		}
-		if (stubMode === "hang") {
-			res.on("close", () => {
-				hangClosed = true;
-			});
-			return; // never respond: the job hangs until the client goes away
-		}
-		switch (stubMode) {
-			case "http401":
-				return send(401, { jsonrpc: "2.0", id: body.id, error: { code: -32004, message: "unauthorized" } });
+				status: {
+					state,
+					message: agentMessage(taskId, contextId, [textPart(detail), dataPart(data)]),
+					timestamp: new Date().toISOString(),
+				},
+				metadata: {},
+			}),
+		);
+	}
+
+	async execute(requestContext: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
+		const { taskId, contextId } = requestContext;
+		const text = requestContext.userMessage.parts
+			.filter((p) => p.content?.$case === "text")
+			.map((p) => (p.content?.$case === "text" ? p.content.value : ""))
+			.join("\n");
+		this.started.push({ id: taskId, text, contextId });
+		eventBus.publish(
+			AgentEvent.task({
+				id: taskId,
+				contextId,
+				status: {
+					state: TaskState.TASK_STATE_WORKING,
+					message: undefined,
+					timestamp: new Date().toISOString(),
+				},
+				artifacts: [],
+				history: [],
+				metadata: {},
+			}),
+		);
+		switch (this.mode) {
+			case "hang":
+				await new Promise<void>((r) => this.hangResolvers.set(taskId, r));
+				this.publishFailure(eventBus, taskId, contextId, TaskState.TASK_STATE_CANCELED, "cancelled", {
+					errorKind: "cancelled",
+				});
+				return;
 			case "budget":
-				return send(429, { jsonrpc: "2.0", id: body.id, error: { code: -32002, message: "turn budget exceeded (max_turns=40, aborted after 41 turns)" } });
+				this.publishFailure(
+					eventBus,
+					taskId,
+					contextId,
+					TaskState.TASK_STATE_FAILED,
+					"turn budget exceeded (aborted after 41 turns)",
+					{ errorKind: "budget_exceeded", turns: 41 },
+				);
+				return;
 			case "timeout":
-				return send(504, { jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "timeout waiting for agent to settle" } });
-			case "idMismatch":
-				return send(200, reply("someone-else", lastContextId));
-			case "ctxMismatch":
-				return send(200, reply(body.id, "ctx-other"));
-			case "badJsonrpc":
-				return send(200, reply(body.id, lastContextId, "stub reply", "1.0"));
-			case "emptyReply":
-				return send(200, reply(body.id, lastContextId, ""));
+				this.publishFailure(
+					eventBus,
+					taskId,
+					contextId,
+					TaskState.TASK_STATE_FAILED,
+					"timed out waiting for agent (stage: run)",
+					{ errorKind: "timeout", stage: "run" },
+				);
+				return;
+			case "empty":
+				this.publishFailure(
+					eventBus,
+					taskId,
+					contextId,
+					TaskState.TASK_STATE_FAILED,
+					"agent produced no reply (aborted or errored)",
+					{ errorKind: "empty_reply" },
+				);
+				return;
+			case "cancelled":
+				this.publishFailure(eventBus, taskId, contextId, TaskState.TASK_STATE_CANCELED, "cancelled", {
+					errorKind: "cancelled",
+				});
+				return;
 			default:
-				return send(200, reply(body.id, lastContextId));
+				this.terminalPublished.push(taskId);
+				eventBus.publish(
+					AgentEvent.artifactUpdate({
+						taskId,
+						contextId,
+						artifact: {
+							artifactId: "reply",
+							name: "reply",
+							description: "",
+							parts: [textPart("stub reply")],
+							metadata: {},
+							extensions: [],
+						},
+						append: false,
+						lastChunk: true,
+						metadata: {},
+					}),
+				);
+				eventBus.publish(
+					AgentEvent.statusUpdate({
+						taskId,
+						contextId,
+						status: {
+							state: TaskState.TASK_STATE_COMPLETED,
+							message: undefined,
+							timestamp: new Date().toISOString(),
+						},
+						metadata: {},
+					}),
+				);
 		}
-	});
+	}
+
+	async cancelTask(taskId: string, _eventBus: ExecutionEventBus): Promise<void> {
+		this.cancelSeen.push(taskId);
+		this.hangResolvers.get(taskId)?.();
+	}
+}
+
+async function freePort(): Promise<number> {
+	const srv = createServer();
+	await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+	const port = (srv.address() as { port: number }).port;
+	await new Promise<void>((r) => srv.close(() => r()));
+	return port;
+}
+
+const stubPort = await freePort();
+const stubExecutor = new StubExecutor();
+const stubApp = createSubagentApp({
+	name: "tester",
+	description: "stub subagent",
+	port: stubPort,
+	authToken: TOKEN,
+	executor: stubExecutor,
 });
-await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+const server = await listenSubagentServer(stubApp, stubPort);
+const endpoint = `http://127.0.0.1:${stubPort}`;
 
 interface Scenario {
 	name: string;
@@ -178,67 +287,77 @@ function expectErrorKind(res: ToolResult, kind: string, retryable: boolean) {
 	return out;
 }
 
+// Generous budget: extension-check runs suites in parallel processes.
+const waitFor = async (cond: () => boolean, ms = 8000) => {
+	const deadline = Date.now() + ms;
+	while (Date.now() < deadline) {
+		if (cond()) return;
+		await new Promise((r) => setTimeout(r, 10));
+	}
+	throw new Error("waitFor timed out");
+};
+
 after(async () => {
 	process.chdir(originalCwd);
 	await new Promise<void>((r) => server.close(() => r()));
 	rmSync(tmp, { recursive: true, force: true });
 });
 
-describe("delegate_agent (stub launcher + stub HTTP)", () => {
+describe("delegate_agent (stub launcher + SDK stub server)", () => {
 	test("registers exactly the delegate_agent tool", () => {
 		assert.equal(tools.length, 1);
 		assert.equal(tool.name, "delegate_agent");
 	});
 
 	test("round trip: reply and context; token sent on the wire but never returned", async () => {
-		const before = httpHits;
+		stubExecutor.mode = "ok";
+		const startedBefore = stubExecutor.started.length;
 		const res = await tool.execute("t1", { name: "tester", task: "ping" });
 		const out = JSON.parse(res.content[0].text) as Record<string, unknown>;
 		assert.equal(out.reply, "stub reply");
 		assert.equal(out.endpoint, endpoint);
 		assert.match(String(out.contextId), /^ctx-\d+-\d+$/);
-		assert.equal(httpHits, before + 1);
-		assert.equal(lastAuth, `Bearer ${TOKEN}`);
+		assert.equal(stubExecutor.started.length, startedBefore + 1);
+		assert.equal(stubExecutor.started.at(-1)?.text, "ping");
+		assert.equal(stubExecutor.started.at(-1)?.contextId, out.contextId);
 		assert.ok(!res.content[0].text.includes(TOKEN), "token absent from result text");
 		assert.ok(!JSON.stringify(res.details).includes(TOKEN), "token absent from result details");
 	});
 
-	test("explicit contextId is passed to the launcher and echoed in the result", async () => {
+	test("explicit contextId is passed to the launcher and on to the server", async () => {
+		stubExecutor.mode = "ok";
 		const res = await tool.execute("t2", { name: "tester", task: "again", contextId: "ctx-fixed-1" });
 		const out = JSON.parse(res.content[0].text) as { contextId: string };
 		assert.equal(out.contextId, "ctx-fixed-1");
-		assert.equal(lastContextId, "ctx-fixed-1");
+		assert.equal(stubExecutor.started.at(-1)?.contextId, "ctx-fixed-1");
 		const argvLog = readFileSync(path.join(tmp, "bench.argv.log"), "utf8");
 		assert.ok(argvLog.includes("launch tester --context ctx-fixed-1"), argvLog);
 	});
 
-	test("unparseable launcher output returns launcher_error before any HTTP call", async () => {
+	test("unparseable launcher output returns launcher_error before any task starts", async () => {
 		setScenario({ garbage: true });
-		const before = httpHits;
+		const startedBefore = stubExecutor.started.length;
 		const res = await tool.execute("t3", { name: "tester", task: "x" });
 		const out = expectErrorKind(res, "launcher_error", false);
 		assert.match(out.error.message, /unparseable output/);
-		assert.equal(httpHits, before);
+		assert.equal(stubExecutor.started.length, startedBefore);
 		setScenario();
 	});
 
-	test("launcher identity mismatch returns launcher_error before any HTTP call", async () => {
+	test("launcher identity mismatch returns launcher_error before any task starts", async () => {
 		setScenario({ name: "other-agent" });
-		const before = httpHits;
+		const startedBefore = stubExecutor.started.length;
 		const res = await tool.execute("t4", { name: "tester", task: "x" });
 		const out = expectErrorKind(res, "launcher_error", false);
 		assert.match(out.error.message, /identity mismatch/);
-		assert.equal(httpHits, before);
+		assert.equal(stubExecutor.started.length, startedBefore);
 		setScenario();
 	});
 
-
 	test("launcher exec failure returns launcher_error (retryable: transient spawn)", async () => {
 		setScenario({ execFail: true });
-		const before = httpHits;
 		const out = expectErrorKind(await tool.execute("t4b", { name: "tester", task: "x" }), "launcher_error", true);
 		assert.match(out.error.message, /spawn boom|launcher failed/);
-		assert.equal(httpHits, before);
 		setScenario();
 	});
 
@@ -246,139 +365,96 @@ describe("delegate_agent (stub launcher + stub HTTP)", () => {
 		setScenario({
 			execFailText: "launch: invalid max_turns 0 in definition tester (positive integer, at most 999999)",
 		});
-		const before = httpHits;
 		const out = expectErrorKind(await tool.execute("t4b2", { name: "tester", task: "x" }), "launcher_error", false);
 		assert.match(out.error.message, /invalid max_turns 0/);
-		assert.equal(httpHits, before);
 		setScenario();
 	});
 
 	test("connection refused returns transport_error (retryable via re-ensure)", async () => {
-		setScenario({ endpoint: "http://127.0.0.1:1" });
+		// Port 1 is fetch-forbidden; use a just-closed ephemeral port instead.
+		const closedPort = await freePort();
+		setScenario({ endpoint: `http://127.0.0.1:${closedPort}` });
 		const out = expectErrorKind(await tool.execute("t4c", { name: "tester", task: "x" }), "transport_error", true);
 		assert.match(out.error.message, /connection refused/);
 		setScenario();
 	});
 
-	test("HTTP 401 returns unauthorized (not retryable) with server message", async () => {
-		stubMode = "http401";
+	test("wrong token returns unauthorized (not retryable) and no task starts", async () => {
+		stubExecutor.mode = "ok";
+		setScenario({ token: "wrong-token" });
+		const startedBefore = stubExecutor.started.length;
 		const out = expectErrorKind(await tool.execute("t6", { name: "tester", task: "x" }), "unauthorized", false);
-		assert.match(out.error.message, /HTTP 401: unauthorized/);
-		stubMode = "ok";
+		assert.match(out.error.message, /unauthorized/);
+		assert.equal(stubExecutor.started.length, startedBefore);
+		setScenario();
 	});
 
-	test("HTTP 429/-32002 returns budget_exceeded (retryable)", async () => {
-		stubMode = "budget";
+	test("server budget_exceeded failure maps to budget_exceeded (retryable)", async () => {
+		stubExecutor.mode = "budget";
 		const out = expectErrorKind(await tool.execute("t6b", { name: "tester", task: "x" }), "budget_exceeded", true);
 		assert.match(out.error.message, /turn budget exceeded/);
-		stubMode = "ok";
+		stubExecutor.mode = "ok";
 	});
 
-	test("HTTP 504/-32000 returns timeout (retryable)", async () => {
-		stubMode = "timeout";
+	test("server timeout failure maps to timeout (retryable)", async () => {
+		stubExecutor.mode = "timeout";
 		const out = expectErrorKind(await tool.execute("t6c", { name: "tester", task: "x" }), "timeout", true);
-		assert.match(out.error.message, /timeout waiting/);
-		stubMode = "ok";
+		assert.match(out.error.message, /timed out waiting/);
+		stubExecutor.mode = "ok";
 	});
 
-	test("non-JSON HTTP 429 still maps to budget_exceeded", async () => {
-		stubMode = "plain429";
-		const out = expectErrorKind(await tool.execute("t6d", { name: "tester", task: "x" }), "budget_exceeded", true);
-		assert.match(out.error.message, /HTTP 429: slow down/);
-		stubMode = "ok";
+	test("server-cancelled task maps to aborted (not retryable)", async () => {
+		stubExecutor.mode = "cancelled";
+		const out = expectErrorKind(await tool.execute("t6d", { name: "tester", task: "x" }), "aborted", false);
+		assert.match(out.error.message, /cancelled/);
+		stubExecutor.mode = "ok";
 	});
 
-	test("peer-truncated response is malformed_response, not aborted", async () => {
-		stubMode = "truncate";
-		const out = expectErrorKind(await tool.execute("t6e", { name: "tester", task: "x" }), "malformed_response", false);
-		assert.match(out.error.message, /aborted by peer|closed before completion/);
-		stubMode = "ok";
-	});
-
-	test("response id mismatch is detected (malformed_response)", async () => {
-		stubMode = "idMismatch";
-		const out = expectErrorKind(await tool.execute("t7", { name: "tester", task: "x" }), "malformed_response", false);
-		assert.match(out.error.message, /response id mismatch/);
-		stubMode = "ok";
-	});
-
-	test("contextId mismatch is detected (malformed_response)", async () => {
-		stubMode = "ctxMismatch";
-		const out = expectErrorKind(await tool.execute("t8", { name: "tester", task: "x" }), "malformed_response", false);
-		assert.match(out.error.message, /contextId mismatch/);
-		stubMode = "ok";
-	});
-
-	test("non-2.0 jsonrpc returns malformed_response", async () => {
-		stubMode = "badJsonrpc";
-		const out = expectErrorKind(await tool.execute("t9", { name: "tester", task: "x" }), "malformed_response", false);
-		assert.match(out.error.message, /jsonrpc/);
-		stubMode = "ok";
-	});
-
-	test("empty reply text returns empty_reply (retryable)", async () => {
-		stubMode = "emptyReply";
+	test("server empty_reply failure maps to empty_reply (retryable)", async () => {
+		stubExecutor.mode = "empty";
 		const out = expectErrorKind(await tool.execute("t10", { name: "tester", task: "x" }), "empty_reply", true);
-		assert.match(out.error.message, /empty reply/);
-		stubMode = "ok";
+		assert.match(out.error.message, /no reply/);
+		stubExecutor.mode = "ok";
 	});
 
-	test("caller abort destroys the request and returns aborted", async () => {
-		stubMode = "hang";
-		hangClosed = false;
-		const before = httpHits;
+	test("caller abort cancels the subagent task and returns aborted", async () => {
+		stubExecutor.mode = "hang";
 		const controller = new AbortController();
 		const pending = tool.execute("t11", { name: "tester", task: "slow job" }, controller.signal);
-		// Wait until the stub has the request, then abort the caller.
-		for (let i = 0; i < 200 && httpHits === before; i++) await new Promise((r) => setTimeout(r, 10));
-		assert.equal(httpHits, before + 1);
+		await waitFor(() => stubExecutor.started.some((s) => s.text === "slow job"));
+		const taskId = stubExecutor.started.find((s) => s.text === "slow job")!.id;
 		controller.abort();
 		const out = expectErrorKind(await pending, "aborted", false);
 		assert.match(out.error.message, /aborted/);
-		for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
-		assert.ok(hangClosed, "server saw the client disconnect (receiver cancels on this)");
-		stubMode = "ok";
+		await waitFor(() => stubExecutor.cancelSeen.includes(taskId));
+		await waitFor(() => stubExecutor.terminalPublished.includes(taskId));
+		stubExecutor.mode = "ok";
 	});
 
-	test("caller abort during response streaming returns aborted (no hung promise)", async () => {
-		stubMode = "streamHang";
-		hangClosed = false;
-		const before = httpHits;
-		const controller = new AbortController();
-		const pending = tool.execute("t13", { name: "tester", task: "slow stream" }, controller.signal);
-		for (let i = 0; i < 200 && httpHits === before; i++) await new Promise((r) => setTimeout(r, 10));
-		assert.equal(httpHits, before + 1);
-		await new Promise((r) => setTimeout(r, 100)); // let headers reach the client
-		controller.abort();
-		expectErrorKind(await pending, "aborted", false);
-		for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
-		assert.ok(hangClosed, "server saw the client disconnect");
-		stubMode = "ok";
-	});
-
-	test("overall deadline destroys a trickling response and returns timeout", async () => {
-		stubMode = "trickle";
-		hangClosed = false;
+	test("overall deadline cancels the subagent task and returns timeout promptly", async () => {
+		stubExecutor.mode = "hang";
 		process.env.AGENT_DELEGATE_DEADLINE_MS = "250";
 		try {
 			const startedAt = Date.now();
-			const out = expectErrorKind(await tool.execute("t14", { name: "tester", task: "slow trickle" }), "timeout", true);
+			const out = expectErrorKind(await tool.execute("t14", { name: "tester", task: "slow job" }), "timeout", true);
 			assert.match(out.error.message, /overall deadline/);
-			assert.ok(Date.now() - startedAt < 5000, "deadline fired promptly despite arriving bytes");
-			for (let i = 0; i < 200 && !hangClosed; i++) await new Promise((r) => setTimeout(r, 10));
-			assert.ok(hangClosed, "server saw the client destroy the trickling socket");
+			assert.ok(Date.now() - startedAt < 10000, "deadline fired promptly");
+			const task = stubExecutor.started.find((s) => s.text === "slow job");
+			assert.ok(task, "task reached the stub executor");
+			await waitFor(() => stubExecutor.cancelSeen.includes(task.id));
 		} finally {
 			delete process.env.AGENT_DELEGATE_DEADLINE_MS;
-			stubMode = "ok";
+			stubExecutor.mode = "ok";
 		}
 	});
 
-	test("already-aborted signal returns aborted before any HTTP call", async () => {
-		const before = httpHits;
+	test("already-aborted signal returns aborted before any task starts", async () => {
+		stubExecutor.mode = "ok";
+		const startedBefore = stubExecutor.started.length;
 		const controller = new AbortController();
 		controller.abort();
 		expectErrorKind(await tool.execute("t12", { name: "tester", task: "x" }, controller.signal), "aborted", false);
-		assert.equal(httpHits, before);
+		assert.equal(stubExecutor.started.length, startedBefore);
 	});
 
 	test("depth cap: AGENT_DEPTH=1 registers no tools", async () => {

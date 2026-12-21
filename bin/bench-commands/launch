@@ -351,7 +351,7 @@ cleanup() {
 	[ -n "$alloc_lock_acquired" ] && release_lock_dir "$alloc_lock_dir" "$alloc_lock_token"
 	rm -f "$parsed_tmp" "$body_tmp" "$override_tmp" "$skills_tmp"
 }
-trap cleanup EXIT
+trap cleanup EXIT TERM INT
 
 # Lazy reap: instances idle for over 120s (registry mtime, touched
 # by the receiver on each task and heartbeat while a task runs) lose their
@@ -599,6 +599,12 @@ case $pane_id in
 	*) pane_id="" ;;
 esac
 
+# Persist the pane id before the readiness wait: if this launcher is
+# killed mid-wait (a caller abort sends SIGTERM via execFile), a retry
+# can reuse this pane instead of spawning a duplicate for the context.
+printf 'PORT=%s\nPANE_ID=%s\nNAME=%s\nCONTEXT=%s\nLABEL=%s\nTOKEN=%s\nDEF_HASH=%s\n' "$port" "$pane_id" "$agent_name" "$instance_key" "$pane_label" "$agent_token" "$def_hash" > "$registry.tmp"
+chmod 600 "$registry.tmp" 2>/dev/null || true
+mv "$registry.tmp" "$registry"
 
 _deadline=$(( $(date +%s) + 60 ))
 while [ "$(date +%s)" -lt "$_deadline" ]; do

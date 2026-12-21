@@ -1,0 +1,133 @@
+// Programmatic A2A client primitives for talking to a subagent receiver:
+// bearer-authenticated SDK client construction, user-message building, and
+// reply/failure extraction from Task/Message results. Delegation policy
+// (deadlines, polling, error-kind mapping) lives with the caller
+// (agent-tools.ts); these helpers stay transport-level and reusable.
+import type { AgentCard, Message, Part, Task } from "@a2a-js/sdk";
+import { Role, TaskState } from "@a2a-js/sdk";
+import {
+	ClientFactory,
+	JsonRpcTransportFactory,
+	createAuthenticatingFetchWithRetry,
+	type AuthenticationHandler,
+	type Client,
+	type HttpHeaders,
+} from "@a2a-js/sdk/client";
+
+export { Role, TaskState };
+export type { AgentCard, Client, Message, Part, Task };
+
+export interface SubagentClientOptions {
+	/** Receiver base URL, e.g. http://127.0.0.1:<port> (card is fetched from it). */
+	baseUrl: string;
+	/** Launcher-generated per-instance bearer token, when the receiver requires one. */
+	token?: string;
+	fetchImpl?: typeof fetch;
+}
+
+export interface SubagentClientFromCardOptions {
+	card: AgentCard;
+	token?: string;
+	fetchImpl?: typeof fetch;
+}
+
+function makeFactory(token: string | undefined, fetchImpl: typeof fetch): ClientFactory {
+	const auth: AuthenticationHandler = {
+		headers: async (): Promise<HttpHeaders> =>
+			token ? { Authorization: `Bearer ${token}` } : {},
+		shouldRetryWithHeaders: async () => undefined,
+	};
+	const authedFetch = token ? createAuthenticatingFetchWithRetry(fetchImpl, auth) : fetchImpl;
+	return new ClientFactory({
+		transports: [new JsonRpcTransportFactory({ fetchImpl: authedFetch })],
+	});
+}
+
+/** Client created by fetching the receiver's Agent Card from baseUrl. */
+export async function createSubagentClient(opts: SubagentClientOptions): Promise<Client> {
+	const factory = makeFactory(opts.token, opts.fetchImpl ?? fetch);
+	return factory.createFromUrl(opts.baseUrl);
+}
+
+/** Client created from a locally built Agent Card (no card fetch needed). */
+export async function createSubagentClientFromCard(
+	opts: SubagentClientFromCardOptions,
+): Promise<Client> {
+	const factory = makeFactory(opts.token, opts.fetchImpl ?? fetch);
+	return factory.createFromAgentCard(opts.card);
+}
+
+export function userTextMessage(
+	text: string,
+	opts: { contextId?: string; taskId?: string } = {},
+): Message {
+	const part: Part = {
+		content: { $case: "text", value: text },
+		metadata: {},
+		filename: "",
+		mediaType: "text/plain",
+	};
+	return {
+		messageId: crypto.randomUUID(),
+		contextId: opts.contextId ?? "",
+		taskId: opts.taskId ?? "",
+		role: Role.ROLE_USER,
+		parts: [part],
+		metadata: {},
+		extensions: [],
+		referenceTaskIds: [],
+	};
+}
+
+function partText(part: Part): string {
+	return part.content?.$case === "text" ? part.content.value : "";
+}
+
+/** All text content of a result: message parts, or concatenated artifact parts. */
+export function replyText(result: Task | Message): string {
+	if (!("artifacts" in result)) {
+		return result.parts.map(partText).filter(Boolean).join("\n");
+	}
+	return result.artifacts
+		.map((a) => a.parts.map(partText).filter(Boolean).join(""))
+		.filter(Boolean)
+		.join("\n");
+}
+
+export interface TaskFailure {
+	/** Structured error kind from the status message's data part, if present. */
+	errorKind?: string;
+	/** Human-readable detail from the status message's text part, if present. */
+	detail?: string;
+	/** Full structured data-part payload (errorKind plus outcome-specific fields). */
+	data?: Record<string, unknown>;
+}
+
+/** Structured failure info carried on a failed/canceled task's status message. */
+export function taskFailure(task: Task): TaskFailure {
+	const parts = task.status?.message?.parts ?? [];
+	const failure: TaskFailure = {};
+	for (const part of parts) {
+		if (part.content?.$case === "text" && !failure.detail) {
+			failure.detail = part.content.value;
+		}
+		if (part.content?.$case === "data") {
+			const value = part.content.value as Record<string, unknown> | undefined;
+			if (value && typeof value === "object") {
+				failure.data = value;
+				if (typeof value.errorKind === "string") failure.errorKind = value.errorKind;
+			}
+		}
+	}
+	return failure;
+}
+
+export function isTerminalTaskState(state: TaskState): boolean {
+	return (
+		state === TaskState.TASK_STATE_COMPLETED ||
+		state === TaskState.TASK_STATE_FAILED ||
+		state === TaskState.TASK_STATE_CANCELED ||
+		state === TaskState.TASK_STATE_INPUT_REQUIRED ||
+		state === TaskState.TASK_STATE_AUTH_REQUIRED
+	);
+}

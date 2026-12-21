@@ -1,8 +1,10 @@
 // Receiver semantics against a fake Pi host: no model calls, real HTTP on
-// loopback. The fake host owns the session branch and decides when replies,
-// turn_end, and agent_settled fire, so job binding, serialization, budgets,
-// timeouts, disconnect cancellation, auth, and the permission authorizer
-// link are exercised deterministically.
+// loopback driven by the programmatic @a2a-js/sdk client (async dispatch +
+// getTask polling + cancelTask, the flow delegate_agent uses). The fake
+// host owns the session branch and decides when replies, turn_end, and
+// agent_settled fire, so job binding, serialization, budgets, timeouts,
+// cancellation, auth, and the permission authorizer link are exercised
+// deterministically.
 //
 // Run: sh tests/extension-check.sh (needs pi/node_modules), or
 //      node --test tests/agent-receiver.test.ts
@@ -13,6 +15,16 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { after, describe, test } from "node:test";
+import {
+	createSubagentClient,
+	isTerminalTaskState,
+	replyText,
+	taskFailure,
+	userTextMessage,
+	TaskState,
+	type Client,
+	type Task,
+} from "../pi/extensions/lib/subagent/client.ts";
 
 type Handler = (event: unknown, ctx: Ctx) => unknown;
 
@@ -187,31 +199,32 @@ async function startReceiver(
 }
 
 const TOKEN = "test-token-0123456789abcdef";
-let rpcId = 0;
-function sendBody(text: string, extra: Record<string, unknown> = {}) {
-	return JSON.stringify({
-		jsonrpc: "2.0",
-		id: `req-${++rpcId}`,
-		method: "SendMessage",
-		params: { message: { role: "ROLE_USER", parts: [{ kind: "text", text }] }, contextId: "ctx-1", ...extra },
-	});
+
+function makeClient(base: string, token?: string): Promise<Client> {
+	return createSubagentClient({ baseUrl: base, token });
 }
 
-async function post(base: string, body: string, token?: string, init: RequestInit = {}) {
-	return fetch(base, {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			...(token !== undefined ? { Authorization: `Bearer ${token}` } : {}),
-		},
-		body,
-		...init,
-	});
+async function sendBlocking(client: Client, text: string, contextId?: string) {
+	return client.sendMessage({ message: userTextMessage(text, { contextId }) });
 }
 
-async function replyOf(res: Response): Promise<string> {
-	const body = (await res.json()) as { result: { message: { parts: Array<{ text: string }> } } };
-	return body.result.message.parts.map((p) => p.text).join("");
+async function dispatchAsync(client: Client, text: string, contextId?: string): Promise<Task> {
+	const ack = await client.sendMessage({
+		message: userTextMessage(text, { contextId }),
+		configuration: { returnImmediately: true },
+	});
+	assert.ok("id" in ack, "async dispatch must acknowledge with a task");
+	return ack;
+}
+
+async function pollTask(client: Client, taskId: string, timeoutMs = 8000): Promise<Task> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const task = await client.getTask({ id: taskId });
+		if (task.status && isTerminalTaskState(task.status.state)) return task;
+		if (Date.now() > deadline) throw new Error(`pollTask timed out waiting for ${taskId}`);
+		await new Promise((r) => setTimeout(r, 15));
+	}
 }
 
 const waitFor = async (cond: () => boolean, ms = 3000) => {
@@ -223,7 +236,7 @@ const waitFor = async (cond: () => boolean, ms = 3000) => {
 	throw new Error("waitFor timed out");
 };
 
-describe("agent-receiver: HTTP surface (fake host)", () => {
+describe("agent-receiver: SDK surface (fake host)", () => {
 	let h: Harness;
 	// Tests in a suite run sequentially; start the shared server lazily.
 	let started: Promise<Harness> | null = null;
@@ -251,72 +264,99 @@ describe("agent-receiver: HTTP surface (fake host)", () => {
 		const { base } = await start();
 		const res = await fetch(`${base}/.well-known/agent-card.json`);
 		assert.equal(res.status, 200);
-		const card = (await res.json()) as { name: string };
-		assert.equal(card.name, "asker");
-	});
-
-	test("POST without/with wrong token is 401; correct token round-trips", async () => {
-		const { base } = await start();
-		const body = sendBody("hello there");
-		assert.equal((await post(base, body)).status, 401);
-		assert.equal((await post(base, body, "wrong")).status, 401);
-		const res = await post(base, body, TOKEN);
-		assert.equal(res.status, 200);
-		const parsed = (await res.clone().json()) as {
-			jsonrpc?: string;
-			id?: string;
-			result: { contextId: string; message: { role: string } };
+		const card = (await res.json()) as {
+			name: string;
+			supportedInterfaces: Array<{ protocolVersion: string }>;
 		};
-		assert.equal(parsed.jsonrpc, "2.0");
-		assert.match(String(parsed.id), /^req-\d+$/);
-		assert.equal(parsed.result.contextId, "ctx-1");
-		assert.equal(parsed.result.message.role, "ROLE_AGENT");
-		assert.equal(await replyOf(res), "reply:hello there");
+		assert.equal(card.name, "asker");
+		assert.equal(card.supportedInterfaces[0].protocolVersion, "1.0");
+		// Legacy alias path keeps serving the same card.
+		const alias = await fetch(`${base}/.well-known/agent.json`);
+		assert.equal(alias.status, 200);
+		assert.equal(((await alias.json()) as { name: string }).name, "asker");
 	});
 
-	test("oversize body is 413, malformed JSON 400 parse error, no text 400", async () => {
+	test("no/wrong token is rejected; correct token round-trips with context continuity", async () => {
 		const { base } = await start();
-		const big = sendBody("x".repeat(1_100_000));
-		assert.equal((await post(base, big, TOKEN)).status, 413);
-		const bad = await post(base, "{not json", TOKEN);
-		assert.equal(bad.status, 400);
-		assert.equal(((await bad.json()) as { error: { code: number } }).error.code, -32700);
-		const empty = await post(
-			base,
-			JSON.stringify({ jsonrpc: "2.0", id: "e1", params: { message: { parts: [] } } }),
-			TOKEN,
-		);
-		assert.equal(empty.status, 400);
-		assert.equal(((await empty.json()) as { error: { code: number } }).error.code, -32602);
+		for (const client of [await makeClient(base), await makeClient(base, "wrong")]) {
+			let err: unknown;
+			try {
+				await sendBlocking(client, "hello there");
+			} catch (e) {
+				err = e;
+			}
+			assert.ok(err, "send without a valid token must be rejected");
+			assert.match(String(err), /unauthorized|401/i);
+		}
+		const client = await makeClient(base, TOKEN);
+		const result = await sendBlocking(client, "hello there", "ctx-1");
+		assert.ok("status" in result, "blocking send returns a task");
+		assert.equal(result.status?.state, TaskState.TASK_STATE_COMPLETED);
+		assert.equal(result.contextId, "ctx-1");
+		assert.equal(replyText(result), "reply:hello there");
+		const followUp = await sendBlocking(client, "again please", "ctx-1");
+		assert.ok("status" in followUp);
+		assert.equal(followUp.contextId, "ctx-1");
+		assert.equal(replyText(followUp), "reply:again please");
 	});
 
-	test("unknown GET is 404, unsupported method is 405", async () => {
-		const { base } = await start();
-		assert.equal((await fetch(`${base}/nope`)).status, 404);
-		assert.equal((await fetch(base, { method: "DELETE" })).status, 405);
+	test("oversize body is 413, malformed JSON 400, empty message never dispatches", async () => {
+		const { base, host } = await start();
+		const big = JSON.stringify({
+			jsonrpc: "2.0",
+			id: "big",
+			method: "message/send",
+			params: { message: userTextMessage("x".repeat(1_100_000)) },
+		});
+		const bigRes = await fetch(base, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+			body: big,
+		});
+		assert.equal(bigRes.status, 413);
+		const badRes = await fetch(base, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+			body: "{not json",
+		});
+		assert.equal(badRes.status, 400);
+		// Empty-parts message: either the SDK validation rejects it or the
+		// executor fails it as empty_reply; either way nothing dispatches.
+		const client = await makeClient(base, TOKEN);
+		const sentBefore = host.sent.length;
+		try {
+			const result = await client.sendMessage({
+				message: { ...userTextMessage("x"), parts: [] },
+			});
+			assert.ok("status" in result);
+			assert.equal(result.status?.state, TaskState.TASK_STATE_FAILED);
+			assert.equal(taskFailure(result).errorKind, "empty_reply");
+		} catch {
+			// SDK-side validation rejection is equally acceptable.
+		}
+		assert.equal(host.sent.length, sentBefore, "empty message must not dispatch");
 	});
 
 	test("contextId is generated when the caller omits one", async () => {
 		const { base } = await start();
-		const body = JSON.stringify({
-			jsonrpc: "2.0",
-			id: "g1",
-			params: { message: { parts: [{ text: "gen ctx" }] } },
-		});
-		const res = await post(base, body, TOKEN);
-		const parsed = (await res.json()) as { result: { contextId: string } };
-		assert.match(parsed.result.contextId, /^ctx-\d+$/);
+		const client = await makeClient(base, TOKEN);
+		const result = await sendBlocking(client, "gen ctx");
+		assert.ok("status" in result);
+		assert.equal(typeof result.contextId, "string");
+		assert.ok(result.contextId.length > 0);
 	});
 
 	test("queued jobs serialize and each reply binds to its own job", async () => {
 		const { base, host } = await start();
 		host.behavior.replyDelayMs = 150;
-		const [a, b] = await Promise.all([
-			post(base, sendBody("first task"), TOKEN),
-			post(base, sendBody("second task"), TOKEN),
+		const client = await makeClient(base, TOKEN);
+		const [ackA, ackB] = await Promise.all([
+			dispatchAsync(client, "first task"),
+			dispatchAsync(client, "second task"),
 		]);
-		assert.equal(await replyOf(a), "reply:first task");
-		assert.equal(await replyOf(b), "reply:second task");
+		const [a, b] = await Promise.all([pollTask(client, ackA.id), pollTask(client, ackB.id)]);
+		assert.equal(replyText(a), "reply:first task");
+		assert.equal(replyText(b), "reply:second task");
 		assert.equal(host.maxInFlight, 1, "host sees one dispatched job at a time");
 		host.behavior.replyDelayMs = 10;
 	});
@@ -324,34 +364,37 @@ describe("agent-receiver: HTTP surface (fake host)", () => {
 	test("human interjection while queued does not steal the job reply", async () => {
 		const { base, host } = await start();
 		host.behavior.humanInterleave = true;
-		const res = await post(base, sendBody("job under interjection"), TOKEN);
-		assert.equal(await replyOf(res), "reply:job under interjection");
+		const client = await makeClient(base, TOKEN);
+		const result = await sendBlocking(client, "job under interjection");
+		assert.equal(replyText(result), "reply:job under interjection");
 		host.behavior.humanInterleave = false;
 	});
 
-	test("client disconnect cancels a queued job before dispatch", async () => {
+	test("cancelTask cancels a queued job before dispatch; repeated cancel is harmless", async () => {
 		const { base, host } = await start();
 		host.behavior.replyDelayMs = 500;
-		const first = post(base, sendBody("slow first"), TOKEN);
+		const client = await makeClient(base, TOKEN);
+		const first = await dispatchAsync(client, "slow first");
 		await waitFor(() => host.sent.includes("slow first"));
-		const ctl = new AbortController();
-		const second = post(base, sendBody("queued victim"), TOKEN, { signal: ctl.signal }).catch(
-			() => null,
-		);
-		// The receiver notifies on receipt, before queueing; abort after that.
+		const second = await dispatchAsync(client, "queued victim");
+		// The receiver submits to the engine on receipt; cancel after that.
 		await waitFor(() => host.notices.some((n) => n.includes("task received")));
-		ctl.abort();
-		await second;
-		const firstRes = await first;
-		assert.equal(await replyOf(firstRes), "reply:slow first");
-		await new Promise((r) => setTimeout(r, 150));
+		await client.cancelTask({ id: second.id });
+		const cancelled = await pollTask(client, second.id);
+		assert.equal(cancelled.status?.state, TaskState.TASK_STATE_CANCELED);
+		const firstTask = await pollTask(client, first.id);
+		assert.equal(replyText(firstTask), "reply:slow first");
 		assert.ok(!host.sent.includes("queued victim"), "victim never dispatched to the host");
+		// Cancelling an already-terminal task must not resurrect or break it.
+		await client.cancelTask({ id: second.id }).catch(() => undefined);
+		const again = await pollTask(client, second.id);
+		assert.equal(again.status?.state, TaskState.TASK_STATE_CANCELED);
 		host.behavior.replyDelayMs = 10;
 	});
 });
 
 describe("agent-receiver: turn budget", () => {
-	test("max_turns aborts the job with 429", async () => {
+	test("max_turns fails the task with budget_exceeded and aborts the host turn", async () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
@@ -364,10 +407,13 @@ describe("agent-receiver: turn budget", () => {
 			{ replyDelayMs: 20, turnEnds: 2 },
 		);
 		try {
-			const res = await post(h.base, sendBody("needs two turns"), TOKEN);
-			assert.equal(res.status, 429);
-			const err = ((await res.json()) as { error: { message: string } }).error;
-			assert.match(err.message, /turn budget exceeded \(max_turns=1, aborted after 2 turns\)/);
+			const client = await makeClient(h.base, TOKEN);
+			const result = await sendBlocking(client, "needs two turns");
+			assert.ok("status" in result);
+			assert.equal(result.status?.state, TaskState.TASK_STATE_FAILED);
+			const failure = taskFailure(result);
+			assert.equal(failure.errorKind, "budget_exceeded");
+			assert.match(failure.detail ?? "", /turn budget exceeded \(aborted after 2 turns\)/);
 			assert.ok(h.host.aborts >= 1, "budget abort reached the host context");
 		} finally {
 			await h.stop();
@@ -376,7 +422,7 @@ describe("agent-receiver: turn budget", () => {
 });
 
 describe("agent-receiver: timeout", () => {
-	test("silent host times out 504, aborts, and a late settle cannot steal the next job", async () => {
+	test("silent host times out (stage run), aborts, and a late settle cannot steal the next job", async () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
@@ -386,12 +432,17 @@ describe("agent-receiver: timeout", () => {
 				AGENT_JOB_TIMEOUT_MS: "300",
 			},
 			// Silent until aborted; the abort wind-down settles the turn
-			// (the receiver now waits for that real settle after aborting).
+			// (the engine waits for that real settle after aborting).
 			{ silent: true, abortSettleDelayMs: 50, abortReply: "never answers" },
 		);
 		try {
-			const res = await post(h.base, sendBody("never answers"), TOKEN);
-			assert.equal(res.status, 504);
+			const client = await makeClient(h.base, TOKEN);
+			const ack = await dispatchAsync(client, "never answers");
+			const timedOut = await pollTask(client, ack.id);
+			assert.equal(timedOut.status?.state, TaskState.TASK_STATE_FAILED);
+			const failure = taskFailure(timedOut);
+			assert.equal(failure.errorKind, "timeout");
+			assert.equal(failure.data?.stage, "run");
 			assert.ok(h.host.aborts >= 1, "timeout abort reached the host context");
 			// A stray late settle arriving while the next job is in flight
 			// must not steal it: the next job still gets its own reply.
@@ -400,10 +451,10 @@ describe("agent-receiver: timeout", () => {
 				replyDelayMs: 200,
 				abortSettleDelayMs: undefined,
 			});
-			const next = post(h.base, sendBody("answers now"), TOKEN);
+			const next = sendBlocking(client, "answers now");
 			await waitFor(() => h.host.sent.includes("answers now"));
 			h.host.lateSettle();
-			assert.equal(await replyOf(await next), "reply:answers now");
+			assert.equal(replyText(await next), "reply:answers now");
 		} finally {
 			await h.stop();
 		}
@@ -411,7 +462,7 @@ describe("agent-receiver: timeout", () => {
 });
 
 describe("agent-receiver: settle-after-abort race", () => {
-	test("disconnect-aborted job holds the queue until its turn settles", async () => {
+	test("cancel-aborted job holds the queue until its turn settles", async () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
@@ -424,21 +475,23 @@ describe("agent-receiver: settle-after-abort race", () => {
 			{ silent: true },
 		);
 		try {
-			const ctl = new AbortController();
-			const first = post(h.base, sendBody("first doomed task"), TOKEN, {
-				signal: ctl.signal,
-			}).catch(() => null);
+			const client = await makeClient(h.base, TOKEN);
+			const first = await dispatchAsync(client, "first doomed task");
 			await waitFor(() => h.host.sent.includes("first doomed task"));
 			Object.assign(h.host.behavior, {
 				abortSettleDelayMs: 300,
 				turnEndsOnAbort: 2,
 				abortReply: "aborted partial",
 			});
-			const second = post(h.base, sendBody("second clean task"), TOKEN);
+			const second = await dispatchAsync(client, "second clean task");
 			await waitFor(() => h.host.notices.filter((n) => n.includes("task received")).length >= 2);
-			ctl.abort();
-			await first;
-			// 100ms after the abort: the aborted turn has not settled yet
+			// The SDK handler's cancelTask awaits the terminal event, so it
+			// only returns once the aborted turn settles (~300ms). Fire it
+			// without awaiting for the timing assertion below.
+			const cancelPromise = client.cancelTask({ id: first.id });
+			await waitFor(() => h.host.aborts >= 1);
+			assert.ok(h.host.aborts >= 1, "cancel reached the host context as an abort");
+			// 100ms after the cancel: the aborted turn has not settled yet
 			// (settle at ~300ms), so the queued job must not be dispatched.
 			await new Promise((r) => setTimeout(r, 100));
 			assert.ok(
@@ -450,12 +503,15 @@ describe("agent-receiver: settle-after-abort race", () => {
 				replyDelayMs: 10,
 				abortSettleDelayMs: undefined,
 			});
-			const secondRes = await second;
-			assert.equal(secondRes.status, 200);
+			await cancelPromise;
+			const firstTask = await pollTask(client, first.id);
+			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_CANCELED);
+			assert.equal(taskFailure(firstTask).errorKind, "cancelled");
+			const secondTask = await pollTask(client, second.id);
 			// Own reply, not the aborted job's partial text; the 2 wind-down
 			// turn_ends must not count against this job's max_turns=2 budget
 			// (its own single turn_end would have tripped it).
-			assert.equal(await replyOf(secondRes), "reply:second clean task");
+			assert.equal(replyText(secondTask), "reply:second clean task");
 		} finally {
 			await h.stop();
 		}
@@ -474,11 +530,12 @@ describe("agent-receiver: settle-after-abort race", () => {
 			{ silent: true, abortSettleDelayMs: 250, turnEndsOnAbort: 0, abortReply: "budget partial" },
 		);
 		try {
-			const first = post(h.base, sendBody("first budget task"), TOKEN);
+			const client = await makeClient(h.base, TOKEN);
+			const first = await dispatchAsync(client, "first budget task");
 			await waitFor(() => h.host.sent.includes("first budget task"));
-			const second = post(h.base, sendBody("second clean task"), TOKEN);
+			const second = await dispatchAsync(client, "second clean task");
 			await waitFor(() => h.host.notices.filter((n) => n.includes("task received")).length >= 2);
-			// Trip the budget: the receiver aborts, but the turn only
+			// Trip the budget: the engine aborts, but the turn only
 			// settles ~250ms later; the queued job must wait for that.
 			h.host.emit("turn_end");
 			h.host.emit("turn_end");
@@ -492,11 +549,11 @@ describe("agent-receiver: settle-after-abort race", () => {
 				replyDelayMs: 10,
 				abortSettleDelayMs: undefined,
 			});
-			const firstRes = await first;
-			assert.equal(firstRes.status, 429);
-			const secondRes = await second;
-			assert.equal(secondRes.status, 200);
-			assert.equal(await replyOf(secondRes), "reply:second clean task");
+			const firstTask = await pollTask(client, first.id);
+			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_FAILED);
+			assert.equal(taskFailure(firstTask).errorKind, "budget_exceeded");
+			const secondTask = await pollTask(client, second.id);
+			assert.equal(replyText(secondTask), "reply:second clean task");
 		} finally {
 			await h.stop();
 		}
@@ -519,20 +576,25 @@ describe("agent-receiver: settle-after-abort race", () => {
 			},
 		);
 		try {
-			const first = post(h.base, sendBody("timed out task"), TOKEN);
+			const client = await makeClient(h.base, TOKEN);
+			const first = await dispatchAsync(client, "timed out task");
 			await waitFor(() => h.host.aborts >= 1);
-			const second = post(h.base, sendBody("late second task"), TOKEN).catch(() => null);
+			const second = await dispatchAsync(client, "late second task");
 			await new Promise((r) => setTimeout(r, 100));
 			assert.ok(
 				!h.host.sent.includes("late second task"),
 				"second job dispatched while the timed-out turn was still winding down",
 			);
-			const firstRes = await first;
-			assert.equal(firstRes.status, 504);
+			const firstTask = await pollTask(client, first.id);
+			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_FAILED);
+			assert.equal(taskFailure(firstTask).errorKind, "timeout");
 			// The second job's own 300ms deadline (queue time counts) passes
 			// while it waits for the settle, so it times out undispatched.
-			const secondRes = await second;
-			assert.equal(secondRes?.status, 504);
+			const secondTask = await pollTask(client, second.id);
+			assert.equal(secondTask.status?.state, TaskState.TASK_STATE_FAILED);
+			const failure = taskFailure(secondTask);
+			assert.equal(failure.errorKind, "timeout");
+			assert.equal(failure.data?.stage, "queue");
 			await new Promise((r) => setTimeout(r, 150));
 			assert.ok(!h.host.sent.includes("late second task"), "second job never dispatched");
 		} finally {

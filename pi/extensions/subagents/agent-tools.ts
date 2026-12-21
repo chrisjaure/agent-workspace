@@ -20,7 +20,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
 	createSubagentClient,
-	isTerminalTaskState,
+	inputRequest,
+	isTaskWaitDone,
 	replyText,
 	taskFailure,
 	userTextMessage,
@@ -67,7 +68,10 @@ function errMessage(err: unknown): string {
 }
 
 interface DelegateDetails {
+	status?: "completed" | "input_required";
 	reply?: string;
+	question?: string;
+	taskId?: string;
 	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
 	contextId: string;
 	endpoint?: string;
@@ -233,13 +237,18 @@ function terminalFailure(task: Task): DelegateError {
 	return new DelegateError("agent_error", `subagent task ended in state ${String(state)}: ${detail}`);
 }
 
+export type DelegateOutcome =
+	| { status: "completed"; reply: string; contextId: string; taskId: string }
+	| { status: "input_required"; question: string; contextId: string; taskId: string };
+
 /** Delegation client over an ensured endpoint. Exported for tests. */
 export async function delegateViaA2a(
 	info: LaunchInfo,
 	text: string,
 	contextId: string,
 	callerSignal?: AbortSignal,
-): Promise<{ reply: string; contextId: string }> {
+	resumeTaskId?: string,
+): Promise<DelegateOutcome> {
 	const endpoint = info.endpoint;
 	const deadlineMs = Number(process.env.AGENT_DELEGATE_DEADLINE_MS || 260_000);
 	const deadlineAt = performance.now() + deadlineMs;
@@ -279,7 +288,7 @@ export async function delegateViaA2a(
 			{
 				tenant: "",
 				metadata: {},
-				message: userTextMessage(text, { contextId }),
+				message: userTextMessage(text, { contextId, taskId: resumeTaskId ?? "" }),
 				configuration: {
 					returnImmediately: true,
 					acceptedOutputModes: ["text/plain"],
@@ -292,10 +301,17 @@ export async function delegateViaA2a(
 			// A server that answers with a bare message instead of a task.
 			const reply = replyText(ack);
 			if (!reply) throw new DelegateError("empty_reply", "agent returned an empty reply");
-			return { reply, contextId: ack.contextId || contextId };
+			return { status: "completed", reply, contextId: ack.contextId || contextId, taskId: ack.taskId || resumeTaskId || "" };
 		}
 		const id = ack.id;
 		taskId = id;
+		if (resumeTaskId && id !== resumeTaskId) {
+			await cancelOnce();
+			throw new DelegateError(
+				"malformed_response",
+				`taskId mismatch: sent '${resumeTaskId}', got '${id}'`,
+			);
+		}
 		if (ack.contextId && ack.contextId !== contextId) {
 			await cancelOnce();
 			throw new DelegateError(
@@ -309,7 +325,7 @@ export async function delegateViaA2a(
 				client.getTask({ id, tenant: "" }, { signal: deadlineSignal(callerSignal, deadlineAt) }),
 			isDone: (t) => {
 				const s = t.status?.state;
-				return s !== undefined && isTerminalTaskState(s);
+				return s !== undefined && isTaskWaitDone(s);
 			},
 			deadlineAt,
 			signal: callerSignal,
@@ -334,7 +350,17 @@ export async function delegateViaA2a(
 		if (state === TaskState.TASK_STATE_COMPLETED) {
 			const reply = replyText(task);
 			if (!reply) throw new DelegateError("empty_reply", "agent returned an empty reply");
-			return { reply, contextId: task.contextId };
+			return { status: "completed", reply, contextId: task.contextId, taskId: task.id };
+		}
+		if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
+			const question = inputRequest(task);
+			if (!question) {
+				throw new DelegateError(
+					"malformed_response",
+					"subagent task is input-required but carries no question",
+				);
+			}
+			return { status: "input_required", question, contextId: task.contextId, taskId: task.id };
 		}
 		throw terminalFailure(task);
 	} catch (err) {
@@ -354,7 +380,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 	pi.registerTool({
 		name: "delegate_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for root agents. Each new contextId is an isolated subagent instance (parallel-safe); pass a previous contextId to continue that conversation.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for root agents. Each new contextId is an isolated subagent instance (parallel-safe); pass a previous contextId to continue that conversation. A subagent that needs caller input pauses and returns {"status":"input_required","question":...,"contextId":...,"taskId":...} instead of a reply: answer it by calling delegate_agent again with that contextId AND taskId, which resumes the same task.\nAvailable subagents:\n${catalog}`, 
 		parameters: Type.Object({
 			name: Type.String({ description: "Subagent name (agent definition name)" }),
 			task: Type.String({ description: "Task text for the subagent" }),
@@ -364,6 +390,12 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 						"Optional contextId from a previous delegate_agent reply to continue that conversation",
 				}),
 			),
+			taskId: Type.Optional(
+				Type.String({
+					description:
+						"Optional taskId from a previous input_required reply: resumes that exact paused task (answer its question in the task text). With only a contextId, a new task starts in the same conversation instead.",
+				}),
+			),
 		}),
 		async execute(_id, params, signal): Promise<{ content: Array<{ type: "text"; text: string }>; details: DelegateDetails }> {
 			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
@@ -371,13 +403,23 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 			try {
 				const info = await ensure(params.name, contextId, signal, ensureWithDeps);
 				endpoint = info.endpoint;
-				const { reply, contextId: serverContextId } = await delegateViaA2a(
-					info,
-					params.task,
-					contextId,
-					signal,
-				);
-				const out = { reply, contextId: serverContextId, endpoint: info.endpoint };
+				const outcome = await delegateViaA2a(info, params.task, contextId, signal, params.taskId);
+				const out: DelegateDetails & { endpoint: string } =
+					outcome.status === "completed"
+						? {
+								status: "completed",
+								reply: outcome.reply,
+								contextId: outcome.contextId,
+								taskId: outcome.taskId,
+								endpoint: info.endpoint,
+							}
+						: {
+								status: "input_required",
+								question: outcome.question,
+								contextId: outcome.contextId,
+								taskId: outcome.taskId,
+								endpoint: info.endpoint,
+							};
 				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };
 			} catch (err) {
 				const delegateErr =
@@ -393,6 +435,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 						retryable: delegateErr.retryableOverride ?? retryableFor(delegateErr.kind),
 					},
 					contextId,
+					...(params.taskId ? { taskId: params.taskId } : {}),
 					endpoint,
 				};
 				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };

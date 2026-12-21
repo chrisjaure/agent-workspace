@@ -67,22 +67,40 @@ export class HostSessionExecutor implements AgentExecutor {
 
 	async execute(requestContext: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
 		const { taskId, contextId } = requestContext;
-		// First event must be a task (or message) event: publish the working
-		// task before anything else, including for follow-up turns.
-		eventBus.publish(
-			AgentEvent.task({
-				id: taskId,
-				contextId,
-				status: {
-					state: TaskState.TASK_STATE_WORKING,
-					message: undefined,
-					timestamp: new Date().toISOString(),
-				},
-				artifacts: [],
-				history: [],
-				metadata: {},
-			}),
-		);
+		if (requestContext.task) {
+			// Resuming an interrupted (e.g. input-required) task: the SDK
+			// persisted it, history included. Announce working via a status
+			// update only; a fresh task event would reset stored history.
+			eventBus.publish(
+				AgentEvent.statusUpdate({
+					taskId,
+					contextId,
+					status: {
+						state: TaskState.TASK_STATE_WORKING,
+						message: undefined,
+						timestamp: new Date().toISOString(),
+					},
+					metadata: {},
+				}),
+			);
+		} else {
+			// First event must be a task (or message) event: publish the working
+			// task before anything else, including for follow-up turns.
+			eventBus.publish(
+				AgentEvent.task({
+					id: taskId,
+					contextId,
+					status: {
+						state: TaskState.TASK_STATE_WORKING,
+						message: undefined,
+						timestamp: new Date().toISOString(),
+					},
+					artifacts: [],
+					history: [],
+					metadata: {},
+				}),
+			);
+		}
 		const text = messageText(requestContext.userMessage);
 		if (!text) {
 			this.publishFailure(eventBus, taskId, contextId, {
@@ -138,6 +156,26 @@ export class HostSessionExecutor implements AgentExecutor {
 						status: {
 							state: TaskState.TASK_STATE_COMPLETED,
 							message: undefined,
+							timestamp: new Date().toISOString(),
+						},
+						metadata: {},
+					}),
+				);
+				return;
+			case "input_required":
+				// Interrupted, not terminal: the question rides the status
+				// message (text plus a kind data part, one canonical source),
+				// and the caller resumes this same task by answering.
+				eventBus.publish(
+					AgentEvent.statusUpdate({
+						taskId,
+						contextId,
+						status: {
+							state: TaskState.TASK_STATE_INPUT_REQUIRED,
+							message: agentMessage(taskId, contextId, [
+								textPart(outcome.question),
+								dataPart({ kind: "input_required" }),
+							]),
 							timestamp: new Date().toISOString(),
 						},
 						metadata: {},

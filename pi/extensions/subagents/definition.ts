@@ -155,7 +155,6 @@ export interface CompileInput {
 	text: string;
 	workspaceRoot: string;
 	sessionId: string;
-	receiverPath: string;
 }
 
 export interface CompiledDefinition {
@@ -166,6 +165,15 @@ export interface CompiledDefinition {
 	toolsCsv: string;
 	skillPaths: string[];
 }
+
+/**
+ * Tool every launched subagent gets on top of its definition allowlist:
+ * pauses the current task and asks the caller a question
+ * (input-required). Registered by the receiver in launched panes only;
+ * appended to any explicit allowlist at compile time so definitions do
+ * not lose it, and left to Pi defaults when no allowlist is declared.
+ */
+export const REQUEST_INPUT_TOOL = "request_input";
 
 // Tools a subagent never gets, regardless of definition: agent-calling
 // and tool-discovery tools (depth cap at the tool layer).
@@ -180,7 +188,7 @@ const THINKING_LEVELS = new Set(["", "off", "minimal", "low", "medium", "high", 
  * split metadata from instructions.
  */
 export function compileDefinition(input: CompileInput): CompiledDefinition {
-	const { agentName, text, workspaceRoot, sessionId, receiverPath } = input;
+	const { agentName, text, workspaceRoot, sessionId } = input;
 	const def = parseDefinition(text);
 	const hash = createHash("sha256").update(text).digest("hex").slice(0, 32);
 
@@ -275,7 +283,11 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		}
 	}
 
-	const toolsCsv = [...def.tools, ...mcpToolPatterns].join(",");
+	const declaredTools =
+		def.tools.length === 0 || def.tools.includes(REQUEST_INPUT_TOOL)
+			? def.tools
+			: [...def.tools, REQUEST_INPUT_TOOL];
+	const toolsCsv = [...declaredTools, ...mcpToolPatterns].join(",");
 	const excludeCsv = [BASE_EXCLUDE_TOOLS, ...mcpExcludePatterns].filter(Boolean).join(",");
 
 	const argv: string[] = ["pi", "--session-id", sessionId, "--model", def.model];
@@ -290,7 +302,10 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	if (bodyText !== "") argv.push("--append-system-prompt", bodyText);
 	for (const token of def.harnessOverride) argv.push(token);
 	argv.push("--exclude-tools", excludeCsv);
-	argv.push("-e", receiverPath);
+	// No -e receiver flag: Pi auto-discovers extensions/subagents/index.ts
+	// in the pane's agent dir, which composes the receiver. Passing the
+	// receiver file explicitly too loaded it twice (duplicate tool
+	// registration once request_input existed, duplicate listen before).
 
 	return { definition: def, hash, argv, toolsCsv, skillPaths };
 }

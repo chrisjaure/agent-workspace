@@ -256,7 +256,6 @@ describe("compileDefinition validation", () => {
 			text,
 			workspaceRoot: root,
 			sessionId: "agent-tester-ctx",
-			receiverPath: "/ws/pi/extensions/subagents/agent-receiver.ts",
 		});
 
 	test("name mismatch is permanent", () => {
@@ -293,14 +292,21 @@ describe("compileDefinition validation", () => {
 		const compiled = compile(VALID_DEF);
 		assert.deepEqual(compiled.argv.slice(0, 7), ["pi", "--session-id", "agent-tester-ctx", "--model", "test/model", "--thinking", "low"]);
 		const toolsIdx = compiled.argv.indexOf("--tools");
-		assert.equal(compiled.argv[toolsIdx + 1], "read,grep");
+		assert.equal(compiled.argv[toolsIdx + 1], "read,grep,request_input");
 		const bodyIdx = compiled.argv.indexOf("--append-system-prompt");
 		assert.equal(compiled.argv[bodyIdx + 1], "You are tester.");
 		const excludeIdx = compiled.argv.indexOf("--exclude-tools");
 		assert.match(compiled.argv[excludeIdx + 1], /delegate_agent/);
-		assert.equal(compiled.argv.at(-2), "-e");
-		assert.equal(compiled.argv.at(-1), "/ws/pi/extensions/subagents/agent-receiver.ts");
+		assert.ok(!compiled.argv.includes("-e"), "receiver loads via extension auto-discovery, not an explicit -e flag (which double-loaded it)");
 		assert.equal(compiled.hash.length, 32);
+	});
+
+	test("request_input is appended to explicit allowlists only; no allowlist keeps Pi defaults", () => {
+		const noTools = compile(ValidDefWith(""));
+		assert.equal(noTools.toolsCsv, "");
+		assert.ok(!noTools.argv.includes("--tools"), "no --tools restriction: Pi defaults expose request_input");
+		const withTools = compile(ValidDefWith("tools: [read, request_input]"));
+		assert.equal(withTools.toolsCsv, "read,request_input", "not duplicated when already declared");
 	});
 
 	test("skills present-but-empty disables discovery with --no-skills", () => {
@@ -316,7 +322,6 @@ describe("compileDefinition validation", () => {
 			text: readFileSync(path.join(ws.root, "agents", "tester.md"), "utf8"),
 			workspaceRoot: ws.root,
 			sessionId: "s",
-			receiverPath: "r",
 		});
 		assert.ok(noMcp.argv.includes("--no-mcp"));
 
@@ -329,9 +334,8 @@ describe("compileDefinition validation", () => {
 			text: text2,
 			workspaceRoot: ws2.root,
 			sessionId: "s",
-			receiverPath: "r",
 		});
-		assert.equal(compiled2.toolsCsv, "read,grep,mcp__alpha_srv__*");
+		assert.equal(compiled2.toolsCsv, "read,grep,request_input,mcp__alpha_srv__*");
 
 		throwsPermanent(() => compile(VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"), ws2.root), /names unknown MCP server ghost/);
 	});

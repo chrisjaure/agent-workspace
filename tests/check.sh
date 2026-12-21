@@ -17,7 +17,7 @@ shellcheck \
     .githooks/pre-commit \
     .githooks/prepare-commit-msg \
     agent-workspace \
-    bin/pi-session-provenance \
+    scripts/pi-session-provenance \
     bin/bench \
     bin/bench-commands/diff \
     bin/bench-commands/doctor \

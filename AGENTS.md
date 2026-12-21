@@ -18,7 +18,7 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 - Keep tool-specific integrations explicit and localized; add dependencies only when the workflow needs them.
 - Use Conventional Commits; see `CONTRIBUTING.md`.
 - For pull request descriptions, follow the format and validation-honesty rules in `CONTRIBUTING.md` ("Pull request descriptions").
-- When the user signals intent to merge a PR embodying a significant trade-off, draft its ADR in the PR branch before merging: merge intent is the trigger, drafting happens once against the settled decision, never maintained through earlier checkpoints; fill its `Provenance:` line from `bin/pi-session-provenance` over the PR's commits. See `CONTRIBUTING.md` ("Architecture decision records").
+- When the user signals intent to merge a PR embodying a significant trade-off, draft its ADR in the PR branch before merging: merge intent is the trigger, drafting happens once against the settled decision, never maintained through earlier checkpoints; fill its `Provenance:` line from `scripts/pi-session-provenance` over the PR's commits. See `CONTRIBUTING.md` ("Architecture decision records").
 - Run `mise exec -- shellcheck <script>` on shell scripts you change, and resolve findings or document intentional suppressions.
 - When the user asks to export or share a session for readers (especially to capture intent or rationale), suggest and use `scripts/session-clean` rather than a raw export; it strips system/tool noise, collapses tool-call runs to summaries, and blocks credential-shaped content.
 

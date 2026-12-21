@@ -1,6 +1,6 @@
 #!/bin/sh
 # Hermetic checks for commit session provenance: the .githooks
-# prepare-commit-msg stamp and the bin/pi-session-provenance roll-up.
+# prepare-commit-msg stamp and the scripts/pi-session-provenance roll-up.
 set -eu
 
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
@@ -48,7 +48,7 @@ git log -1 --format=%B | grep -q '^Pi-Session:' \
 echo four >>file.txt
 git add file.txt
 PI_SESSION_ID=33333333-3333-3333-3333-333333333333 git commit -q -m "third"
-out=$("$repo_root/bin/pi-session-provenance" HEAD)
+out=$("$repo_root/scripts/pi-session-provenance" HEAD)
 case "$out" in
 *11111111-1111-1111-1111-111111111111*) ;;
 *) fail "roll-up missing first session id: $out" ;;

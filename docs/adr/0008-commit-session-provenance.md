@@ -12,7 +12,7 @@ Tracing why a decision was made meant manual archaeology: asking agents to paste
 
 - Commits made from pi sessions carry a `Pi-Session: <session uuid>` trailer, stamped by the versioned `.githooks/prepare-commit-msg` hook from `PI_SESSION_ID` (no-op outside pi, on merges, and on amends that already carry one).
 - Hook activation is per-session env injection, not persistent config: the project-local extension `.pi/extensions/session-provenance.ts` (loads only for pi sessions rooted in this repo, when the project is trusted) appends `core.hooksPath` to `GIT_CONFIG_COUNT`/`KEY`/`VALUE` in the pi process on `session_start` when the session repo has `.githooks/prepare-commit-msg`, so bash-tool git invocations use the versioned hooks and no git config file is written. The hooks also self-scope: they no-op outside the repo that owns `.githooks/` (compared via git common dir, so worktrees of this repo still match).
-- At ADR drafting time the `Provenance:` header line is filled by rolling trailers up over the PR's commits (`bin/pi-session-provenance`); `tests/docs-check.sh` requires the line in every ADR and rejects malformed values. Pre-stamping decisions record `not recorded`, except where session search attributes one confidently (ADR-0005).
+- At ADR drafting time the `Provenance:` header line is filled by rolling trailers up over the PR's commits (`scripts/pi-session-provenance`); `tests/docs-check.sh` requires the line in every ADR and rejects malformed values. Pre-stamping decisions record `not recorded`, except where session search attributes one confidently (ADR-0005).
 
 ## Alternatives considered
 

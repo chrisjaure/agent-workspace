@@ -11,7 +11,7 @@ When an ADR is created, and which changes take the PR lane, is defined in [`CONT
 
 Status: accepted | superseded by NNNN Date: YYYY-MM-DD (the merge date of the PR that made the decision)
 
-Provenance: <space-separated pi session ids from `bin/pi-session-provenance` over the PR's commits, or `not recorded` for pre-stamping decisions>
+Provenance: <space-separated pi session ids from `scripts/pi-session-provenance` over the PR's commits, or `not recorded` for pre-stamping decisions>
 
 ## Context
 

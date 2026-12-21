@@ -58,7 +58,7 @@ The full gate runs both underlying scripts, which are also callable directly. `t
 sh tests/extension-check.sh
 ```
 
-Extension `<name>` is tested by `tests/<name>.test.ts` (subagent launcher/receiver/tools map to `agent-launcher`, `agent-receiver`, and `agent-tools` respectively). Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, or `mise.toml` run the full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`. `sh tests/extension-check.sh --all` forces full mode even when nothing changed.
+Extension `<name>` is tested by `tests/<name>.test.ts`. Selection is derived from the import graph ([`pi/scripts/affected.mjs`](pi/scripts/affected.mjs)): a changed source file runs every `tests/*.test.ts` that imports it, directly or transitively. Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, `mise.toml`, or the selector run full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`. The selector prints `FULL` when it cannot answer safely (for example an unresolved import or a changed fixture under `tests/`), so unknown inputs escalate instead of silently skipping. `sh tests/extension-check.sh --all` forces full mode even when nothing changed.
 
 ## Pull request descriptions
 

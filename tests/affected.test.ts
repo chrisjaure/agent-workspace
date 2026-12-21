@@ -1,0 +1,159 @@
+// Tests for the derived test selector (pi/scripts/affected.mjs): import
+// extraction, specifier resolution, graph building, and the conservative
+// selection rule. The last group runs it against this repository's real
+// test files, so a parser or resolver regression shows up here.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, describe, test } from "node:test";
+import {
+	buildGraph,
+	importSpecifiers,
+	listTestFiles,
+	resolveSpecifier,
+	select,
+} from "../pi/scripts/affected.mjs";
+
+const dirs: string[] = [];
+after(() => {
+	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+function fixture(files: Record<string, string>): string {
+	const root = mkdtempSync(path.join(tmpdir(), "affected-"));
+	dirs.push(root);
+	for (const [name, content] of Object.entries(files)) {
+		const file = path.join(root, name);
+		mkdirSync(path.dirname(file), { recursive: true });
+		writeFileSync(file, content);
+	}
+	return root;
+}
+
+const noInputs = new Set<string>();
+const sorted = (values: string[]) => [...values].sort();
+
+describe("importSpecifiers", () => {
+	test("static, type-only, side-effect, and literal dynamic imports", () => {
+		const specs = importSpecifiers(`
+import { a } from "./a.ts";
+import type { B } from "./b.ts";
+import "side-effect.ts";
+const c = await import("./c.ts?v=1");
+`);
+		assert.deepEqual(sorted(specs), ["./a.ts", "./b.ts", "./c.ts?v=1", "side-effect.ts"]);
+	});
+
+	test("drops dynamic imports without a literal specifier", () => {
+		assert.deepEqual(importSpecifiers("const name = './x.ts'; await import(name);"), []);
+	});
+});
+
+describe("resolveSpecifier", () => {
+	test("package and builtin specifiers are not followed", () => {
+		assert.equal(resolveSpecifier("/r/tests/a.test.ts", "node:fs"), undefined);
+		assert.equal(resolveSpecifier("/r/tests/a.test.ts", "@a2a-js/sdk"), undefined);
+	});
+
+	test("relative specifiers resolve from the importing file, query removed", () => {
+		assert.equal(resolveSpecifier("/r/tests/a.test.ts", "../pi/x.ts?v=2"), "/r/pi/x.ts");
+		assert.equal(resolveSpecifier("/r/pi/a.ts", "./sub/b.ts"), "/r/pi/sub/b.ts");
+	});
+});
+
+describe("buildGraph", () => {
+	test("follows relative imports transitively", async () => {
+		const root = fixture({
+			"tests/one.test.ts": 'import "../src/a.ts";',
+			"src/a.ts": 'import "./b.ts";',
+			"src/b.ts": "export const b = 1;",
+		});
+		const { graph, unresolved } = await buildGraph(listTestFiles(path.join(root, "tests")));
+		assert.deepEqual(unresolved, []);
+		const reachable = graph.get(path.join(root, "tests/one.test.ts"));
+		assert.ok(reachable?.has(path.join(root, "src/a.ts")));
+		assert.ok(reachable?.has(path.join(root, "src/b.ts")));
+	});
+
+	test("reports a relative import that does not exist", async () => {
+		const root = fixture({
+			"tests/one.test.ts": 'import "../src/missing.ts";',
+		});
+		const { unresolved } = await buildGraph(listTestFiles(path.join(root, "tests")));
+		assert.equal(unresolved.length, 1);
+		assert.match(unresolved[0], /missing\.ts/);
+	});
+});
+
+const selectRoot = fixture({
+	"tests/one.test.ts": 'import "../src/a.ts";',
+	"tests/two.test.ts": 'import "../src/b.ts";',
+	"src/a.ts": 'import "./shared.ts";',
+	"src/b.ts": 'import "./shared.ts";',
+	"src/shared.ts": "export const shared = 1;",
+	"src/orphan.ts": "export const orphan = 1;",
+});
+const selectGraph = (await buildGraph(listTestFiles(path.join(selectRoot, "tests")))).graph;
+
+describe("select", () => {
+	const root = selectRoot;
+	const graph = selectGraph;
+	const one = path.join(root, "tests/one.test.ts");
+	const two = path.join(root, "tests/two.test.ts");
+
+	test("a changed test file selects itself", () => {
+		assert.deepEqual(select(["tests/one.test.ts"], graph, { root, fullInputs: noInputs }).tests, [one]);
+	});
+
+	test("a shared dependency selects every test that reaches it", () => {
+		assert.deepEqual(select(["src/shared.ts"], graph, { root, fullInputs: noInputs }).tests, sorted([one, two]));
+	});
+
+	test("a TS file no test reaches escalates to full", () => {
+		assert.deepEqual(select(["src/orphan.ts"], graph, { root, fullInputs: noInputs }), {
+			full: true,
+			reason: "no test reaches src/orphan.ts",
+		});
+	});
+
+	test("configuration inputs escalate to full", () => {
+		assert.equal(select(["mise.toml"], graph, { root }).full, true);
+	});
+
+	test("a non-imported file under tests/ escalates to full", () => {
+		assert.equal(select(["tests/data.json"], graph, { root, fullInputs: noInputs }).full, true);
+	});
+
+	test("unrelated changes select nothing", () => {
+		assert.deepEqual(select(["docs/readme.md"], graph, { root, fullInputs: noInputs }), {
+			full: false,
+			tests: [],
+		});
+		assert.deepEqual(select(["tests/portability.sh"], graph, { root, fullInputs: noInputs }), {
+			full: false,
+			tests: [],
+		});
+	});
+});
+
+describe("this repository's graph", () => {
+	test("every relative import in every test resolves", async () => {
+		const { unresolved } = await buildGraph(listTestFiles());
+		assert.deepEqual(unresolved, []);
+	});
+
+	test("source changes select the tests that reach them", async () => {
+		const { graph } = await buildGraph(listTestFiles());
+		const selected = (changed: string) => {
+			const result = select([changed], graph);
+			assert.equal(result.full, false);
+			return result.tests.map((file) => path.basename(file));
+		};
+		assert.ok(selected("pi/extensions/subagents/async.ts").includes("lib.test.ts"));
+		assert.ok(selected("pi/extensions/subagents/agent-tools.ts").includes("agent-tools.test.ts"));
+		assert.ok(selected("pi/extensions/session-search.ts").includes("session-search.test.ts"));
+		assert.ok(selected(".pi/extensions/session-provenance.ts").includes("session-provenance.test.ts"));
+		assert.deepEqual(selected("tests/lib.test.ts"), ["lib.test.ts"]);
+	});
+});

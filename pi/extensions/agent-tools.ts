@@ -30,6 +30,7 @@ import {
 	type Client,
 	type Task,
 } from "./lib/subagent/client.ts";
+import { deadlineSignal, pollUntil, signalOrDeadline } from "./lib/subagent/async.ts";
 
 type DelegateErrorKind =
 	| "aborted"
@@ -239,13 +240,6 @@ function classifyDelegateError(
 	return new DelegateError("agent_error", msg);
 }
 
-/** Signal that fires on caller abort or at the overall deadline, whichever first. */
-function delegateSignal(callerSignal: AbortSignal | undefined, deadlineAt: number): AbortSignal {
-	const remaining = Math.max(0, Math.ceil(deadlineAt - performance.now()));
-	const timeout = AbortSignal.timeout(remaining);
-	return callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
-}
-
 async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
 	try {
 		await client.cancelTask(
@@ -257,21 +251,6 @@ async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
 		// on a wedged receiver. The receiver-side cancel (executor hook)
 		// fires as soon as the request lands, before any handler wait.
 	}
-}
-
-function pollSleep(ms: number, signal?: AbortSignal): Promise<void> {
-	return new Promise((resolve) => {
-		if (signal?.aborted) return resolve();
-		const onAbort = () => {
-			clearTimeout(timer);
-			resolve();
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
 }
 
 function terminalFailure(task: Task): DelegateError {
@@ -324,9 +303,7 @@ async function delegateViaA2a(
 			fetchImpl: (input, init) =>
 				fetch(input, {
 					...init,
-					signal:
-						init?.signal ??
-						AbortSignal.timeout(Math.max(0, Math.ceil(deadlineAt - performance.now()))),
+					signal: signalOrDeadline(init?.signal, deadlineAt),
 				}),
 		});
 	} catch (err) {
@@ -352,7 +329,7 @@ async function delegateViaA2a(
 					taskPushNotificationConfig: undefined,
 				},
 			},
-			{ signal: delegateSignal(callerSignal, deadlineAt) },
+			{ signal: deadlineSignal(callerSignal, deadlineAt) },
 		);
 		if (!("id" in ack)) {
 			// A server that answers with a bare message instead of a task.
@@ -360,7 +337,8 @@ async function delegateViaA2a(
 			if (!reply) throw new DelegateError("empty_reply", "agent returned an empty reply");
 			return { reply, contextId: ack.contextId || contextId };
 		}
-		taskId = ack.id;
+		const id = ack.id;
+		taskId = id;
 		if (ack.contextId && ack.contextId !== contextId) {
 			await cancelOnce();
 			throw new DelegateError(
@@ -368,25 +346,28 @@ async function delegateViaA2a(
 				`contextId mismatch: sent '${contextId}', got '${ack.contextId}'`,
 			);
 		}
-		let task: Task = ack;
-		let state = task.status?.state;
-		while (state === undefined || !isTerminalTaskState(state)) {
-			if (callerSignal?.aborted) {
-				await cancelOnce();
-				throw new DelegateError("aborted", abortError().message);
-			}
-			if (performance.now() >= deadlineAt) {
-				await cancelOnce();
-				throw timeoutError();
-			}
-			await pollSleep(POLL_INTERVAL_MS, callerSignal);
-			if (callerSignal?.aborted || performance.now() >= deadlineAt) continue;
-			task = await client.getTask(
-				{ id: taskId, tenant: "" },
-				{ signal: delegateSignal(callerSignal, deadlineAt) },
-			);
-			state = task.status?.state;
+		const outcome = await pollUntil({
+			initial: ack,
+			fetchState: () =>
+				client.getTask({ id, tenant: "" }, { signal: deadlineSignal(callerSignal, deadlineAt) }),
+			isDone: (t) => {
+				const s = t.status?.state;
+				return s !== undefined && isTerminalTaskState(s);
+			},
+			deadlineAt,
+			signal: callerSignal,
+			intervalMs: POLL_INTERVAL_MS,
+		});
+		if (outcome.kind === "aborted") {
+			await cancelOnce();
+			throw new DelegateError("aborted", abortError().message);
 		}
+		if (outcome.kind === "deadline") {
+			await cancelOnce();
+			throw timeoutError();
+		}
+		const task: Task = outcome.state;
+		const state = task.status?.state;
 		if (task.contextId && task.contextId !== contextId) {
 			throw new DelegateError(
 				"malformed_response",

@@ -10,6 +10,7 @@ Still linked from open TODOs; archives when they resolve.
 
 - [gh-aw research outcomes](gh-aw-research.md): whether `gh aw` can drive Pi as a workflows engine for dependency bumps, and the credential-route blocker for this workspace's models. Linked from open TODO `66a9f309`.
 - [gh aw research: process and pitfalls](gh-aw-research-process.md): how that research was conducted, where it nearly went wrong, and the requirements it derives for a future researcher subagent. Linked from open TODO `66a9f309`.
+- [Test suite research](test-suite-research.md): measured baseline, runner options, the root causes of the slow and flaky runs, and the plan for interface, derived selection, AI-shaped output, and CI. Linked from open TODO `f266b685`.
 
 ## Archived
 

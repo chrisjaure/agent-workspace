@@ -279,17 +279,23 @@ async function reapIdleInstances(stateDir: string, surface: Surface, idleSeconds
 	}
 }
 
-let misePrefixCache: Promise<string[]> | undefined;
-function misePrefix(): Promise<string[]> {
-	misePrefixCache ??= (async () => {
+// Pane toolchain activation follows the workspace provider setting
+// (docs/architecture.md): WORKSPACE_PROVIDER=path means the inherited
+// PATH only, with no silent mise fallback. Anything else (unset
+// counts as mise) wraps the pane command in `mise exec` when mise is
+// installed, so panes get the pinned tool versions.
+let miseProbeCache: Promise<boolean> | undefined;
+function misePrefix(env: NodeJS.ProcessEnv): Promise<string[]> {
+	if (env.WORKSPACE_PROVIDER === "path") return Promise.resolve([]);
+	miseProbeCache ??= (async () => {
 		try {
 			await execFileAsync("mise", ["--version"], { timeout: 5000 });
-			return ["mise", "exec", "--"];
+			return true;
 		} catch {
-			return [];
+			return false;
 		}
 	})();
-	return misePrefixCache;
+	return miseProbeCache.then((ok) => (ok ? ["mise", "exec", "--"] : []));
 }
 
 async function runFile(file: string, args: string[], cwd?: string): Promise<string> {
@@ -311,7 +317,7 @@ export function defaultSurface(env: NodeJS.ProcessEnv = process.env): Surface {
 				"env",
 				...SCRUB_VARS.flatMap((v) => ["-u", v]),
 				...Object.entries(paneEnv).map(([k, v]) => `${k}=${v}`),
-				...(await misePrefix()),
+				...(await misePrefix(env)),
 				...argv,
 			];
 			const out = surfaceBin
@@ -319,7 +325,13 @@ export function defaultSurface(env: NodeJS.ProcessEnv = process.env): Surface {
 				: await runFile("zellij", ["action", "new-pane", "--stacked", "--name", name, "--cwd", cwd, "--", ...cmd], cwd);
 			const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
 			const paneId = lines.at(-1) ?? "";
-			return paneId.startsWith("terminal_") ? paneId : "";
+			if (!paneId.startsWith("terminal_")) {
+				throw new LauncherError(
+					"launcher_error",
+					`launch: could not determine the new pane id from surface output: ${out.trim().slice(0, 200)}`,
+				);
+			}
+			return paneId;
 		},
 		async listPanes() {
 			try {
@@ -442,16 +454,19 @@ export async function ensureSubagent(
 	};
 
 	// Definition change, pre-lock: a registry written for different
-	// definition content must not be reused. Skipped while another
-	// launcher holds this instance's lock: that reservation is in
-	// flight, not stale.
+	// definition content must not be reused, even when a foreign lock
+	// dir exists (a stale lock over a live old-definition pane would
+	// otherwise serve the old instance indefinitely). With no lock we
+	// close and respawn right away; with a lock held, reuse is refused
+	// here and the lock loop below serializes the respawn (closing the
+	// pane under the lock).
 	if (!existsSync(lockDir) && existsSync(registryFile)) {
 		if (readRegistry(registryFile).defHash !== defHash) {
 			await closeRegisteredPane();
 		}
 	}
 
-	const preLockReuse = await tryReuse(false);
+	const preLockReuse = await tryReuse(true);
 	if (preLockReuse) return preLockReuse;
 	if (signal?.aborted) throw abortedError();
 

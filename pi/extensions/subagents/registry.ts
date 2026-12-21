@@ -30,6 +30,32 @@ export function agentStateDir(workspaceRoot: string, env: NodeJS.ProcessEnv = pr
 	return path.join(base, "agent-workspace", "agents", `ws-${hash}`);
 }
 
+// A registry is only usable as a complete, correctly typed record.
+// Anything else (invalid JSON, wrong field types, out-of-range port,
+// partial record) reads as empty: callers then skip reuse and
+// allocation rewrites the file, instead of acting on corrupt values
+// (for example a negative port reaching the bind check).
+function isValidRegistry(value: unknown): value is Registry {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const r = value as Record<string, unknown>;
+	return (
+		typeof r.port === "number" &&
+		Number.isInteger(r.port) &&
+		r.port >= 1 &&
+		r.port <= 65535 &&
+		(r.paneId === null || (typeof r.paneId === "string" && r.paneId.length > 0)) &&
+		typeof r.name === "string" &&
+		r.name.length > 0 &&
+		typeof r.context === "string" &&
+		r.context.length > 0 &&
+		typeof r.label === "string" &&
+		typeof r.token === "string" &&
+		r.token.length > 0 &&
+		typeof r.defHash === "string" &&
+		r.defHash.length > 0
+	);
+}
+
 export function readRegistry(file: string): Partial<Registry> {
 	let parsed: unknown;
 	try {
@@ -37,8 +63,7 @@ export function readRegistry(file: string): Partial<Registry> {
 	} catch {
 		return {};
 	}
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-	return parsed as Partial<Registry>;
+	return isValidRegistry(parsed) ? parsed : {};
 }
 
 export function writeRegistry(file: string, reg: Registry): void {

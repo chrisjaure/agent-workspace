@@ -29,3 +29,5 @@ Rejected options and the one-line reason each lost.
 
 What this binds or costs: accepted limitations, follow-ups graduated to a TODO or architecture's known-limitations list, and any reversal trigger.
 ```
+
+Write at decision level. An ADR records what was decided, why alternatives lost, and what it binds; it does not document the implementation. Describe mechanisms generically ("a project-local extension", "the form check") and do not name files, scripts, hooks, or tests: layout changes without the decision changing, and an implementation detail frozen into an immutable record misleads once it rots. Link the PR and architecture's known-limitations instead of restating mechanism detail.

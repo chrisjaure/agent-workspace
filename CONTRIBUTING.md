@@ -54,13 +54,13 @@ The full gate runs both underlying scripts, which are also callable directly. `t
 
 CI runs the same full gate (`mise run check:full`) on pull requests and pushes to `main`.
 
-`tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs `pi/node_modules`, i.e. `npm ci --prefix pi`):
+`tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs the root `node_modules`, i.e. `npm ci`):
 
 ```sh
 sh tests/extension-check.sh
 ```
 
-Extension `<name>` is tested by `tests/<name>.test.ts`. Selection is derived from the import graph ([`pi/scripts/affected.ts`](pi/scripts/affected.ts)): a changed source file runs every `tests/*.test.ts` that imports it, directly or transitively. Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, `mise.toml`, or the selector run full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`. The selector prints `FULL` when it cannot answer safely (for example an unresolved import or a changed fixture under `tests/`), so unknown inputs escalate instead of silently skipping. `sh tests/extension-check.sh --all` forces full mode even when nothing changed.
+Extension `<name>` is tested by `tests/<name>.test.ts`. Selection is derived from the import graph ([`scripts/affected.ts`](scripts/affected.ts)): a changed source file runs every `tests/*.test.ts` that imports it, directly or transitively. Changes to any of the selector's full-run inputs run full mode instead (`FULL_INPUTS` in the selector is the authoritative list), including the version-sync checks between `mise.toml` and the manifest. The selector prints `FULL` when it cannot answer safely (for example an unresolved import or a changed fixture under `tests/`), so unknown inputs escalate instead of silently skipping. `sh tests/extension-check.sh --all` forces full mode even when nothing changed.
 
 ## Pull request descriptions
 

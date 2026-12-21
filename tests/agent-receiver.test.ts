@@ -6,7 +6,7 @@
 // cancellation, auth, and the permission authorizer link are exercised
 // deterministically.
 //
-// Run: sh tests/extension-check.sh (needs pi/node_modules), or
+// Run: sh tests/extension-check.sh (needs root node_modules), or
 //      node --test tests/agent-receiver.test.ts
 //
 // Timeout/budget are module-level env constants in the extension, so each

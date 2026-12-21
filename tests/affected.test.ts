@@ -1,4 +1,4 @@
-// Tests for the derived test selector (pi/scripts/affected.mjs): import
+// Tests for the derived test selector (scripts/affected.ts): import
 // extraction, specifier resolution, graph building, and the conservative
 // selection rule. The last group runs it against this repository's real
 // test files, so a parser or resolver regression shows up here.
@@ -13,7 +13,7 @@ import {
 	listTestFiles,
 	resolveSpecifier,
 	select,
-} from "../pi/scripts/affected.ts";
+} from "../scripts/affected.ts";
 
 const dirs: Array<string> = [];
 after(() => {

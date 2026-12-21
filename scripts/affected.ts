@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Derived test selection: which tests/*.test.ts files reach a changed path.
 //
-// Usage: node pi/scripts/affected.ts <changed-path...>
+// Usage: node scripts/affected.ts <changed-path...>
 //
 // Output (stdout): "FULL" when the graph cannot answer safely, an empty line
 // when no TypeScript input changed, otherwise space-separated test files.
@@ -12,25 +12,22 @@
 // dynamic imports, and TypeScript files no test reaches all escalate to a
 // full run.
 //
-// Temporary location: it lives under pi/ because pi/node_modules is the only
-// node_modules in the repository. It moves to scripts/ once package.json moves
-// to the repository root.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { init, parse } from "es-module-lexer";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const testsDir = path.join(repoRoot, "tests");
 
 // Inputs whose change invalidates every selection.
 const FULL_INPUTS = new Set<string>([
 	"mise.toml",
-	"pi/package.json",
-	"pi/package-lock.json",
-	"pi/tsconfig.json",
-	"pi/oxlint.config.ts",
-	"pi/scripts/affected.ts",
+	"package.json",
+	"package-lock.json",
+	"tsconfig.json",
+	"oxlint.config.ts",
+	"scripts/affected.ts",
 	"tests/check-fast.sh",
 	"tests/extension-check.sh",
 ]);
@@ -206,7 +203,7 @@ export function select(
 if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
 	const changed = process.argv.slice(2);
 	if (changed.length === 0) {
-		console.error("usage: node pi/scripts/affected.ts <changed-path...>");
+		console.error("usage: node scripts/affected.ts <changed-path...>");
 		process.exit(2);
 	}
 	const built = await buildGraph(listTestFiles());

@@ -35,5 +35,5 @@ sh tests/precommit-hook.sh
 sh tests/docs-check.sh
 
 # The TS extension tests (including agent launcher lifecycle) run through
-# tests/extension-check.sh; they need pi/node_modules, like the existing
+# tests/extension-check.sh; they need the root node_modules, like the existing
 # session-search tests.

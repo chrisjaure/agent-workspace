@@ -1,5 +1,5 @@
 // Run with: node --test tests/session-search.test.ts
-// Prerequisite: dependencies installed in pi/ (`npm --prefix pi install`),
+// Prerequisite: dependencies installed at the repo root (`npm install`),
 // so the extension's "typebox" import resolves outside pi's runtime mapping.
 import assert from "node:assert/strict";
 import { after, describe, test } from "node:test";

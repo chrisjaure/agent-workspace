@@ -25,12 +25,8 @@ esac
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
-changed=$(
-	{
-		git diff --name-only HEAD
-		git ls-files --others --exclude-standard
-	} | sort -u
-)
+. "$repo_root/tests/changed-paths.sh"
+changed=$(changed_paths)
 
 static_gate=0
 if [ "$mode" = full ]; then

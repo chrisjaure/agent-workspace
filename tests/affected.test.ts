@@ -36,17 +36,19 @@ const sorted = (values: string[]) => [...values].sort();
 
 describe("importSpecifiers", () => {
 	test("static, type-only, side-effect, and literal dynamic imports", () => {
-		const specs = importSpecifiers(`
+		const { specifiers, opaque } = importSpecifiers(`
 import { a } from "./a.ts";
 import type { B } from "./b.ts";
 import "side-effect.ts";
 const c = await import("./c.ts?v=1");
 `);
-		assert.deepEqual(sorted(specs), ["./a.ts", "./b.ts", "./c.ts?v=1", "side-effect.ts"]);
+		assert.deepEqual(sorted(specifiers), ["./a.ts", "./b.ts", "./c.ts?v=1", "side-effect.ts"]);
+		assert.equal(opaque, false);
 	});
 
-	test("drops dynamic imports without a literal specifier", () => {
-		assert.deepEqual(importSpecifiers("const name = './x.ts'; await import(name);"), []);
+	test("flags non-literal dynamic imports as opaque and ignores import.meta", () => {
+		assert.equal(importSpecifiers("const name = './x.ts'; await import(name);").opaque, true);
+		assert.equal(importSpecifiers("console.log(import.meta.url);").opaque, false);
 	});
 });
 
@@ -84,6 +86,15 @@ describe("buildGraph", () => {
 		assert.equal(unresolved.length, 1);
 		assert.match(unresolved[0], /missing\.ts/);
 	});
+
+	test("attributes an opaque import to the test that reaches it", async () => {
+		const root = fixture({
+			"tests/one.test.ts": 'import "../src/a.ts";',
+			"src/a.ts": 'const spec = "./dyn.ts"; await import(spec);',
+		});
+		const { opaque } = await buildGraph(listTestFiles(path.join(root, "tests")));
+		assert.ok(opaque.has(path.join(root, "tests/one.test.ts")));
+	});
 });
 
 const selectRoot = fixture({
@@ -94,7 +105,8 @@ const selectRoot = fixture({
 	"src/shared.ts": "export const shared = 1;",
 	"src/orphan.ts": "export const orphan = 1;",
 });
-const selectGraph = (await buildGraph(listTestFiles(path.join(selectRoot, "tests")))).graph;
+const selectBuilt = await buildGraph(listTestFiles(path.join(selectRoot, "tests")));
+const selectGraph = selectBuilt.graph;
 
 describe("select", () => {
 	const root = selectRoot;
@@ -108,6 +120,12 @@ describe("select", () => {
 
 	test("a shared dependency selects every test that reaches it", () => {
 		assert.deepEqual(select(["src/shared.ts"], graph, { root, fullInputs: noInputs }).tests, sorted([one, two]));
+	});
+
+	test("a test with an opaque import runs whenever a TS file changed", () => {
+		const opaque = new Set([one]);
+		assert.deepEqual(select(["src/b.ts"], graph, { root, fullInputs: noInputs }).tests, [two]);
+		assert.deepEqual(select(["src/b.ts"], graph, { root, fullInputs: noInputs, opaque }).tests, sorted([one, two]));
 	});
 
 	test("a TS file no test reaches escalates to full", () => {
@@ -143,10 +161,16 @@ describe("this repository's graph", () => {
 		assert.deepEqual(unresolved, []);
 	});
 
+	test("dynamic imports are attributed to their test", async () => {
+		const { opaque } = await buildGraph(listTestFiles());
+		// agent-receiver.ts loads a module through a computed specifier.
+		assert.ok([...opaque].map((file) => path.basename(file)).includes("agent-receiver.test.ts"));
+	});
+
 	test("source changes select the tests that reach them", async () => {
-		const { graph } = await buildGraph(listTestFiles());
+		const { graph, opaque } = await buildGraph(listTestFiles());
 		const selected = (changed: string) => {
-			const result = select([changed], graph);
+			const result = select([changed], graph, { opaque });
 			assert.equal(result.full, false);
 			return result.tests.map((file) => path.basename(file));
 		};

@@ -48,7 +48,7 @@ Run the workspace checks before opening a pull request:
 mise run check:full
 ```
 
-During iteration, `mise run check` is the faster, change-aware gate: it always typechecks and runs the affected TypeScript tests, and runs the static gate only when a changed path is outside the Pi-extension domain (shell, docs, or configuration). Both tasks print one line on success; on failure they print an excerpt and the path to the full log.
+During iteration, `mise run check` is the faster, change-aware gate: it runs the Pi extension check (typecheck plus the affected TypeScript tests, when TypeScript work is selected) and runs the static gate only when a changed path is outside the Pi-extension domain (shell, docs, or configuration). Both tasks print one line on success; on failure they print an excerpt and the path to the full log.
 
 The full gate runs both underlying scripts, which are also callable directly. `tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`) and the docs check (`tests/docs-check.sh`: ADR form integrity and research-link hygiene). Run the suite alone while iterating.
 

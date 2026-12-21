@@ -13,9 +13,9 @@
 // conservative: configuration inputs, unresolved relative imports, and
 // TypeScript files no test reaches all escalate to a full run.
 //
-// This lives under pi/ because it imports es-module-lexer, and pi/node_modules
-// is the only node_modules in the repository.
-import { execFileSync } from "node:child_process";
+// Temporary location: it lives under pi/ because pi/node_modules is the only
+// node_modules in the repository. It moves to scripts/ once package.json moves
+// to the repository root.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,10 +42,20 @@ export function listTestFiles(dir = testsDir) {
 		.map((name) => path.join(dir, name));
 }
 
-/** Import specifiers in source order, including dynamic imports with literal specifiers. */
+/**
+ * Import specifiers in source order, plus whether any import is opaque: a
+ * dynamic import whose specifier is not a literal, so its dependency cannot
+ * be known statically. `import.meta` is not an import and is ignored.
+ */
 export function importSpecifiers(source) {
 	const [imports] = parse(source);
-	return imports.map((entry) => entry.specifier).filter((spec) => typeof spec === "string");
+	const specifiers = [];
+	let opaque = false;
+	for (const entry of imports) {
+		if (typeof entry.specifier === "string") specifiers.push(entry.specifier);
+		else if (entry.type !== "import-meta") opaque = true;
+	}
+	return { specifiers, opaque };
 }
 
 /** Absolute path for a relative specifier (query removed), or undefined for packages and builtins. */
@@ -75,6 +85,8 @@ export async function buildGraph(
 	await init;
 	const graph = new Map();
 	const unresolved = [];
+	// Tests whose dependency set is not fully known (opaque dynamic imports).
+	const opaque = new Set();
 	for (const testFile of testFiles) {
 		const seen = new Set();
 		const queue = [testFile];
@@ -87,7 +99,9 @@ export async function buildGraph(
 				unresolved.push(path.relative(repoRoot, file));
 				continue;
 			}
-			for (const specifier of importSpecifiers(source)) {
+			const { specifiers, opaque: hasOpaqueImport } = importSpecifiers(source);
+			if (hasOpaqueImport) opaque.add(testFile);
+			for (const specifier of specifiers) {
 				const target = resolveSpecifier(file, specifier);
 				if (target === undefined) continue;
 				if (!existsSync(target)) {
@@ -99,14 +113,14 @@ export async function buildGraph(
 		}
 		graph.set(testFile, seen);
 	}
-	return { graph, unresolved };
+	return { graph, unresolved, opaque };
 }
 
 /**
  * Which tests to run for a set of changed paths.
  * Anything the graph cannot attribute returns full instead.
  */
-export function select(changed, graph, { fullInputs = FULL_INPUTS, root = repoRoot } = {}) {
+export function select(changed, graph, { fullInputs = FULL_INPUTS, root = repoRoot, opaque = new Set() } = {}) {
 	const tests = new Set();
 	const typescriptFiles = [];
 	for (const changedPath of changed) {
@@ -136,35 +150,30 @@ export function select(changed, graph, { fullInputs = FULL_INPUTS, root = repoRo
 		}
 		if (!reached) return { full: true, reason: `no test reaches ${rel}` };
 	}
+	// A test with an opaque import may depend on any changed TypeScript file.
+	if (typescriptFiles.length > 0) {
+		for (const testFile of opaque) tests.add(testFile);
+	}
 	return { full: false, tests: [...tests].sort() };
 }
 
-function gitChanged() {
-	const diff = execFileSync("git", ["diff", "--name-only", "HEAD"], { cwd: repoRoot, encoding: "utf8" });
-	const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], {
-		cwd: repoRoot,
-		encoding: "utf8",
-	});
-	return [...new Set([...diff.split("\n"), ...untracked.split("\n")].filter(Boolean))].sort();
-}
-
 if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
-	const changed = process.argv.length > 2 ? process.argv.slice(2) : gitChanged();
+	const changed = process.argv.slice(2);
 	if (changed.length === 0) {
-		console.log("");
+		console.error("usage: node pi/scripts/affected.mjs <changed-path...>");
+		process.exit(2);
+	}
+	const { graph, unresolved, opaque } = await buildGraph(listTestFiles());
+	if (unresolved.length > 0) {
+		console.error(`affected: full run, incomplete graph:\n  ${unresolved.join("\n  ")}`);
+		console.log("FULL");
 	} else {
-		const { graph, unresolved } = await buildGraph(listTestFiles());
-		if (unresolved.length > 0) {
-			console.error(`affected: full run, incomplete graph:\n  ${unresolved.join("\n  ")}`);
+		const result = select(changed, graph, { opaque });
+		if (result.full) {
+			console.error(`affected: full run (${result.reason})`);
 			console.log("FULL");
 		} else {
-			const result = select(changed, graph);
-			if (result.full) {
-				console.error(`affected: full run (${result.reason})`);
-				console.log("FULL");
-			} else {
-				console.log(result.tests.map((file) => path.relative(repoRoot, file)).join(" "));
-			}
+			console.log(result.tests.map((file) => path.relative(repoRoot, file)).join(" "));
 		}
 	}
 }

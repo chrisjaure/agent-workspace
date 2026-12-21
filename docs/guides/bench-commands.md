@@ -2,7 +2,7 @@
 
 `bench` dispatches to executable files in [`bin/bench-commands/`](../../bin/bench-commands/). The command name is the filename: `bin/bench-commands/handoff` runs as `bench handoff`. Add a command there instead of editing the dispatcher. Running `bench` in a terminal opens a searchable command picker; without an interactive terminal or `fzf`, it prints the command list. `bench --help` always prints the list.
 
-Commands receive the remaining arguments and inherit the current working directory, environment, standard streams, and exit status. Add a one-line `# bench-description: ...` comment on the second line, after the shebang, so the picker and help output can explain the command. Commands without a description still appear with a fallback label. See the [command documentation](../../README.md#commands) for executable-file and command-name rules.
+Commands receive the remaining arguments and inherit the current working directory, environment, standard streams, and exit status. Add a one-line description comment on the second line, after the shebang, so the picker and help output can explain the command: `# bench-description: ...` for shell commands, `// bench-description: ...` for Node commands. Commands without a description still appear with a fallback label. See the [command documentation](../../README.md#commands) for executable-file and command-name rules.
 
 ## Example: share a task handoff
 
@@ -40,7 +40,7 @@ When the note is saved, it is an ordinary project file the agent can read.
 
 ## Declare command requirements
 
-Executable commands can declare the commands they need in header comments beside `# bench-description:`:
+Executable commands can declare the commands they need in header comments beside the description comment (`# bench-description:` for shell, `// bench-description:` for Node; both prefixes are recognized, see `bin/bench-commands/agents` for a Node example):
 
 ```sh
 #!/bin/sh

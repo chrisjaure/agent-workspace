@@ -50,6 +50,14 @@ sh tests/check.sh
 
 `tests/check.sh` runs shellcheck over the workspace scripts and then the portability regression suite (`tests/portability.sh`). Run the suite alone while iterating.
 
+`tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs `pi/node_modules`, i.e. `npm ci --prefix pi`):
+
+```sh
+sh tests/extension-check.sh
+```
+
+Extension `<name>` is tested by `tests/<name>.test.ts` (subagent launcher/receiver/tools map to `agent-launcher`, `agent-receiver`, and `agent-tools` respectively). Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, or `mise.toml` run the full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`.
+
 ## Pull request descriptions
 
 Use this format. Scale it to the change: a tiny PR needs only Intent and Validation; omit Review follow-up and Deferred when they are empty rather than writing "N/A".

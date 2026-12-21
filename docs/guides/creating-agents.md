@@ -54,7 +54,7 @@ The frontmatter is YAML, so block lists and multiline scalars work as written. O
 2. Open the pane and confirm the footer model and available tools match the definition.
 3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition edit is picked up on the next launch for a context: the launcher detects the change and respawns the pane, resuming that context's previous transcript. [`delegate_agent`](../../pi/extensions/subagents/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
 
-For contract details and known limitations, see the [agent POC notes](../agent-primitive-poc.md).
+For contract details and known limitations, see the [agent POC notes](../research/agent-primitive-poc.md).
 
 ## Reading `delegate_agent` errors
 

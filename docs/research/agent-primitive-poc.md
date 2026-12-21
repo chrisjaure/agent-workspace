@@ -1,8 +1,8 @@
 # Agent primitive: POC plan
 
-> Current status: this is the POC and slice history for the shipped mechanism. Current terms and contract live in the [glossary](glossary.md) (root agent and subagent) and the [creating agents guide](guides/creating-agents.md). Older labels below ("agent primitive", persistent/ephemeral modes, `ensure_agent`, manual launching) describe shapes tested or shipped at the time, not the current contract; read the slice narratives as history.
+> Current status: this is the POC and slice history for the shipped mechanism. Current terms and contract live in the [glossary](../glossary.md) (root agent and subagent) and the [creating agents guide](../guides/creating-agents.md). Older labels below ("agent primitive", persistent/ephemeral modes, `ensure_agent`, manual launching) describe shapes tested or shipped at the time, not the current contract; read the slice narratives as history.
 
-POC for [TODO a9bc2321-1d40-40a3-b08c-83f3def880a0](../TODO.md): an agent primitive where invoking an agent is the same operation for a human and for another agent. The only difference is the caller. Communication uses the [A2A protocol](https://a2a-protocol.org/latest/specification/). The POC tested the [@bacnh85/pi-a2a](https://pi.dev/packages/@bacnh85/pi-a2a) Pi extension ([source](https://github.com/bacnh85/pi-extensions/tree/main/pi-a2a)); slice 1 ships workspace-owned minimal equivalents instead (see Slice 1 results and the Reversal trigger section).
+POC for [TODO a9bc2321-1d40-40a3-b08c-83f3def880a0](../../TODO.md): an agent primitive where invoking an agent is the same operation for a human and for another agent. The only difference is the caller. Communication uses the [A2A protocol](https://a2a-protocol.org/latest/specification/). The POC tested the [@bacnh85/pi-a2a](https://pi.dev/packages/@bacnh85/pi-a2a) Pi extension ([source](https://github.com/bacnh85/pi-extensions/tree/main/pi-a2a)); slice 1 ships workspace-owned minimal equivalents instead (see Slice 1 results and the Reversal trigger section).
 
 ## Model
 

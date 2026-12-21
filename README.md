@@ -49,8 +49,9 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 | `bench edit [file]`      | Open a file in a floating pane, or pick one with `fzf` when no file is given.             |
 | `bench diff`             | Review a Git diff in a floating pane using your configured pager.                         |
 | `bench doctor [command]` | Report tool resolution and per-command requirements.                                      |
+| `bench agents [--json]`  | List launched subagent instances (observation only).                                      |
 
-Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line `# bench-description: ...` comment on the second line (after the shebang) so the picker and help output can explain the command. The dispatcher passes arguments, standard streams, and exit status through.
+Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line description comment on the second line (after the shebang) so the picker and help output can explain the command: `# bench-description: ...` for shell commands, `// bench-description: ...` for Node commands. The dispatcher passes arguments, standard streams, and exit status through.
 
 See the [Git tools guide](./docs/guides/git-tools.md) for pager configuration and Delta theme details.
 

@@ -54,7 +54,7 @@ The full gate runs both underlying scripts, which are also callable directly. `t
 
 CI runs the same full gate (`mise run check:full`) on pull requests and pushes to `main`.
 
-`tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs `pi/node_modules`, i.e. `npm ci --prefix pi`):
+`tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs the root `node_modules`, i.e. `npm ci`):
 
 ```sh
 sh tests/extension-check.sh

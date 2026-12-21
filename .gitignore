@@ -12,7 +12,7 @@
 # Locally installed Pi helpers and packages
 /pi/**/bin/
 /pi/**/npm/
-/pi/node_modules/
+/node_modules/
 
 # Misc
 *.bak

@@ -1,9 +1,10 @@
 // Agent definition compiler: parse an agents/<name>.md definition
-// (frontmatter subset + system prompt body), validate it, and compile
+// (YAML frontmatter + system prompt body), validate it, and compile
 // it to the Pi argv used for a subagent pane. Frontmatter is parsed
 // with the yaml package (the same parser Pi uses for skill
-// frontmatter); scalar/list normalization preserves the validation
-// messages the previous awk subset parser produced. Fields:
+// frontmatter) and fields must have native YAML types: strings for
+// scalars, sequences of strings for lists, an integer for max_turns.
+// Fields:
 //
 //   ---
 //   name: tester
@@ -11,8 +12,8 @@
 //   model: provider/model
 //   thinking: low            (off|minimal|low|medium|high|xhigh)
 //   max_turns: 40            (positive integer, at most 999999)
-//   tools: [read, grep]      (inline list or block list with "- item")
-//   skills: [skill-a]        (present-but-empty disables discovery)
+//   tools: [read, grep]      (YAML sequence of strings)
+//   skills: [skill-a]        (present-but-empty [] disables discovery)
 //   mcp: [server-a]          (present-but-empty disables all servers)
 //   harness_override: [--flag, value]
 //   ---
@@ -47,7 +48,6 @@ export interface ParsedDefinition {
 	name: string;
 	description: string;
 	model: string;
-	modeSeen: boolean;
 	thinking: string;
 	maxTurns: string;
 	tools: string[];
@@ -60,64 +60,45 @@ export interface ParsedDefinition {
 	body: string;
 }
 
-function trim(value: string): string {
-	return value.replace(/^[ \t]+|[ \t]+$/g, "");
-}
-
-function unquote(value: string): string {
-	let out = value;
-	if (out.startsWith('"')) out = out.slice(1);
-	if (out.endsWith('"') && out.length > 0) out = out.slice(0, -1);
-	if (out.startsWith("'")) out = out.slice(1);
-	if (out.endsWith("'") && out.length > 0) out = out.slice(0, -1);
-	return out;
-}
-
-/** Split a string-valued list (`"[a, b]"` or `"a, b"`) into items. */
-function cleanList(value: string): string[] {
-	const inner = value.replace(/^\[/, "").replace(/\]$/, "");
-	return inner
-		.split(",")
-		.map((part) => unquote(trim(part)))
-		.filter((part) => part !== "");
-}
-
-/** Normalize a YAML value to the stringly field shape compile expects. */
+/** Scalar fields must be YAML strings; absent means empty. */
 function scalarField(fm: Record<string, unknown>, key: string): string {
 	const value = fm[key];
-	if (value === undefined || value === null) return "";
+	if (value === undefined) return "";
 	if (typeof value === "string") return value;
-	if (typeof value === "number" || typeof value === "boolean") return String(value);
-	throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a scalar`);
+	throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a string`);
 }
 
+/** List fields must be YAML sequences of strings; absent means empty. */
 function listField(fm: Record<string, unknown>, key: string): string[] {
 	const value = fm[key];
-	if (value === undefined || value === null) return [];
-	if (typeof value === "string") return cleanList(value);
-	if (typeof value === "number" || typeof value === "boolean") return [String(value)];
-	if (Array.isArray(value)) {
-		return value
-			.map((item) => {
-				if (item === undefined || item === null) return "";
-				if (typeof item === "string") return item;
-				if (typeof item === "number" || typeof item === "boolean") return String(item);
-				throw permanentError(
-					`launch: cannot parse agent definition frontmatter: ${key} items must be scalars`,
-				);
-			})
-			.filter((item) => item !== "");
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) {
+		throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a list`);
 	}
-	throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a list or scalar`);
+	for (const item of value) {
+		if (typeof item !== "string") {
+			throw permanentError(
+				`launch: cannot parse agent definition frontmatter: ${key} items must be strings`,
+			);
+		}
+	}
+	return [...value];
 }
 
-/** Parse the frontmatter. No leading --- means no fields and an empty body. */
+/** max_turns must be a YAML integer (normalized to string for compile-time range checks). */
+function maxTurnsField(fm: Record<string, unknown>): string {
+	const value = fm["max_turns"];
+	if (value === undefined) return "";
+	if (typeof value === "number") return String(value);
+	throw permanentError("launch: cannot parse agent definition frontmatter: max_turns must be an integer");
+}
+
+/** Parse the frontmatter. Fences are required; the body is everything after the closing fence. */
 export function parseDefinition(text: string): ParsedDefinition {
 	const def: ParsedDefinition = {
 		name: "",
 		description: "",
 		model: "",
-		modeSeen: false,
 		thinking: "",
 		maxTurns: "",
 		tools: [],
@@ -131,10 +112,14 @@ export function parseDefinition(text: string): ParsedDefinition {
 	};
 	const normalized = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 	const lines = normalized.split("\n");
-	if (lines[0] !== "---") return def;
+	if (lines[0] !== "---") {
+		throw permanentError("launch: cannot parse agent definition frontmatter: missing opening ---");
+	}
 	const closeIndex = lines.findIndex((line, i) => i > 0 && line === "---");
-	const yamlText = (closeIndex === -1 ? lines.slice(1) : lines.slice(1, closeIndex)).join("\n");
-	const bodyLines = closeIndex === -1 ? [] : lines.slice(closeIndex + 1);
+	if (closeIndex === -1) {
+		throw permanentError("launch: cannot parse agent definition frontmatter: missing closing ---");
+	}
+	const yamlText = lines.slice(1, closeIndex).join("\n");
 	let parsed: unknown;
 	try {
 		parsed = parseYaml(yamlText);
@@ -142,7 +127,7 @@ export function parseDefinition(text: string): ParsedDefinition {
 		const detail = err instanceof Error ? err.message.split("\n")[0] : String(err);
 		throw permanentError(`launch: cannot parse agent definition frontmatter: ${detail}`);
 	}
-	def.body = bodyLines.join("\n");
+	def.body = lines.slice(closeIndex + 1).join("\n");
 	if (parsed === null || parsed === undefined) return def;
 	if (typeof parsed !== "object" || Array.isArray(parsed)) {
 		throw permanentError(
@@ -154,8 +139,7 @@ export function parseDefinition(text: string): ParsedDefinition {
 	def.description = scalarField(fm, "description");
 	def.model = scalarField(fm, "model");
 	def.thinking = scalarField(fm, "thinking");
-	def.maxTurns = scalarField(fm, "max_turns");
-	def.modeSeen = Object.hasOwn(fm, "mode");
+	def.maxTurns = maxTurnsField(fm);
 	def.toolsPresent = Object.hasOwn(fm, "tools");
 	def.skillsPresent = Object.hasOwn(fm, "skills");
 	def.mcpPresent = Object.hasOwn(fm, "mcp");
@@ -207,11 +191,6 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	}
 	if (def.model === "") {
 		throw permanentError(`launch: definition ${agentName} has no model`);
-	}
-	if (def.modeSeen) {
-		throw permanentError(
-			`launch: definition ${agentName} uses the removed mode field (every launch is context-addressed now; delete the mode line)`,
-		);
 	}
 	if (!THINKING_LEVELS.has(def.thinking)) {
 		throw permanentError(`launch: invalid thinking level ${def.thinking} in definition ${agentName}`);

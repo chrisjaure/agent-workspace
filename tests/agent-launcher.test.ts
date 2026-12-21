@@ -172,7 +172,7 @@ body
 		const def = parseDefinition(`---
 name: tester
 model: m
-skills:
+skills: []
 mcp: []
 ---
 body
@@ -213,15 +213,26 @@ body
 		);
 		throwsPermanent(
 			() => parseDefinition("---\nname: tester\ntools:\n  read: true\n---\nbody\n"),
-			/tools must be a list or scalar/,
+			/tools must be a list/,
 		);
 	});
 
-	test("no leading frontmatter yields empty fields", () => {
-		const def = parseDefinition("just a body\n");
-		assert.equal(def.name, "");
-		assert.equal(def.model, "");
-		assert.equal(def.body, "");
+	test("missing or unclosed fences are permanent parse failures", () => {
+		throwsPermanent(() => parseDefinition("just a body\n"), /missing opening ---/);
+		throwsPermanent(() => parseDefinition("---\nname: tester\n"), /missing closing ---/);
+	});
+
+	test("non-native YAML types are permanent parse failures", () => {
+		const wrap = (fm: string) => `---\nname: tester\nmodel: m\n${fm}\n---\nbody\n`;
+		throwsPermanent(() => parseDefinition(wrap("tools: read, grep")), /tools must be a list/);
+		throwsPermanent(() => parseDefinition(wrap("tools: \"[read, grep]\"" )), /tools must be a list/);
+		throwsPermanent(() => parseDefinition(wrap("tools: [read, 5]")), /tools items must be strings/);
+		throwsPermanent(() => parseDefinition(wrap("max_turns: \"40\"")), /max_turns must be an integer/);
+		throwsPermanent(
+			() => parseDefinition("---\nname: tester\nmodel: 123\n---\nbody\n"),
+			/model must be a string/,
+		);
+		throwsPermanent(() => parseDefinition(wrap("thinking: true")), /thinking must be a string/);
 	});
 });
 
@@ -254,8 +265,9 @@ describe("compileDefinition validation", () => {
 		throwsPermanent(() => compile(VALID_DEF.replace("model: test/model\n", "")), /has no model/);
 	});
 
-	test("removed mode field is permanent", () => {
-		throwsPermanent(() => compile(VALID_DEF.replace("model:", "mode: ephemeral\nmodel:")), /removed mode field/);
+	test("unknown keys including legacy mode are ignored", () => {
+		const compiled = compile(VALID_DEF.replace("model:", "mode: ephemeral\nmodel:"));
+		assert.ok(compiled.hash);
 	});
 
 	test("invalid thinking is permanent", () => {
@@ -264,7 +276,6 @@ describe("compileDefinition validation", () => {
 
 	test("invalid max_turns is permanent", () => {
 		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 0")), /invalid max_turns 0/);
-		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: abc")), /invalid max_turns abc/);
 		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1000000")), /invalid max_turns/);
 		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1.5")), /invalid max_turns 1\.5/);
 	});

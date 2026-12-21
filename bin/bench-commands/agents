@@ -86,7 +86,7 @@ list_instances() {
 		if [ -n "$_json" ]; then
 			[ "$_first" = "1" ] || printf ','
 			_first=0
-			printf '{"instance":"%s","label":"%s","name":"%s","context":"%s","port":"%s","pane":"%s","idle":"%s","status":"%s"}' \
+			printf '{"subagent":"%s","label":"%s","name":"%s","context":"%s","port":"%s","pane":"%s","idle":"%s","status":"%s"}' \
 				"$(json_escape "$ai_key")" "$(json_escape "$ai_label")" "$(json_escape "$ai_name")" \
 				"$(json_escape "$ai_context")" "$(json_escape "$ai_port")" \
 				"$(json_escape "$ai_pane")" "$_idle" "$_status"

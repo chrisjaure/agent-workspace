@@ -14,8 +14,9 @@
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
@@ -24,6 +25,7 @@ import {
 	replyText,
 	taskFailure,
 	userTextMessage,
+	type AttachmentRef,
 	TaskState,
 	type Client,
 	type Task,
@@ -233,12 +235,56 @@ function terminalFailure(task: Task): DelegateError {
 	return new DelegateError("agent_error", `subagent task ended in state ${String(state)}: ${detail}`);
 }
 
+const ATTACHMENT_MIME_BY_EXT: Record<string, string> = {
+	".txt": "text/plain",
+	".md": "text/plain",
+	".patch": "text/plain",
+	".diff": "text/plain",
+	".log": "text/plain",
+	".json": "application/json",
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif": "image/gif",
+	".webp": "image/webp",
+};
+
+export const MAX_ATTACHMENTS = 8;
+
+/**
+ * Resolve caller-specified attachment paths to `file://` refs. Content is
+ * never read here: the receiver reads and policy-checks each path, so the
+ * caller's LLM context never carries the bytes. Throws DelegateError
+ * (agent_error) on missing/non-file paths before any pane is ensured.
+ */
+export function attachmentRefs(paths: string[]): AttachmentRef[] {
+	if (paths.length > MAX_ATTACHMENTS) {
+		throw new DelegateError("agent_error", `too many attachments (${paths.length} > ${MAX_ATTACHMENTS})`);
+	}
+	return paths.map((p) => {
+		const abs = path.resolve(p);
+		let st;
+		try {
+			st = statSync(abs);
+		} catch {
+			throw new DelegateError("agent_error", `attachment not found: ${abs}`);
+		}
+		if (!st.isFile()) throw new DelegateError("agent_error", `attachment is not a file: ${abs}`);
+		return {
+			url: pathToFileURL(abs).href,
+			filename: path.basename(abs),
+			mediaType: ATTACHMENT_MIME_BY_EXT[path.extname(abs).toLowerCase()] ?? "application/octet-stream",
+		};
+	});
+}
+
 /** Delegation client over an ensured endpoint. Exported for tests. */
 export async function delegateViaA2a(
 	info: LaunchInfo,
 	text: string,
 	contextId: string,
 	callerSignal?: AbortSignal,
+	attachments?: AttachmentRef[],
 ): Promise<{ reply: string; contextId: string }> {
 	const endpoint = info.endpoint;
 	const deadlineMs = Number(process.env.AGENT_DELEGATE_DEADLINE_MS || 260_000);
@@ -279,7 +325,7 @@ export async function delegateViaA2a(
 			{
 				tenant: "",
 				metadata: {},
-				message: userTextMessage(text, { contextId }),
+				message: userTextMessage(text, { contextId, attachments }),
 				configuration: {
 					returnImmediately: true,
 					acceptedOutputModes: ["text/plain"],
@@ -364,11 +410,18 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 						"Optional contextId from a previous delegate_agent reply to continue that conversation",
 				}),
 			),
+			attachments: Type.Optional(
+				Type.Array(Type.String(), {
+					description:
+						"Optional local file paths to attach to the task (resolved from the working directory). The subagent receives the file contents in its prompt; the receiver permission-checks each path. Use for command output (e.g. a git diff redirected to a scratch file) instead of pasting output into the task.",
+				}),
+			),
 		}),
 		async execute(_id, params, signal): Promise<{ content: Array<{ type: "text"; text: string }>; details: DelegateDetails }> {
 			const contextId = params.contextId ?? `ctx-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
 			let endpoint: string | undefined;
 			try {
+				const refs = attachmentRefs(params.attachments ?? []);
 				const info = await ensure(params.name, contextId, signal, ensureWithDeps);
 				endpoint = info.endpoint;
 				const { reply, contextId: serverContextId } = await delegateViaA2a(
@@ -376,6 +429,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
 					params.task,
 					contextId,
 					signal,
+					refs.length > 0 ? refs : undefined,
 				);
 				const out = { reply, contextId: serverContextId, endpoint: info.endpoint };
 				return { content: [{ type: "text", text: JSON.stringify(out) }], details: out };

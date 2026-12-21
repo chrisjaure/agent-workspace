@@ -1,8 +1,0 @@
-{
-  "simpleMode": true,
-  "advisorOutcomeLogging": false,
-  "advisorToolsEnabled": true,
-  "advisor": "opencode-go/kimi-k3.1-pro",
-  "advisorEffort": "medium",
-  "advisorFallbackModel": "opencode-go/hy4"
-}

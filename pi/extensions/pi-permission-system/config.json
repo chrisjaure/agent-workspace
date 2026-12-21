@@ -7,7 +7,6 @@
     "read": "allow",
     "edit": "allow",
     "write": "allow",
-    "ask_advisor": "allow",
     "recall": "allow",
     "session_search": "allow",
     "skill": "allow",

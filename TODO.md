@@ -23,10 +23,6 @@ The core problem is not where in a turn an abort lands, or which unit the budget
 
 Open directions: measure spend in tokens (per-turn usage is visible to the receiver) or wall-clock (the job deadline already exists) rather than rounds; make any budget visible to the agent so it can pace itself; and give the agent a wrap-up opportunity at the soft threshold instead of discarding its work at a hard abort. Stopgap in place: both shipped definitions (`reviewer`, `architect`) set a temporary `max_turns: 40` so effort is bounded by default, marked temporary in each definition. It inherits the stranded-work problem above; removing it waits on the soft-threshold wrap-up mechanism landing. `thinking` remains the only other effort knob.
 
-## 10b3df64-9c47-4953-a74b-5df8754a5937: Replace advisor plugin with a subagent -- 2026-12-20
-
-The advisor plugin has a large configuration surface; the goal is something simpler. First explore how it has actually been used, then decide which features need to be ported to a subagent replacement.
-
 ## f266b685-1f3e-4b25-8d93-e2644e459858: Improve test runner/test suite -- 2026-12-20
 
 Motivation: slow and flaky runs; full runs are slow. The TypeScript files need a proper runner. Also add the suite to CI.

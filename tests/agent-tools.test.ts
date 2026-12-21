@@ -8,6 +8,9 @@
 // Run: sh tests/extension-check.sh, or node --test tests/agent-tools.test.ts
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { after, describe, test } from "node:test";
 import { Role, TaskState, type Message, type Part } from "../pi/extensions/subagents/client.ts";
 import { LauncherError, type LaunchInfo } from "../pi/extensions/subagents/launcher.ts";
@@ -391,6 +394,39 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		depthMod.default({ registerTool: (t: ToolDef) => depthTools.push(t) } as never);
 		delete process.env.AGENT_DEPTH;
 		assert.equal(depthTools.length, 0);
+	});
+
+	test("catalog descriptions come from the YAML parser (quoted/folded), parse failures isolated", () => {
+		const root = mkdtempSync(path.join(tmpdir(), "catalog-test-"));
+		const agentsDir = path.join(root, "agents");
+		mkdirSync(agentsDir, { recursive: true });
+		writeFileSync(
+			path.join(agentsDir, "quoted.md"),
+			'---\ndescription: "Quoted desc"\nmodel: test/model\n---\nBody\n',
+		);
+		writeFileSync(
+			path.join(agentsDir, "folded.md"),
+			"---\ndescription: >\n  folded one\n  two lines\nmodel: test/model\n---\nBody\n",
+		);
+		writeFileSync(path.join(agentsDir, "broken.md"), "no frontmatter here\n");
+		const prev = process.env.AGENT_WORKSPACE_DIR;
+		process.env.AGENT_WORKSPACE_DIR = root;
+		try {
+			const captured: ToolDef[] = [];
+			(mod.default as (pi: unknown, deps: unknown) => void)(
+				{ registerTool: (t: ToolDef) => captured.push(t) },
+				{ ensureSubagent: fakeEnsure },
+			);
+			assert.equal(captured.length, 1);
+			const desc = (captured[0] as unknown as { description: string }).description;
+			assert.ok(desc.includes("- quoted: Quoted desc"), desc);
+			assert.ok(desc.includes("- folded: folded one two lines"), desc);
+			assert.ok(desc.includes("- broken: (definition failed to parse:"), desc);
+		} finally {
+			if (prev === undefined) delete process.env.AGENT_WORKSPACE_DIR;
+			else process.env.AGENT_WORKSPACE_DIR = prev;
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

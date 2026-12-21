@@ -29,6 +29,7 @@ import {
 	type Task,
 } from "./client.ts";
 import { deadlineSignal, pollUntil, signalOrDeadline } from "./async.ts";
+import { parseDefinition } from "./definition.ts";
 import { ensureSubagent, resolveWorkspaceRoot, LauncherError, type LaunchInfo } from "./launcher.ts";
 
 type DelegateErrorKind =
@@ -81,9 +82,14 @@ function listAgents(): string {
 			.filter((f) => f.endsWith(".md"))
 			.sort()
 			.map((f) => {
-				const text = readFileSync(path.join(dir, f), "utf8");
-				const desc = /^description:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? "";
-				return `- ${f.replace(/\.md$/, "")}: ${desc}`;
+				const name = f.replace(/\.md$/, "");
+				try {
+					const def = parseDefinition(readFileSync(path.join(dir, f), "utf8"));
+					return `- ${name}: ${def.description.replace(/\s+/g, " ").trim()}`;
+				} catch (err) {
+					const msg = err instanceof Error ? err.message : String(err);
+					return `- ${name}: (definition failed to parse: ${msg})`;
+				}
 			});
 		if (lines.length) return lines.join("\n");
 	}

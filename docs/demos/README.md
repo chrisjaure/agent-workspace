@@ -8,4 +8,4 @@ This demo shows off a couple `bench` commands: `edit` and `diff`.
 
 ## Record a demo
 
-New demos are recorded with `scripts/demo-record` (start / interact / stop), which renders a `.cast` and `.gif` pair in this directory for a chosen slug. See the [recording guide](./AGENTS.md) for prerequisites, pane targeting, and troubleshooting.
+See the [recording guide](./AGENTS.md).

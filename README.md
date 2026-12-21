@@ -31,7 +31,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Pi extension dependencies with `npm ci --prefix pi` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from `pi/node_modules`). Then start the workspace with `./agent-workspace` (add `--new-session NAME` to create a separately named Zellij session; see [`zellij/README.md`](./zellij/README.md)). If you use tools you installed yourself instead, put them on `PATH`, run `npm ci --prefix pi` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [tool resolution guide](./docs/guides/tool-resolution.md). Markdown is kept unwrapped by dprint (see [`dprint.json`](./dprint.json)); dprint is a lazy tool, so install it with `mise install --include-lazy`, then format with `mise exec -- dprint fmt` or verify with `mise exec -- dprint check`.
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Pi extension dependencies with `npm ci --prefix pi` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from `pi/node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci --prefix pi` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [tool resolution guide](./docs/guides/tool-resolution.md). Markdown is kept unwrapped by dprint (see [`dprint.json`](./dprint.json)); dprint is a lazy tool, so install it with `mise install --include-lazy`, then format with `mise exec -- dprint fmt` or verify with `mise exec -- dprint check`.
 
 ## Workspace map
 
@@ -39,7 +39,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 - [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
 - `bin/` — workspace CLI tools; see the command reference below.
 - `scripts/` — standalone helper tools (`session-clean`, `demo-record`); see [Scripts](#scripts) below.
-- `agent-workspace` — sets the workspace environment and starts the `Agent` layout (the home agent pane starts suspended; press Enter in it to run the agent).
+- `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
 
 ## Commands
 
@@ -58,8 +58,8 @@ See the [Git tools guide](./docs/guides/git-tools.md) for pager configuration an
 
 ## Scripts
 
-- `scripts/session-clean INPUT.jsonl [OUTPUT.html]` — clean a Pi session export for sharing, then export it to HTML via Pi. The cleaner is fail-closed and blocks credential-shaped content; use it instead of a raw `/export` when the session contains decisions a reader should follow. Run `scripts/session-clean --help` for the full contract. (Committed examples live in [`sessions/`](./sessions/).)
-- `scripts/demo-record` — record an interactive workspace session and render it as a GIF for inline sharing (for example, the demo above). See the [demo recording guide](./docs/demos/AGENTS.md); recorded output lands in [`docs/demos/`](./docs/demos/README.md).
+- `scripts/session-clean` — clean a Pi session export for sharing; contract in `scripts/session-clean --help`, examples in [`sessions/`](./sessions/).
+- `scripts/demo-record` — record a demo session as a GIF; see [`docs/demos/`](./docs/demos/README.md).
 
 ## Customize
 

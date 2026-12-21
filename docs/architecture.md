@@ -24,8 +24,8 @@ Two SDK behaviors shape the client: the `cancelTask` RPC blocks until the task r
 
 ## How a session starts
 
-1. Optionally run `mise trust` and `mise install` to use the pinned tool versions. Without mise, the default `WORKSPACE_PROVIDER=mise` fails (exit 127, with a hint) rather than falling back; to use tools already on `PATH`, run with `WORKSPACE_PROVIDER=path` (see the [tool resolution guide](guides/tool-resolution.md)).
+1. Optionally run `mise trust` and `mise install` to use the pinned tool versions, or use tools already on `PATH` via `WORKSPACE_PROVIDER=path`; provider behavior is in the [tool resolution guide](guides/tool-resolution.md).
 2. The launcher adds `bin/` to `PATH`, points Zellij to `zellij/` for configuration, and (under the mise provider) re-execs itself through `mise exec` so panes resolve the pinned tools.
-3. The home layout opens the selected agent pane in the workspace root but starts it suspended (`start_suspended`: focus the pane and press Enter to run it), next to a shell pane. New project tabs start the agent immediately in the selected project directory. With the default `AGENT=pi`, Pi uses the shared `pi/` agent home. To create a separate, named Zellij session instead of using the launcher's default session behavior, use `./agent-workspace --new-session NAME [zellij options...]`; remaining arguments are passed to `zellij`, and creation fails if the name is already in use.
+3. The home layout opens the selected agent pane (next to a shell pane) in the workspace root; new project tabs open it in a selected project directory. With the default `AGENT=pi`, Pi uses the shared `pi/` agent home. Layout start behavior and session options are in [`zellij/README.md`](../zellij/README.md).
 
 For setup instructions, see [`README.md`](../README.md). For contribution conventions, see [`CONTRIBUTING.md`](../CONTRIBUTING.md).

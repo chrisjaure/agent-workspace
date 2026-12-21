@@ -24,11 +24,14 @@ else
     for adr in docs/adr/[0-9][0-9][0-9][0-9]-*.md; do
         [ -e "$adr" ] || continue
         base=$(basename "$adr")
-        for required in "Status:" "Date:" "## Context" "## Decision" "## Alternatives considered" "## Consequences"; do
+        for required in "Status:" "Date:" "Provenance:" "## Context" "## Decision" "## Alternatives considered" "## Consequences"; do
             if ! grep -qF "$required" "$adr"; then
                 note_failure "$base is missing required line: $required"
             fi
         done
+        if ! grep -qE '^Provenance: (not recorded|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})( [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*$' "$adr"; then
+            note_failure "$base has a malformed Provenance line (session ids or 'not recorded')"
+        fi
     done
 fi
 

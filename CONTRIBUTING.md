@@ -105,7 +105,7 @@ Rules, especially for agent-written descriptions:
 
 ## Architecture decision records
 
-Significant decisions (trade-offs a future change could re-litigate, or constraints future work must respect) are recorded in [`docs/adr/`](docs/adr/README.md). A decision is made when its PR merges, so an ADR is drafted in the PR branch only once merging is intended, never maintained through earlier checkpoints while the decision is still churning; it lands accepted with the merge. ADRs are immutable after merging (supersede, do not rewrite) and are dated by the merging PR.
+Significant decisions (trade-offs a future change could re-litigate, or constraints future work must respect) are recorded in [`docs/adr/`](docs/adr/README.md). A decision is made when its PR merges, so an ADR is drafted in the PR branch only once merging is intended, never maintained through earlier checkpoints while the decision is still churning; it lands accepted with the merge. ADRs are immutable after merging (supersede, do not rewrite) and are dated by the merging PR. The header carries a `Provenance:` line with the pi session ids rolled up from the PR's commits by `bin/pi-session-provenance` at drafting time (`not recorded` for pre-stamping decisions).
 
 Two lanes:
 

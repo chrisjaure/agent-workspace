@@ -2,6 +2,8 @@
 
 Status: accepted Date: 2026-12-21 (PR #12)
 
+Provenance: not recorded
+
 ## Context
 
 PR #10 and #11 review found duplicated facts across README, guides, and architecture, volatile specifics (durations, exit codes) restated in prose, and hand-maintained lists (command table, package list, guides index) that drifted silently. The `documentation` skill was distilled from that review; its procedure lives in `pi/skills/documentation/SKILL.md`.

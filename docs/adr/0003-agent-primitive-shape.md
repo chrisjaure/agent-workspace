@@ -2,6 +2,8 @@
 
 Status: accepted Date: 2026-12-20 (PR #4, finalized by PR #9)
 
+Provenance: not recorded
+
 ## Context
 
 The agent primitive POC (slices 1-6) experimented with several shapes: a human-facing picker and `bench launch` command, attended persistent persona panes with stop/reap surfaces, per-project definition locations, and a possible `role` field deriving privilege. Slices shipped some of these; dogfooding removed them. The transport substrate is recorded separately in [ADR-0002](0002-subagent-transport-job-engine.md).

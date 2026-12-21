@@ -2,6 +2,8 @@
 
 Status: accepted Date: 2026-12-21 (PR #13)
 
+Provenance: 01a298ea-82ea-7569-a0f8-4bd3a729d1dd
+
 ## Context
 
 Root-to-subagent communication was initiation-one-way: a subagent could only return a final reply or error, never ask its caller anything mid-task. Two shapes were considered: park the turn mid-execution while the host routes the answer back (P1), or end the turn with the task paused in `input-required` and resume it with the answer (P2). The user approved P2 as the MVP vertical slice, accepting an extra turn per question.

@@ -2,6 +2,8 @@
 
 Status: accepted Date: 2026-12-09 (PR #1)
 
+Provenance: not recorded
+
 ## Context
 
 The workspace had to run from any directory and with tools installed by any means, without silently depending on mise and without duplicating root/provider logic across scripts. The contract is now specified as current truth in [architecture.md](../architecture.md); this record keeps the deliberated choices and rejected alternatives.

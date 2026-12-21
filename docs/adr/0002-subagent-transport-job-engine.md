@@ -2,6 +2,8 @@
 
 Status: accepted Date: 2026-12-19 (PR #4, slices 1-6 of the agent primitive POC)
 
+Provenance: not recorded
+
 ## Context
 
 Subagents needed a launcher, a receiver in a visible pane, and a caller that dispatches work and waits for replies. A synchronous hand-rolled transport could not meet the Ctrl+C requirement: interrupting the root turn had to produce a terminal subagent task state promptly, not leave the job hanging. A full protocol implementation (`pi-a2a`) was the other candidate.

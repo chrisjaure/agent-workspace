@@ -41,6 +41,7 @@ Accepted current constraints of the shipped delegation mechanism. An item leaves
 - MCP `mcp:` selection filters callable tools only: unselected servers still connect and appear in the prompt, and shared MCP resource tools are not scoped per instance.
 - Attachments: image delivery works mechanically but acceptance is per-model, and per-agent permission resolution does not read workspace-root `agents/` definitions.
 - Live-model behaviour is uncovered by tests by design; dogfooding in real sessions is the live check.
+- Hook activation (pre-commit formatting, `Pi-Session` commit stamping) is injected per pi session via `GIT_CONFIG_*` env; commits made outside pi sessions are unformatted and unstamped. See [ADR-0008](adr/0008-commit-session-provenance.md).
 
 ## How a session starts
 

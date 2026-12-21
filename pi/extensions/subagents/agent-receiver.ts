@@ -111,12 +111,32 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 	};
 }
 
-let authorizerRegistered = false;
+// Registration is scoped to one session generation: the permission
+// service (and its authorizer registry) is rebuilt per generation, while
+// this module can outlive it inside one Pi process (/new, /resume,
+// /reload rebind extensions without re-evaluating modules). A
+// process-wide latch would therefore skip registration in every later
+// generation and log authorizer_chain_unregistered_link on each ask.
+// Track the session the link is registered in, dispose on shutdown, and
+// re-register per generation; repeat `permissions:ready` emissions
+// within one generation stay idempotent.
+let registeredSessionId: string | null = null;
+let disposeAuthorizer: (() => void) | undefined;
+
+function clearAuthorizerRegistration(): void {
+	const dispose = disposeAuthorizer;
+	registeredSessionId = null;
+	disposeAuthorizer = undefined;
+	try {
+		dispose?.();
+	} catch {}
+}
+
 interface PermissionServiceLike {
 	registerAuthorizer: (
 		name: string,
 		fn: (details: AuthorizerDetails) => Promise<AuthorizerDecision>,
-	) => void;
+	) => (() => void) | void;
 }
 
 function asPermissionService(value: unknown): PermissionServiceLike | undefined {
@@ -127,10 +147,13 @@ function asPermissionService(value: unknown): PermissionServiceLike | undefined 
 }
 
 function registerAgentDefinitionLink(pi: ExtensionAPI) {
+	pi.on("session_shutdown", () => clearAuthorizerRegistration());
 	pi.events.on("permissions:ready", async (data: unknown) => {
-		if (authorizerRegistered) return;
 		const sessionId = asString(asRecord(data)?.sessionId);
-		if (!sessionId) return;
+		if (!sessionId || registeredSessionId === sessionId) return;
+		// A stale registration from an earlier generation of this process:
+		// its registry is gone, so release it before registering anew.
+		if (registeredSessionId !== null) clearAuthorizerRegistration();
 		let service: PermissionServiceLike | undefined;
 		try {
 			// Non-literal specifier: the package lives in the npm extensions
@@ -158,12 +181,22 @@ function registerAgentDefinitionLink(pi: ExtensionAPI) {
 		}
 		if (!service) return;
 		try {
-			service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
-			authorizerRegistered = true;
+			const dispose = service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
+			// Registration can land after a generation switch raced this
+			// handler; only claim the session if we are still current.
+			if (registeredSessionId === null) {
+				registeredSessionId = sessionId;
+				disposeAuthorizer = typeof dispose === "function" ? dispose : undefined;
+			} else if (typeof dispose === "function") {
+				// Duplicate emission registered alongside the current one;
+				// drop ours so exactly one link serves the session.
+				try { dispose(); } catch {}
+			}
 		} catch {
-			// Already registered in this node (ready fires twice per docs, and
-			// the registry survives reloads); the existing link keeps serving.
-			authorizerRegistered = true;
+			// Duplicate name in this node's registry (ready fires twice per
+			// docs, and concurrent emissions can race the check above); the
+			// existing link keeps serving this session.
+			if (registeredSessionId === null) registeredSessionId = sessionId;
 		}
 	});
 }

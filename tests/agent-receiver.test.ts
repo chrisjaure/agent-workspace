@@ -629,6 +629,59 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		assert.equal(typeof authorizeFn, "function");
 	});
 
+	test("link re-registers per session generation within one module instance", async () => {
+		// Regression: /new and /resume rebind extensions in the same Pi
+		// process without re-evaluating this module, while each generation
+		// gets a fresh permission registry. A process-wide latch skipped
+		// registration in every later generation (one
+		// authorizer_chain_unregistered_link warning per ask).
+		const factory = await loadReceiver({});
+		const key = Symbol.for("@gotgenes/pi-permission-system:session-services");
+		const generations: { registered: string[]; disposed: number }[] = [];
+		const serviceFor = (gen: { registered: string[]; disposed: number }) => ({
+			registerAuthorizer: (name: string, fn: (d: unknown) => Promise<Decision>) => {
+				gen.registered.push(name);
+				authorize = fn;
+				return () => {
+					gen.disposed++;
+				};
+			},
+		});
+		const gen1 = { registered: [] as string[], disposed: 0 };
+		const gen2 = { registered: [] as string[], disposed: 0 };
+		const gen3 = { registered: [] as string[], disposed: 0 };
+		generations.push(gen1, gen2, gen3);
+
+		const host1 = new FakeHost();
+		(globalThis as Record<symbol, unknown>)[key] = new Map([["sess-gen-1", serviceFor(gen1)]]);
+		factory(host1.pi);
+		await host1.emitEvent("permissions:ready", { sessionId: "sess-gen-1" });
+		// Repeat emission within a generation stays idempotent.
+		await host1.emitEvent("permissions:ready", { sessionId: "sess-gen-1" });
+		assert.deepEqual(gen1.registered, ["agent-definition"]);
+
+		// Generation switch: shutdown disposes, next ready re-registers
+		// into the new generation's registry using the same module/former
+		// factory binding from the same process.
+		host1.emit("session_shutdown");
+		assert.equal(gen1.disposed, 1);
+		const host2 = new FakeHost();
+		(globalThis as Record<symbol, unknown>)[key] = new Map([["sess-gen-2", serviceFor(gen2)]]);
+		factory(host2.pi);
+		await host2.emitEvent("permissions:ready", { sessionId: "sess-gen-2" });
+		assert.deepEqual(gen2.registered, ["agent-definition"]);
+
+		// A ready for a newer generation without an intervening shutdown
+		// disposes the stale registration instead of skipping.
+		const host3 = new FakeHost();
+		(globalThis as Record<symbol, unknown>)[key] = new Map([["sess-gen-3", serviceFor(gen3)]]);
+		factory(host3.pi);
+		await host3.emitEvent("permissions:ready", { sessionId: "sess-gen-3" });
+		assert.equal(gen2.disposed, 1);
+		assert.deepEqual(gen3.registered, ["agent-definition"]);
+		assert.equal(generations.length, 3);
+	});
+
 	const decide = (details: unknown) => authorize(details);
 
 	test("root sessions (no launcher env) defer", async () => {

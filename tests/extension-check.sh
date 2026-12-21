@@ -9,7 +9,7 @@
 #                          FULL for configuration inputs, unresolved imports, or
 #                          TypeScript no test reaches; else the affected tests
 #
-# Triggered runs typecheck (tsc) and lint (oxlint) before the tests. The
+# Triggered runs typecheck (tsrs) and lint (oxlint) before the tests. The
 # selector is conservative: unknown inputs escalate to a full run rather
 # than silently skipping. --all forces full mode regardless of changes.
 #
@@ -38,7 +38,7 @@ test_files=""
 if [ "$force_full" -eq 1 ]; then
 	full=1
 elif [ -n "$changed" ]; then
-	if [ ! -x node_modules/.bin/tsc ]; then
+	if [ ! -x node_modules/.bin/tsrs ]; then
 		printf 'extension-check: node_modules not found; run: npm install\n' >&2
 		exit 1
 	fi
@@ -56,7 +56,7 @@ if [ "$full" -eq 0 ] && [ -z "$test_files" ]; then
 	exit 0
 fi
 
-if [ ! -x node_modules/.bin/tsc ]; then
+if [ ! -x node_modules/.bin/tsrs ]; then
 	printf 'extension-check: node_modules not found; run: npm install\n' >&2
 	exit 1
 fi
@@ -72,7 +72,7 @@ if [ "$full" -eq 1 ]; then
 fi
 
 printf 'extension-check: typechecking pi/extensions\n'
-node_modules/.bin/tsc --noEmit -p tsconfig.json
+node_modules/.bin/tsrs --noEmit -p tsconfig.json
 
 printf 'extension-check: linting pi/extensions\n'
 ./node_modules/.bin/oxlint pi/extensions

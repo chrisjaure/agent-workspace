@@ -137,7 +137,10 @@ function throwsPermanent(fn: () => unknown, pattern: RegExp) {
 describe("parseDefinition", () => {
 	test("inline lists, scalar unquoting, and body", () => {
 		const def = parseDefinition(
-			ValidDefWith(`tools: [read, 'grep', "find"]\ndescription: "quoted desc"`),
+			ValidDefWith(`tools: [read, 'grep', "find"]`).replace(
+				"description: Test subagent",
+				'description: "quoted desc"',
+			),
 		);
 		assert.deepEqual(def.tools, ["read", "grep", "find"]);
 		assert.equal(def.description, "quoted desc");
@@ -178,6 +181,40 @@ body
 		assert.deepEqual(def.skills, []);
 		assert.equal(def.mcpPresent, true);
 		assert.deepEqual(def.mcp, []);
+	});
+
+	test("yaml scalars: numeric max_turns normalizes, folded description works", () => {
+		const def = parseDefinition(`---
+name: tester
+model: m
+max_turns: 42
+description: >
+  folded
+  text
+---
+body
+`);
+		assert.equal(def.maxTurns, "42");
+		assert.equal(def.description, "folded text\n");
+	});
+
+	test("malformed yaml, duplicate keys, and non-mapping frontmatter are permanent parse failures", () => {
+		throwsPermanent(
+			() => parseDefinition("---\nname: tester\nname: other\n---\nbody\n"),
+			/cannot parse agent definition frontmatter/, 
+		);
+		throwsPermanent(
+			() => parseDefinition("---\ntools: [read,\n---\nbody\n"),
+			/cannot parse agent definition frontmatter/,
+		);
+		throwsPermanent(
+			() => parseDefinition("---\nhello\n---\nbody\n"),
+			/frontmatter must be a mapping/,
+		);
+		throwsPermanent(
+			() => parseDefinition("---\nname: tester\ntools:\n  read: true\n---\nbody\n"),
+			/tools must be a list or scalar/,
+		);
 	});
 
 	test("no leading frontmatter yields empty fields", () => {
@@ -229,6 +266,7 @@ describe("compileDefinition validation", () => {
 		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 0")), /invalid max_turns 0/);
 		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: abc")), /invalid max_turns abc/);
 		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1000000")), /invalid max_turns/);
+		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1.5")), /invalid max_turns 1\.5/);
 	});
 
 	test("unknown skill is permanent", () => {

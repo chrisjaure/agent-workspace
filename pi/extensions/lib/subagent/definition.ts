@@ -1,8 +1,9 @@
 // Agent definition compiler: parse an agents/<name>.md definition
 // (frontmatter subset + system prompt body), validate it, and compile
-// it to the Pi argv used for a subagent pane. This replaces the awk
-// parser and validation logic that used to live in
-// bin/bench-commands/launch; the accepted syntax is the same subset:
+// it to the Pi argv used for a subagent pane. Frontmatter is parsed
+// with the yaml package (the same parser Pi uses for skill
+// frontmatter); scalar/list normalization preserves the validation
+// messages the previous awk subset parser produced. Fields:
 //
 //   ---
 //   name: tester
@@ -23,6 +24,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 
 export type LauncherErrorKind = "launcher_error" | "timeout" | "aborted";
 
@@ -58,10 +60,6 @@ export interface ParsedDefinition {
 	body: string;
 }
 
-const LIST_KEYS = new Set(["tools", "skills", "mcp"]);
-const KEY_RE = /^(name|description|model|mode|thinking|max_turns|tools|skills|mcp|harness_override):(.*)$/;
-const BLOCK_ITEM_RE = /^[ \t]*-[ \t]+/;
-
 function trim(value: string): string {
 	return value.replace(/^[ \t]+|[ \t]+$/g, "");
 }
@@ -75,6 +73,7 @@ function unquote(value: string): string {
 	return out;
 }
 
+/** Split a string-valued list (`"[a, b]"` or `"a, b"`) into items. */
 function cleanList(value: string): string[] {
 	const inner = value.replace(/^\[/, "").replace(/\]$/, "");
 	return inner
@@ -83,7 +82,36 @@ function cleanList(value: string): string[] {
 		.filter((part) => part !== "");
 }
 
-/** Parse the frontmatter subset. No leading --- means no fields and an empty body. */
+/** Normalize a YAML value to the stringly field shape compile expects. */
+function scalarField(fm: Record<string, unknown>, key: string): string {
+	const value = fm[key];
+	if (value === undefined || value === null) return "";
+	if (typeof value === "string") return value;
+	if (typeof value === "number" || typeof value === "boolean") return String(value);
+	throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a scalar`);
+}
+
+function listField(fm: Record<string, unknown>, key: string): string[] {
+	const value = fm[key];
+	if (value === undefined || value === null) return [];
+	if (typeof value === "string") return cleanList(value);
+	if (typeof value === "number" || typeof value === "boolean") return [String(value)];
+	if (Array.isArray(value)) {
+		return value
+			.map((item) => {
+				if (item === undefined || item === null) return "";
+				if (typeof item === "string") return item;
+				if (typeof item === "number" || typeof item === "boolean") return String(item);
+				throw permanentError(
+					`launch: cannot parse agent definition frontmatter: ${key} items must be scalars`,
+				);
+			})
+			.filter((item) => item !== "");
+	}
+	throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a list or scalar`);
+}
+
+/** Parse the frontmatter. No leading --- means no fields and an empty body. */
 export function parseDefinition(text: string): ParsedDefinition {
 	const def: ParsedDefinition = {
 		name: "",
@@ -101,95 +129,40 @@ export function parseDefinition(text: string): ParsedDefinition {
 		harnessOverride: [],
 		body: "",
 	};
-	const lines = text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+	const normalized = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	const lines = normalized.split("\n");
 	if (lines[0] !== "---") return def;
-
-	const setScalar = (key: string, value: string) => {
-		switch (key) {
-			case "name":
-				def.name = value;
-				break;
-			case "description":
-				def.description = value;
-				break;
-			case "model":
-				def.model = value;
-				break;
-			case "thinking":
-				def.thinking = value;
-				break;
-			case "max_turns":
-				def.maxTurns = value;
-				break;
-			case "mode":
-				def.modeSeen = true;
-				break;
-		}
-	};
-	const pushListValue = (key: string, item: string) => {
-		if (key === "tools") def.tools.push(item);
-		else if (key === "skills") def.skills.push(item);
-		else if (key === "mcp") def.mcp.push(item);
-	};
-
-	let inBody = false;
-	let inlist = "";
-	const bodyLines: string[] = [];
-	for (let i = 1; i < lines.length; i++) {
-		const line = lines[i];
-		if (!inBody && line === "---") {
-			inBody = true;
-			continue;
-		}
-		if (inBody) {
-			bodyLines.push(line);
-			continue;
-		}
-		const match = KEY_RE.exec(line);
-		if (match) {
-			const key = match[1];
-			const val = trim(match[2]);
-			if (LIST_KEYS.has(key)) {
-				if (key === "tools") def.toolsPresent = true;
-				else if (key === "skills") def.skillsPresent = true;
-				else def.mcpPresent = true;
-				if (val === "") {
-					inlist = key;
-				} else {
-					for (const item of cleanList(val)) pushListValue(key, item);
-					inlist = "";
-				}
-			} else if (key === "harness_override") {
-				if (val === "") {
-					inlist = key;
-				} else {
-					def.harnessOverride.push(...cleanList(val));
-					inlist = "";
-				}
-			} else {
-				if (key === "mode") def.modeSeen = true;
-				if (val === "") {
-					inlist = key;
-				} else {
-					setScalar(key, unquote(val));
-					inlist = "";
-				}
-			}
-			continue;
-		}
-		if (inlist !== "" && BLOCK_ITEM_RE.test(line)) {
-			const item = unquote(trim(line.replace(BLOCK_ITEM_RE, "")));
-			if (item !== "") {
-				if (LIST_KEYS.has(inlist)) pushListValue(inlist, item);
-				else if (inlist === "harness_override") def.harnessOverride.push(item);
-				else setScalar(inlist, item);
-			}
-			continue;
-		}
-		if (/^[ \t]/.test(line)) continue;
-		inlist = "";
+	const closeIndex = lines.findIndex((line, i) => i > 0 && line === "---");
+	const yamlText = (closeIndex === -1 ? lines.slice(1) : lines.slice(1, closeIndex)).join("\n");
+	const bodyLines = closeIndex === -1 ? [] : lines.slice(closeIndex + 1);
+	let parsed: unknown;
+	try {
+		parsed = parseYaml(yamlText);
+	} catch (err) {
+		const detail = err instanceof Error ? err.message.split("\n")[0] : String(err);
+		throw permanentError(`launch: cannot parse agent definition frontmatter: ${detail}`);
 	}
 	def.body = bodyLines.join("\n");
+	if (parsed === null || parsed === undefined) return def;
+	if (typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw permanentError(
+			"launch: cannot parse agent definition frontmatter: frontmatter must be a mapping",
+		);
+	}
+	const fm = parsed as Record<string, unknown>;
+	def.name = scalarField(fm, "name");
+	def.description = scalarField(fm, "description");
+	def.model = scalarField(fm, "model");
+	def.thinking = scalarField(fm, "thinking");
+	def.maxTurns = scalarField(fm, "max_turns");
+	def.modeSeen = Object.hasOwn(fm, "mode");
+	def.toolsPresent = Object.hasOwn(fm, "tools");
+	def.skillsPresent = Object.hasOwn(fm, "skills");
+	def.mcpPresent = Object.hasOwn(fm, "mcp");
+	def.tools = listField(fm, "tools");
+	def.skills = listField(fm, "skills");
+	def.mcp = listField(fm, "mcp");
+	def.harnessOverride = listField(fm, "harness_override");
 	return def;
 }
 

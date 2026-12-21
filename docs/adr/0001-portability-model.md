@@ -1,4 +1,4 @@
-# 0006. Portability: explicit tool provider, one root resolver, surface as its own primitive
+# 0001. Portability: explicit tool provider, one root resolver, surface as its own primitive
 
 Status: accepted Date: 2026-12-09 (PR #1)
 

@@ -1,4 +1,4 @@
-# 0007. Documentation: one canonical home per fact, lists pinned by drift checks
+# 0004. Documentation: one canonical home per fact, lists pinned by drift checks
 
 Status: accepted Date: 2026-12-21 (PR #12)
 

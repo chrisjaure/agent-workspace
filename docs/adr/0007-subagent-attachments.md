@@ -1,4 +1,4 @@
-# 0003. Attachments by receiver-reads-by-path
+# 0007. Attachments by receiver-reads-by-path
 
 Status: accepted Date: 2026-12-21 (PR #14)
 

@@ -1,4 +1,4 @@
-# 0001. Subagent transport behind a transport-independent job engine
+# 0002. Subagent transport behind a transport-independent job engine
 
 Status: accepted Date: 2026-12-19 (PR #4, slices 1-6 of the agent primitive POC)
 

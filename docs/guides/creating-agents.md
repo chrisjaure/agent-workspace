@@ -46,6 +46,8 @@ tools: [read, grep, find, ls]
 Instructions appended to the subagent's system prompt.
 ```
 
+Every launched subagent also gets a `request_input` tool automatically (appended to an explicit `tools` list at launch; with no `tools` field it comes from Pi's defaults): when the subagent cannot proceed without caller information, it asks one question, its task pauses (`input-required`), and the calling root agent answers by delegating again with the returned `contextId` and `taskId`. Definitions do not need to declare it, and it cannot be removed by omission.
+
 The frontmatter is YAML, so block lists and multiline scalars work as written. Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even as `[]`, to scope what loads; undeclared means everything loads), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly.
 
 ## Check that it works
@@ -56,9 +58,9 @@ The frontmatter is YAML, so block lists and multiline scalars work as written. O
 
 For contract details and known limitations, see the [agent POC notes](../research/agent-primitive-poc.md).
 
-## Reading `delegate_agent` errors
+## Reading `delegate_agent` results
 
-Failures come back as a result value, not a thrown exception: `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
+Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input instead returns `{ "status": "input_required", "question", "contextId", "taskId", "endpoint" }` (not an error): answer `question` by delegating again with that `contextId` and `taskId`, which resumes the same paused task; the `contextId` alone would start a new task in the same conversation. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
 
 | `kind`               | Meaning                                                                                                                 | Retryable                                |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
@@ -68,7 +70,7 @@ Failures come back as a result value, not a thrown exception: `{ "error": { "kin
 | `launcher_error`     | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
 | `transport_error`    | Endpoint refused the connection (stale subagent); re-ensuring respawns it                                               | Yes                                      |
 | `unauthorized`       | Subagent instance token rejected (HTTP 401)                                                                             | No: configuration problem                |
-| `malformed_response` | Returned `contextId` did not match the context sent with the task                                                       | No                                       |
+| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent, or an input-required task carried no question                | No                                       |
 | `aborted`            | The root agent was interrupted; the subagent job was cancelled                                                          | No (deliberate cancel)                   |
 | `agent_error`        | Any other subagent-side failure, including mid-request resets where the job may already have run                        | No: retry could duplicate work           |
 

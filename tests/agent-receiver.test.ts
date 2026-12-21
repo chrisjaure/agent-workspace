@@ -17,7 +17,8 @@ import { createServer } from "node:net";
 import { after, describe, test } from "node:test";
 import {
 	createSubagentClient,
-	isTerminalTaskState,
+	inputRequest,
+	isTaskWaitDone,
 	replyText,
 	taskFailure,
 	userTextMessage,
@@ -25,6 +26,7 @@ import {
 	type Client,
 	type Task,
 } from "../pi/extensions/subagents/client.ts";
+import { HostSessionJobEngine } from "../pi/extensions/subagents/job-engine.ts";
 
 type Handler = (event: unknown, ctx: Ctx) => unknown;
 
@@ -48,6 +50,9 @@ interface Behavior {
 	abortSettleDelayMs?: number;
 	turnEndsOnAbort?: number;
 	abortReply?: string;
+	/** When set, the fake model calls request_input with this question
+	 * during its first reply turn (consumed once), then settles. */
+	requestInputQuestion?: string;
 }
 
 class FakeHost {
@@ -63,7 +68,12 @@ class FakeHost {
 	private abortTimer: ReturnType<typeof setTimeout> | null = null;
 	readonly behavior: Behavior = { replyDelayMs: 10 };
 
+	registeredTools: Array<{ name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text: string }> }> }> = [];
+
 	readonly pi = {
+		registerTool: (def: never) => {
+			this.registeredTools.push(def as never);
+		},
 		on: (event: string, cb: Handler) => {
 			this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb]);
 		},
@@ -82,9 +92,16 @@ class FakeHost {
 		this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
 		const b = this.behavior;
 		if (b.silent) return;
-		this.replyTimer = setTimeout(() => {
+		this.replyTimer = setTimeout(async () => {
 			this.replyTimer = null;
 			this.inFlight--;
+			if (b.requestInputQuestion) {
+				const question = b.requestInputQuestion;
+				b.requestInputQuestion = undefined;
+				const tool = this.registeredTools.find((t) => t.name === "request_input");
+				assert.ok(tool, "receiver must register request_input in launched panes");
+				await tool.execute("call-ask", { question } as never);
+			}
 			if (b.humanInterleave) {
 				this.branch.push({ type: "message", message: { role: "user", content: "human interjection" } });
 				this.branch.push({ type: "message", message: { role: "assistant", content: "human answer" } });
@@ -221,7 +238,7 @@ async function pollTask(client: Client, taskId: string, timeoutMs = 8000): Promi
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
 		const task = await client.getTask({ id: taskId });
-		if (task.status && isTerminalTaskState(task.status.state)) return task;
+		if (task.status && isTaskWaitDone(task.status.state)) return task;
 		if (Date.now() > deadline) throw new Error(`pollTask timed out waiting for ${taskId}`);
 		await new Promise((r) => setTimeout(r, 15));
 	}
@@ -390,6 +407,138 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		const again = await pollTask(client, second.id);
 		assert.equal(again.status?.state, TaskState.TASK_STATE_CANCELED);
 		host.behavior.replyDelayMs = 10;
+	});
+});
+
+describe("agent-receiver: input-required (subagent asks caller)", () => {
+	let h: Harness;
+	let started: Promise<Harness> | null = null;
+	const start = () =>
+		(started ??= (async () => {
+			const p = await freePort();
+			h = await startReceiver(
+				{
+					AGENT_A2A_PORT: String(p),
+					AGENT_NAME: "asker",
+					AGENT_DESCRIPTION: "test agent",
+					AGENT_TOKEN: TOKEN,
+					AGENT_JOB_TIMEOUT_MS: "5000",
+				},
+				{ replyDelayMs: 10, requestInputQuestion: "Which color should I use?" },
+			);
+			return h;
+		})());
+
+	after(async () => {
+		await h?.stop();
+	});
+
+	test("ask pauses the same task as input-required; answering by taskId resumes it to completed", async () => {
+		const { base, host } = await start();
+		const client = await makeClient(base, TOKEN);
+		const ack = await dispatchAsync(client, "paint the bike", "ctx-ask-1");
+		await waitFor(() => host.sent.includes("paint the bike"));
+		const paused = await pollTask(client, ack.id);
+		assert.equal(paused.id, ack.id);
+		assert.equal(paused.status?.state, TaskState.TASK_STATE_INPUT_REQUIRED);
+		assert.equal(inputRequest(paused), "Which color should I use?");
+		assert.equal(host.aborts, 0, "pause relies on the model ending its turn; no host abort (which rendered as Operation aborted)");
+
+		// Resume: answer rides the SAME taskId (contextId alone would mint
+		// a new task and orphan the paused one).
+		const resumeAck = await client.sendMessage({
+			message: userTextMessage("blue", { contextId: "ctx-ask-1", taskId: ack.id }),
+			configuration: { returnImmediately: true },
+		});
+		assert.ok("id" in resumeAck);
+		assert.equal(resumeAck.id, ack.id, "answer resumes the original task");
+		const done = await pollTask(client, ack.id);
+		assert.equal(done.id, ack.id);
+		assert.equal(done.status?.state, TaskState.TASK_STATE_COMPLETED);
+		assert.equal(replyText(done), "reply:blue");
+		const texts = (done.history ?? [])
+			.flatMap((m) => m.parts.map((p) => (p.content?.$case === "text" ? p.content.value : "")));
+		assert.ok(texts.some((t) => t.includes("paint the bike")), "original task text retained in history");
+		assert.ok(texts.some((t) => t.includes("blue")), "answer retained in history");
+	});
+
+	test("cancelling a paused (input-required) task terminates it instead of hanging", async () => {
+		const { base, host } = await start();
+		host.behavior.requestInputQuestion = "Which color should I use?";
+		const client = await makeClient(base, TOKEN);
+		const ack = await dispatchAsync(client, "paint the fence", "ctx-ask-cancel");
+		const paused = await pollTask(client, ack.id);
+		assert.equal(paused.status?.state, TaskState.TASK_STATE_INPUT_REQUIRED);
+		// Pre-fix this await hung: no live job existed to publish the
+		// terminal canceled event the SDK cancel flow waits for.
+		await Promise.race([
+			client.cancelTask({ id: ack.id }),
+			new Promise((_resolve, reject) => setTimeout(() => reject(new Error("cancelTask hung")), 5000)),
+		]);
+		const cancelled = await pollTask(client, ack.id);
+		assert.equal(cancelled.status?.state, TaskState.TASK_STATE_CANCELED);
+	});
+
+	test("request_input tool validates input and refuses when no caller waits", async () => {
+		const { host } = await start();
+		const tool = host.registeredTools.find((t) => t.name === "request_input");
+		assert.ok(tool, "request_input registered in launched pane");
+		const run = tool.execute as unknown as (id: string, params: unknown) => Promise<{ content: Array<{ text: string }> }>;
+		const empty = await run("c1", { question: "  " });
+		assert.match(empty.content[0].text, /non-empty/);
+		const idle = await run("c2", { question: "Anyone there?" });
+		assert.match(idle.content[0].text, /No caller is waiting/);
+	});
+
+	test("engine: first question wins, outcome is input_required, no stale question leaks to the next job", async () => {
+		const branch: Entry[] = [];
+		let aborts = 0;
+		const engine = new HostSessionJobEngine({
+			host: {
+				branch: () => branch.slice(),
+				dispatch: (text: string) => branch.push({ type: "message", message: { role: "user", content: text } }),
+				abort: () => { aborts++; },
+				touchActivity: () => {},
+			},
+			jobTimeoutMs: 5000,
+			maxTurns: 0,
+		});
+		assert.deepEqual(engine.requestInput("too early?"), { recorded: false, alreadyPending: false });
+		const first = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		await waitFor(() => branch.length === 1);
+		assert.deepEqual(engine.requestInput("first?"), { recorded: true, alreadyPending: false });
+		assert.deepEqual(engine.requestInput("second?"), { recorded: false, alreadyPending: true });
+		engine.handleTurnEnd();
+		assert.equal(aborts, 0, "turn_end with a pending question does not host-abort");
+		engine.handleAgentSettled();
+		assert.deepEqual(await first.done, { kind: "input_required", question: "first?" });
+
+		const second = engine.submit({ taskId: "t2", contextId: "c1", text: "again" });
+		await waitFor(() => branch.length === 2);
+		branch.push({ type: "message", message: { role: "assistant", content: "done" } });
+		engine.handleTurnEnd();
+		engine.handleAgentSettled();
+		assert.deepEqual(await second.done, { kind: "completed", reply: "done" });
+	});
+
+	test("engine: a question recorded on the budget-trip turn still finishes input_required", async () => {
+		const branch: Entry[] = [];
+		const engine = new HostSessionJobEngine({
+			host: {
+				branch: () => branch.slice(),
+				dispatch: (text: string) => branch.push({ type: "message", message: { role: "user", content: text } }),
+				abort: () => {},
+				touchActivity: () => {},
+			},
+			jobTimeoutMs: 5000,
+			maxTurns: 1,
+		});
+		const first = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		await waitFor(() => branch.length === 1);
+		assert.deepEqual(engine.requestInput("color?"), { recorded: true, alreadyPending: false });
+		engine.handleTurnEnd(); // turns=1 trips the budget on the asking turn
+		engine.handleAgentSettled();
+		assert.deepEqual(await first.done, { kind: "input_required", question: "color?" });
 	});
 });
 
@@ -704,6 +853,16 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		const pathAsk = await decide({ toolName: "read", accessIntent: { surface: "external_directory_read" } });
 		assert.equal(pathAsk.kind, "deny");
 		assert.match(pathAsk.reason ?? "", /fail fast/);
+	});
+
+	test("launched with no allowlist (empty AGENT_TOOLS): request_input allowed, other tools still denied", async () => {
+		process.env.AGENT_A2A_PORT = "19999";
+		process.env.AGENT_TOOLS = "";
+		assert.deepEqual(await decide({ toolName: "request_input", accessIntent: { surface: "tool" } }), {
+			kind: "allow",
+		});
+		const read = await decide({ toolName: "read", accessIntent: { surface: "tool" } });
+		assert.equal(read.kind, "deny");
 	});
 
 });

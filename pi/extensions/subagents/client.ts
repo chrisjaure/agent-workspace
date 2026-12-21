@@ -122,7 +122,31 @@ export function taskFailure(task: Task): TaskFailure {
 	return failure;
 }
 
-export function isTerminalTaskState(state: TaskState): boolean {
+/**
+ * The question an interrupted (input-required) task is asking its caller,
+ * from the status message's text part when its data part carries
+ * {kind: "input_required"}. Undefined for every other task shape.
+ */
+export function inputRequest(task: Task): string | undefined {
+	if (task.status?.state !== TaskState.TASK_STATE_INPUT_REQUIRED) return undefined;
+	const parts = task.status?.message?.parts ?? [];
+	let kind: unknown;
+	let question: string | undefined;
+	for (const part of parts) {
+		if (part.content?.$case === "text" && !question) question = part.content.value;
+		if (part.content?.$case === "data") {
+			kind = (part.content.value as Record<string, unknown> | undefined)?.kind;
+		}
+	}
+	return kind === "input_required" && question ? question : undefined;
+}
+
+/**
+ * States that end the caller's current wait: terminal states, plus the
+ * interrupted INPUT_REQUIRED/AUTH_REQUIRED states (the task is paused,
+ * not finished, and can be resumed by answering it).
+ */
+export function isTaskWaitDone(state: TaskState): boolean {
 	return (
 		state === TaskState.TASK_STATE_COMPLETED ||
 		state === TaskState.TASK_STATE_FAILED ||

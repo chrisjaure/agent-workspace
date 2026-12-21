@@ -22,6 +22,8 @@
 import { utimesSync } from "node:fs";
 import type { Server } from "node:http";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { REQUEST_INPUT_TOOL } from "./definition.ts";
 import {
 	HostSessionJobEngine,
 	type HostSession,
@@ -97,6 +99,12 @@ async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<Aut
 			reason:
 				"path/external-directory access needs human approval, and launched subagents fail fast instead of prompting (the caller is blocked waiting for a reply)",
 		};
+	}
+	// request_input is always available to launched subagents: explicit
+	// allowlists get it appended at compile time, and no-allowlist
+	// definitions (empty AGENT_TOOLS) must not deny the ask tool.
+	if (toolName === REQUEST_INPUT_TOOL) {
+		return { kind: "allow" };
 	}
 	const declared = (process.env.AGENT_TOOLS || "")
 		.split(",")
@@ -242,6 +250,43 @@ export default function (pi: ExtensionAPI) {
 		},
 	};
 	const engine = new HostSessionJobEngine({ host, jobTimeoutMs, maxTurns });
+
+	// Subagent-to-caller channel: recording a question pauses the active
+	// job at the next turn boundary (engine turns it into an
+	// input-required task outcome); the caller answers by resuming the
+	// same A2A task. Registered only in launched panes (port gate above);
+	// the launcher appends this tool to every explicit allowlist.
+	const MAX_QUESTION_CHARS = 10_000;
+	pi.registerTool({
+		name: REQUEST_INPUT_TOOL,
+		label: "Request Input",
+		description:
+			"Ask the calling agent a question you cannot proceed without. Records the question, pauses this task (input-required), and waits for the caller's answer as a follow-up. Call it at most once per task, then end your turn without further work on the task.",
+		parameters: Type.Object({
+			question: Type.String({
+				description: "The single question for the caller, with any context needed to answer it",
+				maxLength: MAX_QUESTION_CHARS,
+			}),
+		}),
+		async execute(_id: string, params: { question: string }) {
+			const question = typeof params?.question === "string" ? params.question.trim() : "";
+			const reply = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
+			if (!question) {
+				return reply("request_input needs a non-empty question. Ask one specific question, or continue without it.");
+			}
+			if (question.length > MAX_QUESTION_CHARS) {
+				return reply(`question is too long (${question.length} chars, max ${MAX_QUESTION_CHARS}); shorten it to the essentials.`);
+			}
+			const { recorded, alreadyPending } = engine.requestInput(question);
+			if (alreadyPending) {
+				return reply("A question is already pending for this task. End your turn now; the caller will answer it.");
+			}
+			if (!recorded) {
+				return reply("No caller is waiting on a task right now, so there is nobody to answer this. Continue working, or finish with your best answer.");
+			}
+			return reply("Question recorded; it will be delivered to the caller when this turn ends and the task pauses for their answer. End your turn now with a brief note that you are waiting; do not do further work on this task.");
+		},
+	});
 
 	pi.on("turn_end", () => {
 		engine.handleTurnEnd();

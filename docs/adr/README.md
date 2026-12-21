@@ -9,6 +9,7 @@ When an ADR is created, and which changes take the PR lane, is defined in [`CONT
 - [0001. Subagent transport behind a transport-independent job engine](0001-subagent-transport-job-engine.md)
 - [0002. Replace the advisor plugin with an advisor subagent](0002-replace-advisor-plugin.md)
 - [0003. Attachments by receiver-reads-by-path](0003-subagent-attachments.md)
+- [0004. Agent primitive shape: caller-launched, context-addressed, definitions at workspace root](0004-agent-primitive-shape.md)
 
 ## Template
 

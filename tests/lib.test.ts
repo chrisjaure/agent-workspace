@@ -134,18 +134,22 @@ describe("pollUntil", () => {
 
 	test("deadline during poll returns deadline", async () => {
 		let fetches = 0;
+		let clock = 0;
 		const outcome = await pollUntil({
 			initial: "work",
 			fetchState: async () => {
 				fetches++;
+				clock += 10;
 				return "work";
 			},
 			isDone: (s) => s === "done",
-			deadlineAt: performance.now() + 15,
-			intervalMs: 5,
+			deadlineAt: 15,
+			now: () => clock,
+			intervalMs: 1,
 		});
 		assert.equal(outcome.kind, "deadline");
-		assert.ok(fetches >= 1);
+		// Two fetches fit before the fake clock passes the deadline, then none.
+		assert.equal(fetches, 2);
 	});
 
 	test("abort wins over deadline when both have fired", async () => {

@@ -162,6 +162,9 @@ async function ensure(
 // receiver stops the subagent turn server-side regardless.
 const POLL_INTERVAL_MS = 200;
 const CANCEL_TIMEOUT_MS = 5_000;
+// On caller abort, how long the dispatch ack is still awaited so the task id
+// is known and the task can be canceled instead of orphaned.
+const ACK_GRACE_MS = 2_000;
 
 interface SdkErrorShape {
 	reason?: unknown;
@@ -213,6 +216,61 @@ async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
 		// on a wedged receiver. The receiver-side cancel (executor hook)
 		// fires as soon as the request lands, before any handler wait.
 	}
+}
+
+/**
+ * Dispatch bounded by the overall deadline only, plus a short grace on
+ * caller abort. Aborting the dispatch fetch used to lose the ack, and with
+ * it the task id, leaving a task running with no way to cancel it. Now an
+ * abort waits ACK_GRACE_MS for the ack; if it arrives later, its task id is
+ * handed to onLateTask so the orphan is still canceled.
+ */
+function dispatchWithAbortGrace<T>(
+	dispatch: Promise<T>,
+	callerSignal: AbortSignal | undefined,
+	taskIdOf: (ack: T) => string | undefined,
+	onLateTask: (taskId: string) => void,
+): Promise<T> {
+	if (!callerSignal) return dispatch;
+	return new Promise<T>((resolve, reject) => {
+		let settled = false;
+		let gaveUp = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const cleanup = () => {
+			callerSignal.removeEventListener("abort", onAbort);
+			if (timer) clearTimeout(timer);
+		};
+		const onAbort = () => {
+			if (settled) return;
+			timer = setTimeout(() => {
+				gaveUp = true;
+				settled = true;
+				callerSignal.removeEventListener("abort", onAbort);
+				reject(abortError());
+			}, ACK_GRACE_MS);
+			timer.unref();
+		};
+		if (callerSignal.aborted) onAbort();
+		else callerSignal.addEventListener("abort", onAbort, { once: true });
+		dispatch.then(
+			(ack) => {
+				if (settled) {
+					const id = taskIdOf(ack);
+					if (gaveUp && id) onLateTask(id);
+					return;
+				}
+				settled = true;
+				cleanup();
+				resolve(ack);
+			},
+			(err) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				reject(err);
+			},
+		);
+	});
 }
 
 function terminalFailure(task: Task): DelegateError {
@@ -330,18 +388,24 @@ export async function delegateViaA2a(
 		await bestEffortCancel(client, taskId);
 	};
 	try {
-		const ack = await client.sendMessage(
-			{
-				tenant: "",
-				metadata: {},
-				message: userTextMessage(text, { contextId, taskId: resumeTaskId ?? "", attachments }),
-				configuration: {
-					returnImmediately: true,
-					acceptedOutputModes: ["text/plain"],
-					taskPushNotificationConfig: undefined,
+		const ack = await dispatchWithAbortGrace(
+			client.sendMessage(
+				{
+					tenant: "",
+					metadata: {},
+					message: userTextMessage(text, { contextId, taskId: resumeTaskId ?? "", attachments }),
+					configuration: {
+						returnImmediately: true,
+						acceptedOutputModes: ["text/plain"],
+						taskPushNotificationConfig: undefined,
+					},
 				},
-			},
-			{ signal: deadlineSignal(callerSignal, deadlineAt) },
+				// Deadline only: the caller abort is handled by the grace below.
+				{ signal: deadlineSignal(undefined, deadlineAt) },
+			),
+			callerSignal,
+			(a) => ("id" in a ? a.id : undefined),
+			(id) => void bestEffortCancel(client, id),
 		);
 		if (!("id" in ack)) {
 			// A server that answers with a bare message instead of a task.

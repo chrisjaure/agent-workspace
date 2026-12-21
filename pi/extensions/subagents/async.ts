@@ -64,6 +64,8 @@ export interface PollOptions<T> {
 	deadlineAt: number;
 	signal?: AbortSignal;
 	intervalMs: number;
+	/** Clock for deadline checks; defaults to performance.now (monotonic). */
+	now?: () => number;
 }
 
 /**
@@ -73,12 +75,13 @@ export interface PollOptions<T> {
  * fetchState propagate to the caller unchanged.
  */
 export async function pollUntil<T>(options: PollOptions<T>): Promise<PollOutcome<T>> {
+	const now = options.now ?? (() => performance.now());
 	let state = options.initial;
 	while (!options.isDone(state)) {
 		if (options.signal?.aborted) return { kind: "aborted", state };
-		if (performance.now() >= options.deadlineAt) return { kind: "deadline", state };
+		if (now() >= options.deadlineAt) return { kind: "deadline", state };
 		await sleep(options.intervalMs, options.signal);
-		if (options.signal?.aborted || performance.now() >= options.deadlineAt) continue;
+		if (options.signal?.aborted || now() >= options.deadlineAt) continue;
 		state = await options.fetchState();
 	}
 	return { kind: "done", state };

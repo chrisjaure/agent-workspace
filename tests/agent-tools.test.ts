@@ -600,10 +600,13 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	test("caller abort cancels the subagent task and returns aborted", async () => {
 		stubExecutor.mode = "hang";
 		const controller = new AbortController();
-		const pending = delegateViaA2a(infoFor(), "slow job", "ctx-1", controller.signal);
+		// Unique task text per test: `started` is shared and never reset, so a
+		// generic text would match a stale entry from an earlier test and make
+		// the cancel assertions vacuous (or cascade a failure).
+		const pending = delegateViaA2a(infoFor(), "slow job abort", "ctx-1", controller.signal);
 		pending.catch(() => {});
-		await waitFor(() => stubExecutor.started.some((s) => s.text === "slow job"));
-		const taskId = stubExecutor.started.find((s) => s.text === "slow job")!.id;
+		await waitFor(() => stubExecutor.started.some((s) => s.text === "slow job abort"));
+		const taskId = stubExecutor.started.find((s) => s.text === "slow job abort")!.id;
 		controller.abort();
 		const err = await errorKindOf(pending);
 		assert.equal(err.kind, "aborted");
@@ -618,12 +621,12 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		process.env.AGENT_DELEGATE_DEADLINE_MS = "250";
 		try {
 			const startedAt = Date.now();
-			const err = await errorKindOf(delegateViaA2a(infoFor(), "slow job", "ctx-1"));
+			const err = await errorKindOf(delegateViaA2a(infoFor(), "slow job deadline", "ctx-1"));
 			assert.equal(err.kind, "timeout");
 			assert.match(err.message, /overall deadline/);
 			assert.ok(Date.now() - startedAt < 10000, "deadline fired promptly");
-			await waitFor(() => stubExecutor.started.some((s) => s.text === "slow job"));
-			const task = stubExecutor.started.find((s) => s.text === "slow job");
+			await waitFor(() => stubExecutor.started.some((s) => s.text === "slow job deadline"));
+			const task = stubExecutor.started.find((s) => s.text === "slow job deadline");
 			assert.ok(task, "task reached the stub executor");
 			await waitFor(() => stubExecutor.cancelSeen.includes(task.id));
 		} finally {

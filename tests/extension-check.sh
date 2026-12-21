@@ -114,5 +114,8 @@ fi
 
 printf 'extension-check: running:%s\n' "$test_files"
 # Word splitting of $test_files is intentional: paths contain no spaces.
+# --test-timeout bounds a hung test (stuck pane spawn, server that never
+# settles) so the loop fails instead of hanging; 120s is far above the
+# slowest test (~5s).
 # shellcheck disable=SC2086
-node --test $test_files
+node --test --test-timeout=120000 $test_files

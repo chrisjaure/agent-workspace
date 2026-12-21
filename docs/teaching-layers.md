@@ -136,10 +136,39 @@ Criteria for deciding the unit (for comparing candidates, not scoring them numer
 
 This is a sketch: the actual surface changes depend on how the gate is implemented.
 
+## Trust as a readiness signal
+
+Trust is the belief that the agent is reliable enough for a task; reliance is what the learner does with its output (accept, check, change, or set aside). **Calibrated trust** is when both match what the agent can actually do. More trust is not the goal: over-trust and under-trust are both failures. Background and sources: [adoption research](research/ai-adoption-patterns.md).
+
+| Signal      | Looks like                                                    | Why it is not enough on its own          |
+| ----------- | ------------------------------------------------------------- | ---------------------------------------- |
+| Acceptance  | Says yes to everything                                        | Could be over-trust or disengagement     |
+| Refusal     | Checks everything, delegates nothing                          | Under-trust; also a valid terminal state |
+| Calibration | Accepts correct work, catches wrong work, knows when to check | The target                               |
+
+What can improve it here (draft, per layer):
+
+- **T1:** visible action summaries, and asking "show me what you changed" actually works.
+- **T2:** a plan before acting, diffs, reversible steps, and a boundary the learner set.
+- **T3:** changes that can be reverted, and permission boundaries that hold even when the agent is wrong.
+- **T4:** a bounded job whose reply can be checked against the task.
+- **T5:** a helper whose tools and rules the learner chose.
+
+Recovery matters: a learner who watched a failure and a recovery has evidence; one who never saw a failure has none. That is a hypothesis, not a sourced finding.
+
+Measuring without ground truth (draft):
+
+- ask for a prediction before an action ("what do you think it will do?")
+- include an honest known-flawed plan or output in a checkpoint and see whether it is caught (no deception: the flaw is a real limitation surfaced for review)
+- record overrides and their reasons (see principle 4)
+- after a task, ask "would you have checked this last week?"
+
+Gate rule (draft): level up on demonstrated discrimination plus an explicit ask, never on acceptance alone. At T1 the learner cannot yet evaluate correctness, so visibility is the trust builder there, not accuracy.
+
 ## Open decisions
 
 - **Unit:** feature, need, action, or relationship (the table above is the current comparison).
-- **Readiness:** explicit ask, checkpoint task, observed behavior, or a mix. Needs discovery; overrides should be recorded as signals.
+- **Readiness:** explicit ask, checkpoint task, observed behavior, or a mix, including a trust-calibration check (accept right, catch wrong). Needs discovery; overrides should be recorded as signals.
 - **State:** a readable profile the agent reads at session start is the current lean, derived harness configuration later.
 - **Gate style:** hard capability gate with an on-demand override, or soft introduction only.
 - **Visible simplification:** which of layout, commands, language, tools, skills, and docs change per level.

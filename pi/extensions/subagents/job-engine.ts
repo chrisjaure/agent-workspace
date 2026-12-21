@@ -18,12 +18,17 @@ export interface SessionEntryLike {
 	message?: { role?: string; content?: unknown };
 }
 
+/** One content part of a dispatched user message (mirrors Pi's TextContent/ImageContent). */
+export type JobContentPart =
+	| { type: "text"; text: string }
+	| { type: "image"; data: string; mimeType: string };
+
 /** The host TUI session a job runs in, as the engine needs it. */
 export interface HostSession {
 	/** Current session branch entries, oldest first. */
 	branch(): SessionEntryLike[];
 	/** Deliver a user message that starts a turn (follow-up delivery). */
-	dispatch(text: string): void;
+	dispatch(content: string | JobContentPart[]): void;
 	/** Abort the running turn (fire-and-forget; settle arrives separately). */
 	abort(): void;
 	/** Touch the launcher's last-seen registry (idle-reap heartbeat). */
@@ -65,6 +70,7 @@ interface InternalJob {
 	taskId: string;
 	contextId: string;
 	text: string;
+	content?: JobContentPart[];
 	deadline: number;
 	settled: boolean;
 	dispatched: boolean;
@@ -114,11 +120,12 @@ export class HostSessionJobEngine {
 		this.heartbeatMs = opts.heartbeatMs ?? 30_000;
 	}
 
-	submit(input: { taskId: string; contextId: string; text: string }): JobHandle {
+	submit(input: { taskId: string; contextId: string; text: string; content?: JobContentPart[] }): JobHandle {
 		const job: InternalJob = {
 			taskId: input.taskId,
 			contextId: input.contextId,
 			text: input.text,
+			content: input.content,
 			deadline: Date.now() + this.jobTimeoutMs,
 			settled: false,
 			dispatched: false,
@@ -252,7 +259,7 @@ export class HostSessionJobEngine {
 			job.snapshotIndex = this.host.branch().length;
 			job.dispatched = true;
 			this.active = job;
-			this.host.dispatch(job.text);
+			this.host.dispatch(job.content ?? job.text);
 			const remaining = Math.max(1, job.deadline - Date.now());
 			let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
 			const first = await Promise.race([

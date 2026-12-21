@@ -13,7 +13,11 @@
 // scenario group re-imports it with a query-busted specifier after setting
 // env; Node evaluates a fresh module instance per distinct URL.
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
 import {
 	createSubagentClient,
@@ -26,6 +30,8 @@ import {
 	type Client,
 	type Task,
 } from "../pi/extensions/subagents/client.ts";
+import { materializeAttachments, MAX_ATTACHMENT_BYTES } from "../pi/extensions/subagents/agent-receiver.ts";
+import { HostSessionExecutor } from "../pi/extensions/subagents/executor.ts";
 import { HostSessionJobEngine } from "../pi/extensions/subagents/job-engine.ts";
 
 type Handler = (event: unknown, ctx: Ctx) => unknown;
@@ -865,4 +871,88 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		assert.equal(read.kind, "deny");
 	});
 
+});
+
+describe("agent-receiver: attachment materialization", () => {
+	// Stub policy mirroring the measured production matrix: in-cwd path_read
+	// allows except *.env denies; external_directory_read allows /tmp/* only.
+	const check = (surface: string, value?: string) => {
+		const v = value ?? "";
+		if (surface === "path_read") return { state: /(^|\/)\.env($|\.)/.test(v) && !v.endsWith(".env.example") ? "deny" : "allow" };
+		if (surface === "external_directory_read") return { state: v.startsWith("/tmp/") ? "allow" : "ask" };
+		return { state: "ask" };
+	};
+	const ref = (p: string, mediaType = "text/plain") => ({ url: pathToFileURL(p).href, filename: path.basename(p), mediaType });
+
+	test("in-cwd allow becomes <file>-wrapped text; /tmp allow attaches", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "attach-recv-"));
+		try {
+			writeFileSync(path.join(dir, "a.txt"), "hello");
+			writeFileSync("/tmp/attach-recv-scratch.patch", "diff body");
+			const parts = materializeAttachments([ref(path.join(dir, "a.txt")), ref("/tmp/attach-recv-scratch.patch")], { cwd: dir, checkPermission: check });
+			assert.equal(parts.length, 2);
+			assert.match(parts[0].type === "text" ? parts[0].text : "", /<file name=/);
+			assert.match(parts[0].type === "text" ? parts[0].text : "", /hello/);
+			assert.match(parts[1].type === "text" ? parts[1].text : "", /diff body/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync("/tmp/attach-recv-scratch.patch", { force: true });
+		}
+	});
+
+	test("deny, non-allow external, symlink escape, missing service all reject fail-closed", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "attach-recv-"));
+		try {
+			writeFileSync(path.join(dir, ".env"), "SECRET=1");
+			assert.throws(() => materializeAttachments([ref(path.join(dir, ".env"))], { cwd: dir, checkPermission: check }), /denied by permission policy \(path_read=deny\)/);
+			const outside = path.join(homedir(), `.attach-recv-out-${process.pid}.txt`);
+			writeFileSync(outside, "outside");
+			const link = "/tmp/attach-recv-escape.txt";
+			rmSync(link, { force: true });
+			symlinkSync(outside, link);
+			// Lexical /tmp path would allow by stub, but realpath canonicalizes to
+			// $HOME -> external_directory_read ask -> reject fail-closed.
+			assert.throws(() => materializeAttachments([ref(link)], { cwd: dir, checkPermission: check }), /denied by permission policy/);
+			rmSync(link, { force: true });
+			rmSync(outside, { force: true });
+			assert.throws(() => materializeAttachments([ref(path.join(dir, ".env"))], { cwd: dir }), /path_read=unavailable/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("oversize and binary reject; image mime becomes image part", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "attach-recv-"));
+		try {
+			writeFileSync(path.join(dir, "big.txt"), Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 65));
+			assert.throws(() => materializeAttachments([ref(path.join(dir, "big.txt"))], { cwd: dir, checkPermission: check }), /too large/);
+			writeFileSync(path.join(dir, "bin.dat"), Buffer.from([0, 1, 2, 3]));
+			assert.throws(() => materializeAttachments([ref(path.join(dir, "bin.dat"))], { cwd: dir, checkPermission: check }), /binary/);
+			writeFileSync(path.join(dir, "img.png"), Buffer.from([137, 80, 78, 71]));
+			const parts = materializeAttachments([ref(path.join(dir, "img.png"), "image/png")], { cwd: dir, checkPermission: check });
+			assert.equal(parts[0].type, "image");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("executor rejects raw parts and materializer failures as agent_error", async () => {
+		const published: unknown[] = [];
+		const bus = { publish: (e: unknown) => published.push(e) } as never;
+		const fakeEngine = {
+			submit: () => ({ done: Promise.resolve({ kind: "completed", reply: "ok" }), settled: true, cancel: () => false }),
+			cancel: () => false,
+		} as never;
+		const ctx = (parts: never[]) => ({ taskId: "t1", contextId: "c1", userMessage: { messageId: "m", contextId: "c1", taskId: "t1", role: 0, parts, metadata: {}, extensions: [], referenceTaskIds: [] } }) as never;
+		const textP = { content: { $case: "text", value: "hi" }, metadata: {}, filename: "", mediaType: "text/plain" };
+		const rawExec = new HostSessionExecutor(fakeEngine);
+		await rawExec.execute(ctx([{ ...textP }, { content: { $case: "raw", value: Buffer.from("x") }, metadata: {}, filename: "x", mediaType: "text/plain" }] as never[]), bus);
+		assert.match(JSON.stringify(published), /unsupported part kind/);
+		published.length = 0;
+		const deniedExec = new HostSessionExecutor(fakeEngine, {
+			materializeAttachments: async () => { throw new Error("attachment denied by permission policy (path_read=deny): /x/.env"); },
+		});
+		await deniedExec.execute(ctx([{ ...textP }, { content: { $case: "url", value: "file:///x/.env" }, metadata: {}, filename: ".env", mediaType: "text/plain" }] as never[]), bus);
+		assert.match(JSON.stringify(published), /denied by permission policy/);
+	});
 });

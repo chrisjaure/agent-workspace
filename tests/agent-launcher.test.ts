@@ -101,6 +101,7 @@ function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: Record<string, un
 	mkdirSync(path.join(root, "agents"), { recursive: true });
 	mkdirSync(path.join(root, "pi", "extensions", "subagents"), { recursive: true });
 	writeFileSync(path.join(root, "pi", "extensions", "subagents", "agent-receiver.ts"), "// dummy receiver\n");
+	writeFileSync(path.join(root, "pi", "auth.json"), "{}\n");
 	writeFileSync(path.join(root, "agents", "tester.md"), definitionText);
 	if (mcpConfig !== undefined) {
 		writeFileSync(path.join(root, "pi", "mcp.json"), JSON.stringify(mcpConfig));
@@ -427,6 +428,46 @@ describe("ensureSubagent lifecycle", () => {
 		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
 		assert.equal(ws.surface.panes.size, 1);
 		assert.ok(ws.surface.panes.get(second.pane!)!.argv.join(" ").includes("other/model"));
+	});
+
+	test("workspace pi/ with auth.json becomes the pane agent dir and is recorded", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const info = await ensureSubagent("tester", "ctx-agentdir", opts);
+		const pane = ws.surface.panes.get(info.pane!)!;
+		assert.equal(pane.env.PI_CODING_AGENT_DIR, path.join(ws.root, "pi"));
+		const reg = JSON.parse(readFileSync(registryPath(ws.stateDir, "ctx-agentdir"), "utf8")) as Record<string, unknown>;
+		assert.equal(reg.agentDir, path.join(ws.root, "pi"));
+	});
+
+	test("workspace pi/ without auth.json fails clearly and spawns nothing", async () => {
+		const ws = makeWorkspace();
+		rmSync(path.join(ws.root, "pi", "auth.json"));
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		await assert.rejects(ensureSubagent("tester", "ctx-noauth", opts), (err: unknown) => {
+			assert.ok(err instanceof LauncherError, `expected LauncherError, got ${String(err)}`);
+			assert.equal(err.permanent, true);
+			assert.match(err.message, /has no auth\.json/);
+			return true;
+		});
+		assert.equal(ws.surface.panes.size, 0);
+	});
+
+	test("registry recorded under a foreign agent dir is closed and respawned", async () => {
+		const ws = makeWorkspace();
+		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const first = await ensureSubagent("tester", "ctx-foreign", opts);
+		const regFile = registryPath(ws.stateDir, "ctx-foreign");
+		const reg = JSON.parse(readFileSync(regFile, "utf8")) as Record<string, unknown>;
+		reg.agentDir = "/foreign/agent-dir";
+		writeFileSync(regFile, `${JSON.stringify(reg, null, 2)}\n`);
+		const second = await ensureSubagent("tester", "ctx-foreign", opts);
+		assert.equal(second.reused, false);
+		assert.equal(second.endpoint, first.endpoint);
+		assert.notEqual(second.pane, first.pane);
+		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
+		assert.equal(ws.surface.panes.size, 1);
+		assert.equal(ws.surface.panes.get(second.pane!)!.env.PI_CODING_AGENT_DIR, path.join(ws.root, "pi"));
 	});
 
 	test("parallel distinct contexts get distinct panes, ports, and tokens", async () => {

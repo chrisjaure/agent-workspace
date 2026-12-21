@@ -57,9 +57,16 @@ export async function createSubagentClientFromCard(
 	return factory.createFromAgentCard(opts.card);
 }
 
+export interface AttachmentRef {
+	/** `file://` URL of the local file; the receiver reads and policy-checks it. */
+	url: string;
+	filename: string;
+	mediaType: string;
+}
+
 export function userTextMessage(
 	text: string,
-	opts: { contextId?: string; taskId?: string } = {},
+	opts: { contextId?: string; taskId?: string; attachments?: AttachmentRef[] } = {},
 ): Message {
 	const part: Part = {
 		content: { $case: "text", value: text },
@@ -67,12 +74,21 @@ export function userTextMessage(
 		filename: "",
 		mediaType: "text/plain",
 	};
+	const parts: Part[] = [part];
+	for (const a of opts.attachments ?? []) {
+		parts.push({
+			content: { $case: "url", value: a.url },
+			metadata: {},
+			filename: a.filename,
+			mediaType: a.mediaType,
+		});
+	}
 	return {
 		messageId: crypto.randomUUID(),
 		contextId: opts.contextId ?? "",
 		taskId: opts.taskId ?? "",
 		role: Role.ROLE_USER,
-		parts: [part],
+		parts,
 		metadata: {},
 		extensions: [],
 		referenceTaskIds: [],

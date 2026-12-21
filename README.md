@@ -31,7 +31,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Pi extension dependencies with `npm ci --prefix pi` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from `pi/node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci --prefix pi` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`. There is no silent fallback between the two providers; see the [tool resolution guide](./docs/guides/tool-resolution.md). Markdown is kept unwrapped by dprint (see [`dprint.json`](./dprint.json)); dprint is a lazy tool, so install it with `mise install --include-lazy`, then format with `mise exec -- dprint fmt` or verify with `mise exec -- dprint check`.
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Pi extension dependencies with `npm ci --prefix pi` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from `pi/node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci --prefix pi` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Markdown is kept unwrapped by dprint (see [`dprint.json`](./dprint.json)); dprint is a lazy tool, so install it with `mise install --include-lazy`, then format with `mise exec -- dprint fmt` or verify with `mise exec -- dprint check`.
 
 ## Workspace map
 
@@ -52,13 +52,13 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 | `bench doctor [command]` | Report tool resolution and per-command requirements.                                      |
 | `bench agents [--json]`  | List launched subagent instances (observation only).                                      |
 
-Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line description comment on the second line (after the shebang) so the picker and help output can explain the command: `# bench-description: ...` for shell commands, `// bench-description: ...` for Node commands. The dispatcher passes arguments, standard streams, and exit status through.
+Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line description comment on the second line (after the shebang) so the picker and help output can explain the command; see the [bench commands guide](./docs/guides/bench-commands.md) for the per-language comment syntax. The dispatcher passes arguments, standard streams, and exit status through.
 
 See the [Git tools guide](./docs/guides/git-tools.md) for pager configuration and Delta theme details.
 
 ## Customize
 
-To change the agent harness (defaults to `pi`), set `$AGENT` to choose the agent command; it may include whitespace-separated arguments (for example, `AGENT='my-agent --resume' ./agent-workspace`). It is not evaluated as shell syntax; use a wrapper script if your agent needs complex arguments. Pi-specific configuration under `pi/` is only used by Pi; another agent can use its own configuration.
+To change the agent harness (defaults to `pi`), set `$AGENT` to choose the agent command (for example, `AGENT='my-agent --resume' ./agent-workspace`); see [`docs/architecture.md`](./docs/architecture.md) for how the value is parsed. Pi-specific configuration under `pi/` is only used by Pi; another agent can use its own configuration.
 
 For more advanced customizations, use the task-oriented [customization guides](./docs/guides/).
 

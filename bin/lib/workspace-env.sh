@@ -67,6 +67,34 @@ workspace_export_env() {
         *) PATH=$ws_root/bin:$PATH ;;
     esac
     export AGENT_WORKSPACE_DIR PI_CODING_AGENT_DIR ZELLIJ_CONFIG_DIR PATH
+
+    # Inject core.hooksPath via GIT_CONFIG_* env so git invocations in
+    # workspace-launched processes use the versioned .githooks/ without
+    # writing persistent git config. Appends one entry; skipped when an
+    # entry already sets core.hooksPath (idempotent across re-sourcing).
+    if [ -f "$ws_root/.githooks/prepare-commit-msg" ]; then
+        ws_count=${GIT_CONFIG_COUNT:-0}
+        case $ws_count in
+            ''|*[!0-9]*) ws_count=0 ;;
+        esac
+        ws_i=0
+        ws_found=
+        while [ "$ws_i" -lt "$ws_count" ]; do
+            eval "ws_key=\${GIT_CONFIG_KEY_$ws_i:-}"
+            # shellcheck disable=SC2154 # ws_key assigned via eval indirection above
+            [ "$ws_key" = "core.hooksPath" ] && ws_found=1
+            ws_i=$((ws_i + 1))
+        done
+        if [ -z "$ws_found" ]; then
+            # shellcheck disable=SC2034 # ws_hooks consumed via eval indirection below
+            ws_hooks=$ws_root/.githooks
+            eval "GIT_CONFIG_KEY_$ws_count=core.hooksPath"
+            eval "GIT_CONFIG_VALUE_$ws_count=\$ws_hooks"
+            GIT_CONFIG_COUNT=$((ws_count + 1))
+            eval "export GIT_CONFIG_KEY_$ws_count GIT_CONFIG_VALUE_$ws_count"
+            export GIT_CONFIG_COUNT
+        fi
+    fi
 }
 
 # Fail (127) when any named command is not resolvable.

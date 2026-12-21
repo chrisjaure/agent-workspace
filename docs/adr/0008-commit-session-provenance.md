@@ -11,13 +11,13 @@ Tracing why a decision was made meant manual archaeology: asking agents to paste
 ## Decision
 
 - Commits made from pi sessions carry a `Pi-Session: <session uuid>` trailer, stamped by the versioned `.githooks/prepare-commit-msg` hook from `PI_SESSION_ID` (no-op outside pi, on merges, and on amends that already carry one).
-- Hook activation is per-session env injection, not persistent config: the `session-provenance` extension appends `core.hooksPath` to `GIT_CONFIG_COUNT`/`KEY`/`VALUE` in the pi process on `session_start`, so bash-tool git invocations use `.githooks/` and no git config file is written.
+- Hook activation is launch-env injection, not persistent config: `workspace_export_env` (`bin/lib/workspace-env.sh`) appends `core.hooksPath` to `GIT_CONFIG_COUNT`/`KEY`/`VALUE` when the workspace root has `.githooks/`, so workspace-launched processes (agent-workspace sessions, bench scripts) use the versioned hooks and no git config file is written.
 - At ADR drafting time the `Provenance:` header line is filled by rolling trailers up over the PR's commits (`bin/pi-session-provenance`); `tests/docs-check.sh` requires the line in every ADR and rejects malformed values. Pre-stamping decisions record `not recorded`, except where session search attributes one confidently (ADR-0005).
 
 ## Alternatives considered
 
 - Stamp PR bodies via an extension rewriting `gh pr create` commands: rejected; shell-string surgery on `--body`/`--body-file` is fragile, and PR text is not the durable layer ADRs need.
-- Persistent `core.hooksPath` in git config (extension or `mise run setup`): rejected by owner preference; per-session env injection achieves the same with no permanent machine state.
+- Persistent `core.hooksPath` in git config (written by setup tooling): rejected by owner preference; launch-env injection achieves the same with no permanent machine state. A pi extension injecting per session was also considered and dropped: launch env is the workspace-owned surface, and sessions that matter for commits are workspace-launched.
 - Convention only (instructions to record ids by hand): the status quo being replaced; compliance was the failure mode.
 
 ## Consequences

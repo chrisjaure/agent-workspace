@@ -71,4 +71,15 @@ git log -1 --format=%B | grep -q '^Pi-Session: 44444444-4444-4444-4444-444444444
 [ -z "$(git config --get core.hooksPath || true)" ] \
     || fail "env activation leaked into persistent git config"
 
+# workspace_export_env injects the same env config at workspace launch.
+echo six >>file.txt
+git add file.txt
+(
+    . "$repo_root/bin/lib/workspace-env.sh"
+    workspace_export_env "$repo_root"
+    PI_SESSION_ID=55555555-5555-5555-5555-555555555555 git commit -q -m "workspace env"
+)
+git log -1 --format=%B | grep -q '^Pi-Session: 55555555-5555-5555-5555-555555555555$' \
+    || fail "workspace-env commit missing Pi-Session trailer"
+
 printf 'ok: commit provenance\n'

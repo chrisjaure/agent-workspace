@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pre-commit hook, versioned in .githooks/ and activated by injecting
-# core.hooksPath via GIT_CONFIG_* env (the session-provenance extension
-# does this on session_start; nothing persists in git config).
+# core.hooksPath via GIT_CONFIG_* env at workspace launch
+# (workspace_export_env; nothing persists in git config).
 # Formats staged Markdown blobs into the index so the commit contains
 # formatted content. Blocks (exit 1) if a blob needs formatting but its
 # working-tree file also has unstaged changes (A1 policy), if the file

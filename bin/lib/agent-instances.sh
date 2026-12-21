@@ -2,10 +2,10 @@
 # Shared helpers for launcher instance registries.
 #
 # A registry is one file per running (or once-running) agent instance under
-# the launcher state dir: `<name>--<context>.env`. Keys: PORT, PANE_ID,
+# the launcher state dir: `<name>--<context>.registry`. Keys: PORT, PANE_ID,
 # NAME, CONTEXT, LABEL. Registries written before NAME/CONTEXT/LABEL
 # existed are inferred from the filename and the definition file; pre-context
-# singleton registries (`<name>.env`) are abandoned, not migrated.
+# singleton registries (`<name>.registry`) are abandoned, not migrated.
 # The registry mtime is the instance's last-seen time (the receiver touches
 # it on each task and heartbeats while a task runs), so idle age is
 # computed from stat, never from file contents.
@@ -88,7 +88,7 @@ registry_get() {
 # shellcheck disable=SC2034
 parse_instance_file() {
 	_base=${1##*/}
-	ai_key=${_base%.env}
+	ai_key=${_base%.registry}
 	ai_name=$(registry_get "$1" NAME)
 	ai_context=$(registry_get "$1" CONTEXT)
 	if [ -z "$ai_context" ]; then
@@ -120,9 +120,9 @@ parse_instance_file() {
 # the key of each reaped instance, one per line.
 reap_idle_instances() {
 	_now=$(date +%s)
-	for _f in "$1"/*--*.env; do
+	for _f in "$1"/*--*.registry; do
 		[ -f "$_f" ] || continue
-		_base=${_f%.env}
+		_base=${_f%.registry}
 		[ -d "$_base.lock.d" ] && continue
 		_mtime=$(stat -c %Y "$_f" 2>/dev/null || echo "$_now")
 		[ $((_now - _mtime)) -le "$2" ] && continue
@@ -131,7 +131,7 @@ reap_idle_instances() {
 			surface_close_pane "$_pane"
 		fi
 		rm -f "$_f"
-		printf '%s\n' "${_f##*/}" | sed 's/\.env$//'
+		printf '%s\n' "${_f##*/}" | sed 's/\.registry$//'
 	done
 }
 

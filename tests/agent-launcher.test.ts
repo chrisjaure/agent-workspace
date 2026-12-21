@@ -119,7 +119,7 @@ function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: Record<string, un
 }
 
 function registryPath(stateDir: string, context: string): string {
-	return path.join(stateDir, `tester--${context}.env`);
+	return path.join(stateDir, `tester--${context}.registry`);
 }
 
 function throwsPermanent(fn: () => unknown, pattern: RegExp) {
@@ -358,7 +358,7 @@ describe("ensureSubagent lifecycle", () => {
 		assert.match(regText, /^PORT=\d+$/m);
 		assert.match(regText, /^PANE_ID=terminal_1$/m);
 		assert.match(regText, /^DEF_HASH=[0-9a-f]{32}$/m);
-		assert.ok(!existsSync(`${regFile.replace(/\.env$/, "")}.lock.d`), "instance lock released");
+		assert.ok(!existsSync(`${regFile.replace(/\.registry$/, "")}.lock.d`), "instance lock released");
 
 		// Shell reader regression: bin/lib/agent-instances.sh parses
 		// the TS-written registry.

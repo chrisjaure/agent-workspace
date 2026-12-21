@@ -78,7 +78,7 @@ list_instances() {
 	_now_file=""
 	_first=1
 	[ -n "$_json" ] && printf '['
-	for _f in "$state_dir"/*.env; do
+	for _f in "$state_dir"/*.registry; do
 		[ -f "$_f" ] || continue
 		parse_instance_file "$_f"
 		_status=$(instance_status)

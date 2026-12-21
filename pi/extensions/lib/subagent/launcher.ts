@@ -4,7 +4,7 @@
 // there is no CLI surface here.
 //
 // Contracts preserved from the shell launcher:
-// - Registry: one `<name>--<context>.env` file per instance under the
+// - Registry: one `<name>--<context>.registry` file per instance under the
 //   workspace state dir (keys PORT/PANE_ID/NAME/CONTEXT/LABEL/TOKEN/
 //   DEF_HASH, mode 0600). The receiver touches the registry mtime as
 //   its last-seen heartbeat, the lazy reaper reads that mtime, and
@@ -96,6 +96,7 @@ const SCRUB_VARS = [
 
 const NAME_RE = /^[a-z0-9_-]+$/;
 const CONTEXT_RE = /^[A-Za-z0-9_-]+$/;
+const REGISTRY_SUFFIX = ".registry";
 const FIRST_PORT = 9921;
 const LAST_PORT = 9999;
 
@@ -301,8 +302,8 @@ async function reapIdleInstances(stateDir: string, surface: Surface, idleSeconds
 		return;
 	}
 	for (const entry of entries) {
-		if (!entry.endsWith(".env") || !entry.includes("--")) continue;
-		const key = entry.slice(0, -".env".length);
+		if (!entry.endsWith(REGISTRY_SUFFIX) || !entry.includes("--")) continue;
+		const key = entry.slice(0, -REGISTRY_SUFFIX.length);
 		if (existsSync(path.join(stateDir, `${key}.lock.d`))) continue;
 		const file = path.join(stateDir, entry);
 		let ageMs: number;
@@ -450,7 +451,7 @@ export async function ensureSubagent(
 
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
-	const registryFile = path.join(stateDir, `${name}--${contextId}.env`);
+	const registryFile = path.join(stateDir, `${name}--${contextId}${REGISTRY_SUFFIX}`);
 	const lockDir = path.join(stateDir, `${name}--${contextId}.lock.d`);
 	const allocLockDir = path.join(stateDir, ".alloc.lock.d");
 	const paneLabel = `${name}-${contextId}`;
@@ -550,7 +551,7 @@ export async function ensureSubagent(
 			} else {
 				const usedPorts = new Set<number>();
 				for (const entry of readdirSync(stateDir)) {
-					if (!entry.endsWith(".env")) continue;
+					if (!entry.endsWith(REGISTRY_SUFFIX)) continue;
 					const p = Number(readRegistry(path.join(stateDir, entry)).PORT ?? "");
 					if (Number.isInteger(p) && p > 0) usedPorts.add(p);
 				}

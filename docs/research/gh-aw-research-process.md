@@ -26,6 +26,29 @@ These are failures of research conduct, not findings about gh aw. Each one is ph
 9. **Undeclared side effects.** The spike installed a `gh` extension globally and left a scratch directory behind. Harmless here, but neither was declared in advance or cleaned up. Rule: declare expected side effects before experiments (installs, scratch space, accounts touched), prefer scratch/outside-repo locations, and note cleanup state in the log.
 10. **Capability checks consumed the delegation path before research started.** Verifying the timeout stack and the shipped subagents' tool lists was necessary, but it happened inline and ad hoc: had this been delegated, the checks would have burned the same scarce turns the research needed, and a read-only agent would have stopped at doc summaries, including stale ones. Rule: check agent capabilities (tools, deadlines, depth limits) as a pre-flight step, budgeted separately from the research task itself, and decompose the task around the verified limits (for example, soft wrap-up before any hard cap).
 
+## Gaps found in advisor review
+
+Advisor rating of this research: 7/10 for exploratory research conduct, not yet sufficient for an adoption decision. Caveat: the rating rests on a reported summary of the work; the Advisor did not independently inspect the outcomes doc, generated workflow, or compiler output.
+
+Credited: starting from repository constraints, testing the important premise with a minimal compile, deliberately testing the intended `opencode-go` model instead of stopping at the default, separating compile success from runtime proof, and correcting this doc when domain findings and process pitfalls were conflated.
+
+Missing research that would have changed the decision quality:
+
+1. **No comparison against non-agentic automation.** Dependabot, Renovate, or a small deterministic workflow is the baseline (ecosystem support, grouped updates, handling of the `mise.toml`/`pi/package.json` sync, test execution, PR maintenance, cost, failure behavior). Without it, "gh aw can compile a dependency workflow" does not justify the new agentic trust boundary. The outcomes doc flags Dependabot overlap as unverified but does not research it.
+2. **No controlled end-to-end run.** A disposable repo or fork with a scoped test credential and one harmless bump would verify diff shape, sync handling, tests, PR permissions, duplicate-run behavior, execution time, and cost. Compile-only verification is a feasibility spike, so the runtime rung of the ladder (pitfall 7) remains unreached.
+3. **No concrete security and credential matrix.** Per supported route: required secrets, token permissions, network egress, sandbox boundary, data handling, cost owner. Dependency automation consumes untrusted package metadata, so prompt injection and secret exposure are in scope; safe outputs plus human merging reduce risk but do not answer these questions.
+4. **Generated workflow not inspected, project maturity not assessed.** The lock file's triggers, permissions, pinning, secrets, and upgrade mechanism were not reviewed beyond compilation, and gh aw's support status and breaking-change expectations were not established.
+
+Unnecessary or low-value work:
+
+- The `copilot/auto` deprecation and fix-command detour. Pinning the intended model in the first fixture would have exposed the central blocker sooner; optimal order was intended-model test first, happy path second.
+- Measuring the lock file's size without inspecting or comparing it. Size alone is not a maintainability finding.
+- The researcher frontmatter sketch below remains speculative where depth-1 MCP access is untested; it is a draft, not a validated agent design.
+
+Claim to narrow: the negative compile establishes that the tested model and configuration were rejected by the tested extension version. The outcomes doc's broader phrasing about `opencode-go` models rests on the provider-level error text plus documentation, and should be scoped to that evidence.
+
+Highest-value next step: a dependency-automation comparison, then either one controlled runtime experiment or an explicit credential blocker, rather than more research prose.
+
 ## What the researcher agent needs
 
 Derived requirements, for drafting `agents/researcher.md` once per-definition timeouts exist (TODO `996319e6`):

@@ -14,6 +14,7 @@ fi
 # TS lib); it is covered by tests/agent-launcher.test.ts via
 # tests/extension-check.sh instead of shellcheck.
 shellcheck \
+    .githooks/pre-commit \
     .githooks/prepare-commit-msg \
     agent-workspace \
     bin/pi-session-provenance \
@@ -29,6 +30,7 @@ shellcheck \
 
 sh tests/portability.sh
 sh tests/commit-provenance.sh
+sh tests/precommit-hook.sh
 
 # The TS extension tests (including agent launcher lifecycle) run through
 # tests/extension-check.sh; they need pi/node_modules, like the existing

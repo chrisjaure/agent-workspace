@@ -22,5 +22,5 @@ Read-only subagent definitions (`advisor`, `reviewer`, `architect`) have no `bas
 
 - Attachment policy is exactly the workspace permission policy, evaluated receiver-side; there is no second allowlist to maintain.
 - Realpath-before-check ordering is load-bearing and must not be "optimized" to the lexical path (symlink escape, measured).
-- Known limitations are recorded in the [creating-agents guide](../guides/creating-agents.md#known-limitations).
+- Known limitations are recorded in the [architecture](../architecture.md#known-limitations).
 - `file://` paths are built and parsed with `pathToFileURL`/`fileURLToPath` helpers, never hand-rolled (Windows-path safety).

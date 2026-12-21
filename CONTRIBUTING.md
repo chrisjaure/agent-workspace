@@ -114,4 +114,4 @@ Two lanes:
 
 Cardinality is per separable decision, not per PR: one PR may record several ADRs when it carries several decisions with different scopes, and one ADR may span several PRs, dated by the merge that completed it.
 
-Retroactive ADRs (recording already-merged decisions) cite the merging PR and carry its merge date. Accepted limitations of a shipped mechanism are not ADRs: they live in the owning guide's known-limitations list and are pruned when fixed. Findings and measurements with no binding decision graduate to git history via the [research index](docs/research/README.md), not to an ADR.
+Retroactive ADRs (recording already-merged decisions) cite the merging PR and carry its merge date. Accepted limitations of a shipped mechanism are not ADRs: they live in architecture's known-limitations list and are pruned when fixed. Findings and measurements with no binding decision graduate to git history via the [research index](docs/research/README.md), not to an ADR.

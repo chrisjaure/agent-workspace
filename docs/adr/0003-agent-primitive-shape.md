@@ -24,5 +24,5 @@ The agent primitive POC (slices 1-6) experimented with several shapes: a human-f
 ## Consequences
 
 - The model-facing API is one tool (`delegate_agent`); A2A is wire protocol between agents, not exposed to callers.
-- Accepted limitations are recorded in the [creating-agents guide](../guides/creating-agents.md#known-limitations).
+- Accepted limitations are recorded in the [architecture](../architecture.md#known-limitations).
 - Depth-1 enforcement is split between tool exclusion at launch and launcher-side refusal when invoked from a subagent.

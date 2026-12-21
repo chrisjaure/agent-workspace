@@ -2,7 +2,7 @@
 
 Discrete research and POC artifacts: investigations whose findings are meant to be read as a dated record, not maintained as current truth. Living references (terms, architecture, scores, personas) stay in [`docs/`](../) and link here when they cite a specific investigation.
 
-Resolved research is not kept in the tree. Once its decisions have graduated to [decision records](../adr/README.md), committed follow-ups to `TODO.md`, and accepted constraints to the owning guide's known-limitations list, the file is deleted and stays reachable here: each archived entry links to the last commit that contained it. From a local clone, `git log --all --oneline -- docs/research/<file>` finds the same history. Finding archived research should take deliberate effort; keeping it beside current truth invites readers to treat dated findings as live contracts.
+Resolved research is not kept in the tree. Once its decisions have graduated to [decision records](../adr/README.md), committed follow-ups to `TODO.md`, and accepted constraints to architecture's known-limitations list, the file is deleted and stays reachable here: each archived entry links to the last commit that contained it. From a local clone, `git log --all --oneline -- docs/research/<file>` finds the same history. Finding archived research should take deliberate effort; keeping it beside current truth invites readers to treat dated findings as live contracts.
 
 ## Active
 

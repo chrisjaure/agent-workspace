@@ -74,21 +74,6 @@ Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subag
 | `aborted`            | The root agent was interrupted; the subagent job was cancelled                                                          | No (deliberate cancel)                   |
 | `agent_error`        | Any other subagent-side failure, including mid-request resets where the job may already have run                        | No: retry could duplicate work           |
 
-## Known limitations
-
-Accepted current constraints of the shipped mechanism. An item leaves this list when it is fixed or graduated to a TODO; the decision history behind each is in the [decision records](../adr/README.md).
-
-- Delegation is async-internal only: the root turn stays occupied until the reply lands, and parallelism works only by firing concurrent calls at distinct contexts. Ctrl+C or the delegate deadline cancels the subagent task.
-- `contextId` plumbing is manual: the model copies the ID between calls, and a wrong ID silently continues the wrong conversation.
-- No per-call effort override: model, `thinking`, and `max_turns` come only from the definition, and the turn cap is a poor proxy for spend (TODO `996319e6`).
-- Reused contexts accumulate transcripts with no rotation or pruning; a definition-change respawn resumes the old transcript under the new instructions.
-- Session transcripts are never garbage-collected: idle reap closes the pane and process, but files persist on disk; `bench agents` is list-only with no purge.
-- The receiver queue is unbounded: no depth cap and no shed-load response.
-- Zellij is the only shipped surface; there is no headless or print-mode path for scripts or CI.
-- MCP `mcp:` selection filters callable tools only: unselected servers still connect and appear in the prompt, and shared MCP resource tools are not scoped per instance.
-- Attachments: image delivery works mechanically but acceptance is per-model, and per-agent permission resolution does not read workspace-root `agents/` definitions.
-- Live-model behaviour is uncovered by tests by design; dogfooding in real sessions is the live check.
-
 ## Malleability scorecard
 
 | Customization                                           | Where/how                 | Takes effect                                                                                         | Reload/restart?                                                                    |

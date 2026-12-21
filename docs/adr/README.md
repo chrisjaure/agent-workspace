@@ -4,8 +4,6 @@ Permanent records of significant decisions: the ones a future change could plaus
 
 When an ADR is created, and which changes take the PR lane, is defined in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#architecture-decision-records).
 
-Numbers are chronological by decision date. There is deliberately no index here: the directory listing already indexes the files in this tree, unlike the [research index](../research/README.md), whose entries are deleted files no listing can show.
-
 ## Template
 
 ```markdown
@@ -27,5 +25,5 @@ Rejected options and the one-line reason each lost.
 
 ## Consequences
 
-What this binds or costs: accepted limitations, follow-ups graduated to a TODO or a guide's known-limitations list, and any reversal trigger.
+What this binds or costs: accepted limitations, follow-ups graduated to a TODO or architecture's known-limitations list, and any reversal trigger.
 ```

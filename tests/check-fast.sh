@@ -7,8 +7,20 @@
 # else the static gate or docs check inspects. The rule is deliberately
 # conservative: an unknown path runs the gate instead of skipping it.
 #
-# Full gate (what CI runs): mise run check-full
+# --full runs every gate regardless of changes (what CI runs).
+#
+# Usage: sh tests/check-fast.sh [--full]
 set -eu
+
+mode=fast
+case "${1-}" in
+--full) mode=full ;;
+"") ;;
+*)
+	printf 'usage: %s [--full]\n' "$0" >&2
+	exit 2
+	;;
+esac
 
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
@@ -21,7 +33,9 @@ changed=$(
 )
 
 static_gate=0
-if [ -n "$changed" ]; then
+if [ "$mode" = full ]; then
+	static_gate=1
+elif [ -n "$changed" ]; then
 	# Word splitting of $changed is intentional: paths contain no spaces.
 	# shellcheck disable=SC2086
 	for file in $changed; do
@@ -41,4 +55,8 @@ else
 	printf 'check-fast: no shell, docs, or configuration inputs changed; skipping the static gate\n'
 fi
 
-sh tests/extension-check.sh
+if [ "$mode" = full ]; then
+	sh tests/extension-check.sh --all
+else
+	sh tests/extension-check.sh
+fi

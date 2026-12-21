@@ -22,9 +22,9 @@ run = ["mise install", "npm ci --prefix pi"]
 [tasks.check]
 # Fast loop: typecheck plus affected tests; static gate only when needed.
 description = "Fast, change-aware checks for the iteration loop"
-run = "sh tests/check-fast.sh"
+run = "sh tests/check-report.sh sh tests/check-fast.sh"
 
 [tasks."check:full"]
 # Full gate: what CI runs. Preserves every check the individual scripts do.
 description = "Full gate: every static and behavioral check"
-run = ["sh tests/check.sh", "sh tests/extension-check.sh --all"]
+run = "sh tests/check-report.sh sh tests/check-fast.sh --full"

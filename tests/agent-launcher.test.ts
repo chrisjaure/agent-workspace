@@ -119,7 +119,7 @@ function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: Record<string, un
 }
 
 function registryPath(stateDir: string, context: string): string {
-	return path.join(stateDir, `tester--${context}.registry`);
+	return path.join(stateDir, `tester--${context}.json`);
 }
 
 function throwsPermanent(fn: () => unknown, pattern: RegExp) {
@@ -354,11 +354,13 @@ describe("ensureSubagent lifecycle", () => {
 
 		const regFile = registryPath(ws.stateDir, "ctx-spawn");
 		assert.equal(statSync(regFile).mode & 0o777, 0o600);
-		const regText = readFileSync(regFile, "utf8");
-		assert.match(regText, /^PORT=\d+$/m);
-		assert.match(regText, /^PANE_ID=terminal_1$/m);
-		assert.match(regText, /^DEF_HASH=[0-9a-f]{32}$/m);
-		assert.ok(!existsSync(`${regFile.replace(/\.registry$/, "")}.lock.d`), "instance lock released");
+		const reg = JSON.parse(readFileSync(regFile, "utf8")) as Record<string, unknown>;
+		assert.equal(typeof reg.port, "number");
+		assert.equal(reg.paneId, "terminal_1");
+		assert.match(String(reg.defHash), /^[0-9a-f]{32}$/);
+		assert.equal(reg.name, "tester");
+		assert.equal(reg.context, "ctx-spawn");
+		assert.ok(!existsSync(`${regFile.replace(/\.json$/, "")}.lock.d`), "instance lock released");
 
 		// bench agents regression: the node entry parses the TS-written
 		// registry through the shared registry lib.

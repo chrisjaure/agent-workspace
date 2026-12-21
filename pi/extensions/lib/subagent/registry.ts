@@ -1,6 +1,6 @@
-// Subagent instance registry: one `<name>--<context>.registry` file
-// per running subagent instance under the workspace state dir. The
-// format (KEY=value lines, mode 0600) is an interface shared by three
+// Subagent instance registry: one `<name>--<context>.json` file per
+// running subagent instance under the workspace state dir. The JSON
+// format (mode 0600) is an interface shared by three
 // consumers: the launcher (reuse/reap/port allocation), the receiver
 // (touches the file mtime as its last-seen heartbeat via
 // AGENT_LAST_SEEN_FILE), and `bench agents` (list-only observation).
@@ -12,16 +12,16 @@ import { chmodSync, readFileSync, readdirSync, renameSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const REGISTRY_SUFFIX = ".registry";
+export const REGISTRY_SUFFIX = ".json";
 
 export interface Registry {
-	PORT: string;
-	PANE_ID: string;
-	NAME: string;
-	CONTEXT: string;
-	LABEL: string;
-	TOKEN: string;
-	DEF_HASH: string;
+	port: number;
+	paneId: string | null;
+	name: string;
+	context: string;
+	label: string;
+	token: string;
+	defHash: string;
 }
 
 export function agentStateDir(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -31,26 +31,18 @@ export function agentStateDir(workspaceRoot: string, env: NodeJS.ProcessEnv = pr
 }
 
 export function readRegistry(file: string): Partial<Registry> {
-	const out: Record<string, string> = {};
-	let text: string;
+	let parsed: unknown;
 	try {
-		text = readFileSync(file, "utf8");
+		parsed = JSON.parse(readFileSync(file, "utf8"));
 	} catch {
-		return out;
+		return {};
 	}
-	for (const line of text.split("\n")) {
-		const idx = line.indexOf("=");
-		if (idx <= 0) continue;
-		const key = line.slice(0, idx);
-		if (!(key in out)) out[key] = line.slice(idx + 1);
-	}
-	return out as Partial<Registry>;
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+	return parsed as Partial<Registry>;
 }
 
 export function writeRegistry(file: string, reg: Registry): void {
-	const content =
-		`PORT=${reg.PORT}\nPANE_ID=${reg.PANE_ID}\nNAME=${reg.NAME}\nCONTEXT=${reg.CONTEXT}\n` +
-		`LABEL=${reg.LABEL}\nTOKEN=${reg.TOKEN}\nDEF_HASH=${reg.DEF_HASH}\n`;
+	const content = `${JSON.stringify(reg, null, 2)}\n`;
 	const tmp = `${file}.tmp`;
 	writeFileSync(tmp, content);
 	chmodSync(tmp, 0o600);
@@ -118,13 +110,13 @@ export async function listSubagentInstances(stateDir: string, panes: string[]): 
 		const file = path.join(stateDir, entry);
 		const key = entry.slice(0, -REGISTRY_SUFFIX.length);
 		const reg = readRegistry(file);
-		let name = reg.NAME || "";
-		let context = reg.CONTEXT || "";
+		let name = reg.name || "";
+		let context = reg.context || "";
 		if (!context && key.includes("--")) context = key.slice(key.indexOf("--") + 2);
 		if (!name) name = key.includes("--") ? key.slice(0, key.indexOf("--")) : key;
-		const label = reg.LABEL || (context ? `${name}-${context}` : name);
-		const port = reg.PORT || "";
-		const pane = reg.PANE_ID || "";
+		const label = reg.label || (context ? `${name}-${context}` : name);
+		const port = reg.port ? String(reg.port) : "";
+		const pane = reg.paneId || "";
 		let idle = "0s";
 		try {
 			idle = humanIdle(statSync(file).mtimeMs);

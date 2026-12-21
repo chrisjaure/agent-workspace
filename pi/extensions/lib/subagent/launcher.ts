@@ -4,9 +4,9 @@
 // there is no CLI surface here.
 //
 // Contracts preserved from the shell launcher:
-// - Registry: one `<name>--<context>.registry` file per instance under the
-//   workspace state dir (keys PORT/PANE_ID/NAME/CONTEXT/LABEL/TOKEN/
-//   DEF_HASH, mode 0600). The receiver touches the registry mtime as
+// - Registry: one `<name>--<context>.json` file per instance under the
+//   workspace state dir (keys port/paneId/name/context/label/token/
+//   defHash, mode 0600). The receiver touches the registry mtime as
 //   its last-seen heartbeat, the lazy reaper reads that mtime, and
 //   `bench agents` parses the same files. The format is an interface,
 //   not a private detail.
@@ -267,7 +267,7 @@ async function reapIdleInstances(stateDir: string, surface: Surface, idleSeconds
 			continue;
 		}
 		if (ageMs <= idleSeconds * 1000) continue;
-		const paneId = readRegistry(file).PANE_ID;
+		const paneId = readRegistry(file).paneId;
 		if (paneId) {
 			try {
 				await surface.closePane(paneId);
@@ -418,25 +418,26 @@ export async function ensureSubagent(
 
 	const infoFromRegistry = (reg: Partial<Registry>, reused: boolean): LaunchInfo => ({
 		name,
-		endpoint: `http://127.0.0.1:${reg.PORT ?? ""}`,
+		endpoint: `http://127.0.0.1:${reg.port ?? ""}`,
 		context: contextId,
-		pane: reg.PANE_ID || null,
+		pane: reg.paneId ?? null,
 		reused,
-		token: reg.TOKEN ?? "",
+		token: reg.token ?? "",
 	});
 
 	const tryReuse = async (checkHash: boolean): Promise<LaunchInfo | undefined> => {
 		const reg = readRegistry(registryFile);
-		if (!reg.PORT) return undefined;
-		if (checkHash && reg.DEF_HASH !== defHash) return undefined;
-		if (!(await cardMatches(Number(reg.PORT), name, signal))) return undefined;
-		if (!(await surface.paneExists(reg.PANE_ID ?? ""))) return undefined;
+		const port = reg.port;
+		if (!port) return undefined;
+		if (checkHash && reg.defHash !== defHash) return undefined;
+		if (!(await cardMatches(port, name, signal))) return undefined;
+		if (!(await surface.paneExists(reg.paneId ?? ""))) return undefined;
 		return infoFromRegistry(reg, true);
 	};
 
 	const closeRegisteredPane = async () => {
 		const reg = readRegistry(registryFile);
-		if (reg.PANE_ID) await surface.closePane(reg.PANE_ID);
+		if (reg.paneId) await surface.closePane(reg.paneId);
 		rmSync(registryFile, { force: true });
 	};
 
@@ -445,7 +446,7 @@ export async function ensureSubagent(
 	// launcher holds this instance's lock: that reservation is in
 	// flight, not stale.
 	if (!existsSync(lockDir) && existsSync(registryFile)) {
-		if (readRegistry(registryFile).DEF_HASH !== defHash) {
+		if (readRegistry(registryFile).defHash !== defHash) {
 			await closeRegisteredPane();
 		}
 	}
@@ -478,7 +479,7 @@ export async function ensureSubagent(
 
 	try {
 		// Definition-change and reuse re-checks under the lock.
-		if (existsSync(registryFile) && readRegistry(registryFile).DEF_HASH !== defHash) {
+		if (existsSync(registryFile) && readRegistry(registryFile).defHash !== defHash) {
 			await closeRegisteredPane();
 		}
 		const underLockReuse = await tryReuse(true);
@@ -499,14 +500,14 @@ export async function ensureSubagent(
 			signal,
 		});
 		try {
-			const preferred = Number(readRegistry(registryFile).PORT ?? "");
+			const preferred = readRegistry(registryFile).port ?? 0;
 			if (preferred && (await portFree(preferred))) {
 				port = preferred;
 			} else {
 				const usedPorts = new Set<number>();
 				for (const entry of readdirSync(stateDir)) {
 					if (!entry.endsWith(REGISTRY_SUFFIX)) continue;
-					const p = Number(readRegistry(path.join(stateDir, entry)).PORT ?? "");
+					const p = readRegistry(path.join(stateDir, entry)).port ?? 0;
 					if (Number.isInteger(p) && p > 0) usedPorts.add(p);
 				}
 				for (let candidate = FIRST_PORT; candidate <= LAST_PORT; candidate++) {
@@ -522,13 +523,13 @@ export async function ensureSubagent(
 			}
 			agentToken = randomBytes(32).toString("hex");
 			writeRegistry(registryFile, {
-				PORT: String(port),
-				PANE_ID: "",
-				NAME: name,
-				CONTEXT: contextId,
-				LABEL: paneLabel,
-				TOKEN: agentToken,
-				DEF_HASH: defHash,
+				port,
+				paneId: null,
+				name,
+				context: contextId,
+				label: paneLabel,
+				token: agentToken,
+				defHash,
 			});
 		} finally {
 			allocLock.release();
@@ -551,13 +552,13 @@ export async function ensureSubagent(
 		// launch is aborted mid-wait, a retry can reuse this pane
 		// instead of spawning a duplicate for the context.
 		writeRegistry(registryFile, {
-			PORT: String(port),
-			PANE_ID: paneId,
-			NAME: name,
-			CONTEXT: contextId,
-			LABEL: paneLabel,
-			TOKEN: agentToken,
-			DEF_HASH: defHash,
+			port,
+			paneId,
+			name,
+			context: contextId,
+			label: paneLabel,
+			token: agentToken,
+			defHash,
 		});
 
 		let ready = false;
@@ -581,13 +582,13 @@ export async function ensureSubagent(
 		}
 
 		writeRegistry(registryFile, {
-			PORT: String(port),
-			PANE_ID: paneId,
-			NAME: name,
-			CONTEXT: contextId,
-			LABEL: paneLabel,
-			TOKEN: agentToken,
-			DEF_HASH: defHash,
+			port,
+			paneId,
+			name,
+			context: contextId,
+			label: paneLabel,
+			token: agentToken,
+			defHash,
 		});
 		return {
 			name,

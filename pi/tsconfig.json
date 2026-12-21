@@ -9,8 +9,11 @@
 		"skipLibCheck": true,
 		"noEmit": true,
 		"allowImportingTsExtensions": true,
-		"forceConsistentCasingInFileNames": true
+		"forceConsistentCasingInFileNames": true,
+		"paths": {
+			"@earendil-works/pi-coding-agent": ["./node_modules/@earendil-works/pi-coding-agent"]
+		}
 	},
-	"include": ["extensions/**/*.ts"],
+	"include": ["extensions/**/*.ts", "../.pi/extensions/**/*.ts"],
 	"exclude": ["extensions/node_modules", "node_modules"]
 }

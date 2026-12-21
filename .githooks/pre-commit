@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Pre-commit hook, versioned in .githooks/ and activated by injecting
+# core.hooksPath via GIT_CONFIG_* env, per pi session rooted in this
+# repo (project-local session-provenance extension; nothing persists
+# in git config). Self-scopes to the repo owning .githooks/ (see
+# prepare-commit-msg): the env pointer is process-wide, so without
+# the guard this formatting policy would leak into foreign repos.
+# Formats staged Markdown blobs into the index so the commit contains
+# formatted content. Blocks (exit 1) if a blob needs formatting but its
+# working-tree file also has unstaged changes (A1 policy), if the file
+# cannot be formatted, or if index flags could hide working-tree edits.
+set -u
+
+hook_dir=$(CDPATH='' cd -P "$(dirname "$0")" 2>/dev/null && pwd) || exit 0
+hook_root=$(dirname "$hook_dir")
+here_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+hook_common=$(git -C "$hook_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+[ "$here_common" = "$hook_common" ] || exit 0
+
+repo_root=$(git rev-parse --show-toplevel) || exit 127
+cd "$repo_root" || exit 127
+
+# --- resolve how to invoke dprint: decide first, invoke check once below ---
+if [ -f mise.toml ] && command -v mise >/dev/null 2>&1; then
+    dprint_cmd=(mise exec -- dprint)
+elif command -v dprint >/dev/null 2>&1; then
+    dprint_cmd=(dprint)
+elif command -v mise >/dev/null 2>&1; then
+    dprint_cmd=(mise exec -- dprint)
+else
+    printf 'pre-commit: dprint not found. Install it with: mise install --include-lazy\n' >&2
+    printf 'pre-commit: or put a dprint binary on PATH.\n' >&2
+    exit 127
+fi
+
+tmpdir=$(mktemp -d) || exit 127
+trap 'rm -rf "$tmpdir"' EXIT
+staged_file="$tmpdir/staged"
+formatted_file="$tmpdir/formatted"
+fmt_err="$tmpdir/fmt.err"
+
+blocked_partial=""
+blocked_fatal=""
+formatted_count=0
+
+while IFS= read -r -d '' file; do
+    # Unmerged (conflict) paths have multiple index stages: refuse.
+    if [ -n "$(git ls-files -u -- "$file")" ]; then
+        blocked_fatal="$blocked_fatal\n  $file (unmerged path; resolve the conflict first)"
+        continue
+    fi
+
+    # ls-files -v tags skip-worktree as 'S' and assume-unchanged as a
+    # lowercase letter. Such files can hide working-tree edits from
+    # `git diff`, so A1 must refuse them like partial staging.
+    tag=$(git ls-files -v -- "$file" | cut -c 1)
+    case "$tag" in
+        [a-zS])
+            blocked_fatal="$blocked_fatal\n  $file (skip-worktree or assume-unchanged is set; clear it with git update-index --no-skip-worktree / --no-assume-unchanged)"
+            continue
+            ;;
+    esac
+
+    meta=$(git ls-files -s -- "$file")
+    mode=${meta%% *}
+
+    # Symlinked Markdown: blob is a link target, not content. Skip loudly.
+    if [ "$mode" = "120000" ]; then
+        printf 'pre-commit: skipping symlinked file: %s\n' "$file" >&2
+        continue
+    fi
+
+    git show ":$file" > "$staged_file" || { blocked_fatal="$blocked_fatal\n  $file (could not read staged blob)"; continue; }
+
+    if ! "${dprint_cmd[@]}" fmt --stdin "$file" < "$staged_file" > "$formatted_file" 2> "$fmt_err"; then
+        blocked_fatal="$blocked_fatal\n  $file (could not format: $(head -n 1 "$fmt_err"))"
+        continue
+    fi
+
+    cmp -s "$staged_file" "$formatted_file" && continue
+
+    # Needs formatting. A1: refuse if working tree differs from the index.
+    if [ -L "$file" ] || [ ! -f "$file" ] || ! git diff --quiet --no-ext-diff -- "$file"; then
+        blocked_partial="$blocked_partial\n  $file (needs formatting but has unstaged changes)"
+        continue
+    fi
+
+    new_hash=$(git hash-object -w --path="$file" "$formatted_file") || {
+        blocked_fatal="$blocked_fatal\n  $file (hash-object failed)"
+        continue
+    }
+    printf '%s %s\t%s\0' "$mode" "$new_hash" "$file" | git update-index -z --index-info || {
+        blocked_fatal="$blocked_fatal\n  $file (update-index failed)"
+        continue
+    }
+    # Working tree == old staged blob here, so overwriting it is safe.
+    cat "$formatted_file" > "$file"
+    formatted_count=$((formatted_count + 1))
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.md')
+
+blocked_exit=0
+if [ -n "$blocked_partial" ]; then
+    printf 'pre-commit: refusing to format staged files with unstaged changes:%b\n' "$blocked_partial" >&2
+    printf 'pre-commit: stage the whole file (git add <file>) or run: mise exec -- dprint fmt <file>, then re-stage.\n' >&2
+    blocked_exit=1
+fi
+if [ -n "$blocked_fatal" ]; then
+    printf 'pre-commit: refusing to commit unprocessable staged files:%b\n' "$blocked_fatal" >&2
+    printf 'pre-commit: fix the file(s) above, or bypass deliberately with: git commit --no-verify\n' >&2
+    blocked_exit=1
+fi
+[ "$blocked_exit" -eq 0 ] || exit 1
+
+if [ "$formatted_count" -gt 0 ]; then
+    printf 'pre-commit: formatted %s staged Markdown file(s) into the index.\n' "$formatted_count" >&2
+fi
+exit 0

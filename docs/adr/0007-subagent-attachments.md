@@ -2,6 +2,8 @@
 
 Status: accepted Date: 2026-12-21 (PR #14)
 
+Provenance: not recorded
+
 ## Context
 
 Read-only subagent definitions (`advisor`, `reviewer`, `architect`) have no `bash`, so they cannot produce context such as a git diff themselves, and callers reliably forgot to paste it. Probing the real permission stack (PermissionManager + PermissionResolver + LocalPermissionsService) measured three load-bearing facts: the bare `read` surface allows `.env` (only the directional `path_read` surface denies it); a lexical `/tmp/*` allow passes a symlink to `auth.json`, so the check must run on the realpath; and the project scope's `external_directory` catch-all shadowed the global `/tmp/*` allow under last-match-wins composition.

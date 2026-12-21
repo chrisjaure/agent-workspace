@@ -9,6 +9,7 @@
 #                                    -> full: version-sync check, tsc, all tests/*.test.ts
 #   pi/extensions/<name>.ts or pi/extensions/<name>/...
 #                                    -> tsc + tests/<name>.test.ts (if it exists)
+#   .pi/extensions/<name>.ts         -> tsc + tests/<name>.test.ts (project-local)
 #   tests/<name>.test.ts             -> tsc + that test file
 #
 # Naming convention: extension <name> is tested by tests/<name>.test.ts.
@@ -42,6 +43,10 @@ for file in $changed; do
 	case "$file" in
 	pi/package.json | pi/package-lock.json | pi/tsconfig.json | mise.toml)
 		full=1
+		;;
+	.pi/extensions/*.ts)
+		rest=${file#.pi/extensions/}
+		add_name "${rest%.ts}"
 		;;
 	pi/extensions/*)
 		rest=${file#pi/extensions/}

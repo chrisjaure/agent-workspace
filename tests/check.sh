@@ -14,7 +14,10 @@ fi
 # TS lib); it is covered by tests/agent-launcher.test.ts via
 # tests/extension-check.sh instead of shellcheck.
 shellcheck \
+    .githooks/pre-commit \
+    .githooks/prepare-commit-msg \
     agent-workspace \
+    scripts/pi-session-provenance \
     bin/bench \
     bin/bench-commands/diff \
     bin/bench-commands/doctor \
@@ -26,6 +29,8 @@ shellcheck \
     zellij/scripts/pick-cwd.sh
 
 sh tests/portability.sh
+sh tests/commit-provenance.sh
+sh tests/precommit-hook.sh
 
 sh tests/docs-check.sh
 

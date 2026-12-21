@@ -2,6 +2,8 @@
 
 Status: accepted Date: 2026-12-21 (PR #14)
 
+Provenance: not recorded
+
 ## Context
 
 `pi-advisor-flow` (0.19.0) exposed a ~40-key configuration surface that is global-only: project `advisor.json` files are not applied, so effective behavior was governed by defaults nobody chose. Measured usage over 2026-11-23 to 2026-12-21 (110 calls in 45 sessions) showed the used path is a voluntary draft+question consultation; `followUpTo` was used once, `force` never, tracked-file handoff twice (both refused by default consent), and the gates were default-on but masked by the persisted `simpleMode: true` override. Median advisor spend was 7,278 tokens per call. A subagent mechanism already existed ([ADR-0002](0002-subagent-transport-job-engine.md)).

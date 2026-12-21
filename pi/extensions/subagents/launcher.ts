@@ -560,6 +560,17 @@ export async function ensureSubagent(
 			AGENT_TOKEN: agentToken,
 			AGENT_MAX_TURNS: compiled.definition.maxTurns || "0",
 		};
+		// The pane discovers its receiver (and tools) from the agent dir, so
+		// point it at this workspace's pi/ rather than inheriting whatever
+		// agent dir the launching shell/zellij session exported, which may
+		// belong to a different checkout and would serve a foreign receiver.
+		// Only when the workspace pi/ carries credentials: without auth.json
+		// there the pane has no provider keys and cannot run at all, so it
+		// keeps the inherited agent dir as the lesser evil.
+		const workspacePiDir = path.join(workspaceRoot, "pi");
+		if (existsSync(path.join(workspacePiDir, "auth.json"))) {
+			paneEnv.PI_CODING_AGENT_DIR = workspacePiDir;
+		}
 		const paneId = await surface.openStacked(paneLabel, process.cwd(), paneEnv, compiled.argv);
 
 		// Persist the pane id before the readiness wait: if this

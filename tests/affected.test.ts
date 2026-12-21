@@ -13,7 +13,7 @@ import {
 	listTestFiles,
 	resolveSpecifier,
 	select,
-} from "../pi/scripts/affected.mjs";
+} from "../pi/scripts/affected.ts";
 
 const dirs: Array<string> = [];
 after(() => {

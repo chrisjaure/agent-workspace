@@ -44,7 +44,7 @@ elif [ -n "$changed" ]; then
 	fi
 	# Word splitting of $changed is intentional: paths contain no spaces.
 	# shellcheck disable=SC2086
-	selection=$(node pi/scripts/affected.mjs $changed)
+	selection=$(node pi/scripts/affected.ts $changed)
 	case "$selection" in
 	FULL) full=1 ;;
 	*) test_files=$selection ;;

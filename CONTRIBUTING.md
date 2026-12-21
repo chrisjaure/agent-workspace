@@ -60,7 +60,7 @@ CI runs the same full gate (`mise run check:full`) on pull requests and pushes t
 sh tests/extension-check.sh
 ```
 
-Extension `<name>` is tested by `tests/<name>.test.ts`. Selection is derived from the import graph ([`pi/scripts/affected.mjs`](pi/scripts/affected.mjs)): a changed source file runs every `tests/*.test.ts` that imports it, directly or transitively. Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, `mise.toml`, or the selector run full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`. The selector prints `FULL` when it cannot answer safely (for example an unresolved import or a changed fixture under `tests/`), so unknown inputs escalate instead of silently skipping. `sh tests/extension-check.sh --all` forces full mode even when nothing changed.
+Extension `<name>` is tested by `tests/<name>.test.ts`. Selection is derived from the import graph ([`pi/scripts/affected.ts`](pi/scripts/affected.ts)): a changed source file runs every `tests/*.test.ts` that imports it, directly or transitively. Changes to `pi/package.json`, `pi/package-lock.json`, `pi/tsconfig.json`, `mise.toml`, or the selector run full mode instead, including the Pi version-sync check between `mise.toml` and `pi/package.json`. The selector prints `FULL` when it cannot answer safely (for example an unresolved import or a changed fixture under `tests/`), so unknown inputs escalate instead of silently skipping. `sh tests/extension-check.sh --all` forces full mode even when nothing changed.
 
 ## Pull request descriptions
 

@@ -60,6 +60,7 @@ Entry condition: the agent is the interface. Nothing below requires typing a com
 - **Need framing:** get an independent look or a parallel helper.
 - **Action framing:** ask for a second opinion or a helper without derailing this conversation.
 - **Checkpoint (draft):** delegate a bounded review or research task, read the reply, and ask a follow-up in the same context.
+- **Open split (from the repo sample):** "second opinion" (a consultation that does not take over the work) may be a separate, earlier layer than "second context" (a helper with its own tools and space). The advisor existed long before subagents in this repo. See the sample ladder below.
 
 ### T5: Using a helper to shaping helpers
 
@@ -68,6 +69,44 @@ Entry condition: the agent is the interface. Nothing below requires typing a com
 - **Need framing:** make the helper fit my work.
 - **Action framing:** shape what the helper can do, or save a routine you repeat.
 - **Checkpoint (draft):** change a definition's tools or instructions, run it, and compare with the previous run.
+
+## Layers not built yet
+
+The ladder above stops at shaping helpers, but the workspace keeps growing. These are candidate layers, recorded with what must exist before they can be taught. Status and prerequisites come from repository documents and history, not from use with a learner.
+
+| Layer             | What it would let a learner do              | What must exist first                                         | Who it seems to be for                      | Status                                                                           |
+| ----------------- | ------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------- |
+| Workflows         | Have recurring work happen without them     | A workflow engine, a credential route, safe outputs, a target | The maintainer; maybe the top of any ladder | Research only ([gh aw research](../research/gh-aw-research.md), TODO `66a9f309`) |
+| Effort control    | Bound what a delegated agent spends         | Spend measurement and a soft wrap-up before the hard stop     | Anyone who delegates                        | TODO `996319e6`                                                                  |
+| Parallel helpers  | Run several bounded jobs at once            | Orchestration and per-instance visibility                     | Advanced                                    | Partial: subagents exist, no teaching story                                      |
+| Knowledge surface | Read and shape knowledge without a terminal | The surface itself                                            | The stretch persona's bridge, not a rung    | Research ([knowledge surface](knowledge-surface.md), TODO 5)                     |
+
+Workflows are the clearest "doesn't exist yet" layer: the concept is understood, there is a research note, and the blocker is credentials rather than the idea. It also looks maintainer-shaped: its first use would be dependency bumps, not a knowledge worker's daily work. That is a test case for whether every layer needs to be stretch-persona reachable (an open decision below).
+
+The knowledge surface is listed for contrast: it is a **bridge** for the persona (it removes the terminal gate), not a layer **above** their current ability. Not every future thing is a rung.
+
+## Sample ladder: this repo's evolution
+
+Provenance: `git log` of this repository (over 120 commits, 2026-11-23 to 2026-12-21), from commit subjects and bodies. Basis: observed in the repository history. It is one CLI-fluent maintainer's path, not a stretch-persona learner's, so it is evidence about capability order and felt limits, not about teaching order.
+
+| Phase           | Dates            | What appeared                                                        | What it shows                                                                                              |
+| --------------- | ---------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Base workspace  | Nov 23           | Launcher, Zellij layout, Pi settings, permissions, advisor package   | The starting bundle was not minimal: several later layers were present as packages before being understood |
+| Surface tuning  | Nov 24-25        | Editor command, theme guide, diff workflow, skills, bench commands   | Small customizations cluster around the surface actually used                                              |
+| Second opinion  | Nov 26           | Advisor defaults and fallback                                        | A light consultation mechanism was tuned weeks before delegation existed                                   |
+| Project hygiene | Nov 27 to Dec 13 | Demos, TODO, portability, Git tools, visualization, research notes   | The workspace turns on itself: documenting and testing its own slopes                                      |
+| Continuity      | Dec 16-19        | Memory compaction, cross-session search, context extension           | Managing context is a layer before delegating it                                                           |
+| Delegation      | Dec 19-21        | Agent primitive (slices 1-6), definitions, tests, A2A, request_input | The advanced layer needed a month of prior layers plus several days of slices                              |
+| Automation      | Not built        | Workflows (gh aw)                                                    | Still research; blocked on a credential route                                                              |
+
+Observations, as hypotheses for the ladder:
+
+- **A need can be met before its full mechanism exists.** The advisor gave a second opinion long before subagents gave a second context (the advisor package was in the first commit; the agent primitive landed 2026-12-19). The current T4 may deserve to split into "second opinion" and "second context".
+- **A capability without its ecosystem is useless.** `codemode isn't useful without more tools` (2026-11-29) was followed by a web search MCP (2026-12-04). A layer needs the tools and credentials that make it useful before it is taught.
+- **Permissions are felt continuously, not learned once.** Small permission fixes run through November, and a deliberate tightening with an irreversible-operation deny list arrived 2026-12-18 after real use. Treat permissions as recurring friction, not one lesson.
+- **Advanced layers are built in slices, then simplified.** The agent primitive shipped slices 1-6, and the next day removed the persona concept and manual launching. Teach the simplified model, not the construction history.
+- **Effort control arrives with delegation.** A temporary 40-turn cap was added the day after the primitive; the real budget design is still open. It belongs inside the delegation layer.
+- **Most of this sample is above the stretch persona's entry point.** The history records where the concepts end up; it does not show what a newcomer should see first. Use it to define the top of a ladder and its prerequisites, not the entry.
 
 ## What the three framings do (tentative)
 
@@ -105,3 +144,4 @@ This is a sketch: the actual surface changes depend on how the gate is implement
 - **Gate style:** hard capability gate with an on-demand override, or soft introduction only.
 - **Visible simplification:** which of layout, commands, language, tools, skills, and docs change per level.
 - **Artifact:** whether the ladder is a written document the agent follows (current lean) or purely agent behavior.
+- **Ceiling:** whether every layer must be reachable by the stretch persona, or the ladder branches at some point (workflows already looks maintainer-only).

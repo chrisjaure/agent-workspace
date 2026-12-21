@@ -37,6 +37,7 @@ export interface HostSession {
 
 export type JobOutcome =
 	| { kind: "completed"; reply: string }
+	| { kind: "input_required"; question: string }
 	| { kind: "cancelled" }
 	| { kind: "timeout"; stage: "queue" | "run" }
 	| { kind: "budget_exceeded"; turns: number }
@@ -75,6 +76,8 @@ interface InternalJob {
 	dispatched: boolean;
 	snapshotIndex: number;
 	turns: number;
+	/** Question recorded via request_input during this job, if any. */
+	inputRequest: string | null;
 	budgetExceeded: boolean;
 	aborting: boolean;
 	abortReason: AbortReason | null;
@@ -128,6 +131,7 @@ export class HostSessionJobEngine {
 			dispatched: false,
 			snapshotIndex: 0,
 			turns: 0,
+			inputRequest: null,
 			budgetExceeded: false,
 			aborting: false,
 			abortReason: null,
@@ -184,6 +188,19 @@ export class HostSessionJobEngine {
 		return false;
 	}
 
+	/**
+	 * Record a subagent's request for caller input (via its request_input
+	 * tool) against the active job. First call wins for the job. Returns
+	 * false when no job is running (no caller is waiting to be asked).
+	 */
+	requestInput(question: string): { recorded: boolean; alreadyPending: boolean } {
+		const job = this.active;
+		if (!job) return { recorded: false, alreadyPending: false };
+		if (job.inputRequest !== null) return { recorded: false, alreadyPending: true };
+		job.inputRequest = question;
+		return { recorded: true, alreadyPending: false };
+	}
+
 	handleTurnEnd(): void {
 		if (!this.active) return;
 		this.active.turns++;
@@ -191,6 +208,10 @@ export class HostSessionJobEngine {
 			this.active.budgetExceeded = true;
 			this.requestAbort(this.active, "budget");
 		}
+		// No host abort for a pending question: request_input's tool result
+		// instructs the model to end its turn, and the settle path maps a
+		// recorded question to input_required. Aborting here would render
+		// every pause as a generic "Operation aborted" in the pane.
 	}
 
 	handleAgentSettled(): void {
@@ -263,6 +284,14 @@ export class HostSessionJobEngine {
 				this.finish(job, { kind: "timeout", stage: "run" });
 			} else if (job.abortReason === "cancelled") {
 				this.finish(job, { kind: "cancelled" });
+			} else if (job.inputRequest !== null) {
+				// Cancelled/timeout above outrank a pending question, but a
+				// recorded question outranks budget: budget may trip on the
+				// very turn that asked (max_turns: 1 asks always would),
+				// and the caller must still receive the question. A
+				// normally settled turn with a recorded question is
+				// input_required, never a reply.
+				this.finish(job, { kind: "input_required", question: job.inputRequest ?? "" });
 			} else if (job.budgetExceeded) {
 				this.finish(job, { kind: "budget_exceeded", turns: job.turns });
 			} else {

@@ -82,6 +82,8 @@ function messageText(message: Message): string {
 export class HostSessionExecutor implements AgentExecutor {
 	private readonly engine: HostSessionJobEngine;
 	private readonly opts: HostSessionExecutorOptions;
+	/** Paused (input-required) tasks: taskId -> contextId, for cancel. */
+	private readonly pausedTaskContexts = new Map<string, string>();
 
 	constructor(engine: HostSessionJobEngine, opts: HostSessionExecutorOptions = {}) {
 		this.engine = engine;
@@ -90,22 +92,41 @@ export class HostSessionExecutor implements AgentExecutor {
 
 	async execute(requestContext: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
 		const { taskId, contextId } = requestContext;
-		// First event must be a task (or message) event: publish the working
-		// task before anything else, including for follow-up turns.
-		eventBus.publish(
-			AgentEvent.task({
-				id: taskId,
-				contextId,
-				status: {
-					state: TaskState.TASK_STATE_WORKING,
-					message: undefined,
-					timestamp: new Date().toISOString(),
-				},
-				artifacts: [],
-				history: [],
-				metadata: {},
-			}),
-		);
+		if (requestContext.task) {
+			this.pausedTaskContexts.delete(taskId);
+			// Resuming an interrupted (e.g. input-required) task: the SDK
+			// persisted it, history included. Announce working via a status
+			// update only; a fresh task event would reset stored history.
+			eventBus.publish(
+				AgentEvent.statusUpdate({
+					taskId,
+					contextId,
+					status: {
+						state: TaskState.TASK_STATE_WORKING,
+						message: undefined,
+						timestamp: new Date().toISOString(),
+					},
+					metadata: {},
+				}),
+			);
+		} else {
+			// First event must be a task (or message) event: publish the working
+			// task before anything else, including for follow-up turns.
+			eventBus.publish(
+				AgentEvent.task({
+					id: taskId,
+					contextId,
+					status: {
+						state: TaskState.TASK_STATE_WORKING,
+						message: undefined,
+						timestamp: new Date().toISOString(),
+					},
+					artifacts: [],
+					history: [],
+					metadata: {},
+				}),
+			);
+		}
 		const text = messageText(requestContext.userMessage);
 		if (!text) {
 			this.publishFailure(eventBus, taskId, contextId, {
@@ -145,13 +166,35 @@ export class HostSessionExecutor implements AgentExecutor {
 		this.publishOutcome(eventBus, taskId, contextId, outcome);
 	}
 
-	async cancelTask(taskId: string, _eventBus: ExecutionEventBus): Promise<void> {
-		// The in-flight execute() publishes the terminal canceled status
-		// once the engine outcome resolves (immediately for queued jobs,
-		// after the aborted turn settles for running ones). Unknown or
-		// already-settled tasks are a no-op here; the SDK handler rejects
-		// cancels for terminal tasks before they reach the executor.
-		this.engine.cancel(taskId);
+	async cancelTask(taskId: string, eventBus: ExecutionEventBus): Promise<void> {
+		// A live job publishes its own terminal canceled status via the
+		// in-flight execute() once the engine outcome resolves
+		// (immediately for queued jobs, after the aborted turn settles
+		// for running ones).
+		if (this.engine.cancel(taskId)) return;
+		// No live job: the task is paused in input-required (its execute()
+		// already returned, but the SDK keeps its bus alive). Publish the
+		// terminal canceled status here or the cancel RPC hangs waiting
+		// for an event that never comes. The SDK handler rejects cancels
+		// for unknown/terminal tasks before they reach the executor.
+		const contextId = this.pausedTaskContexts.get(taskId);
+		if (contextId === undefined) return;
+		this.pausedTaskContexts.delete(taskId);
+		eventBus.publish(
+			AgentEvent.statusUpdate({
+				taskId,
+				contextId,
+				status: {
+					state: TaskState.TASK_STATE_CANCELED,
+					message: agentMessage(taskId, contextId, [
+						textPart("cancelled while waiting for caller input"),
+						dataPart({ errorKind: "cancelled" }),
+					]),
+					timestamp: new Date().toISOString(),
+				},
+				metadata: {},
+			}),
+		);
 	}
 
 	private publishOutcome(
@@ -186,6 +229,27 @@ export class HostSessionExecutor implements AgentExecutor {
 						status: {
 							state: TaskState.TASK_STATE_COMPLETED,
 							message: undefined,
+							timestamp: new Date().toISOString(),
+						},
+						metadata: {},
+					}),
+				);
+				return;
+			case "input_required":
+				this.pausedTaskContexts.set(taskId, contextId);
+				// Interrupted, not terminal: the question rides the status
+				// message (text plus a kind data part, one canonical source),
+				// and the caller resumes this same task by answering.
+				eventBus.publish(
+					AgentEvent.statusUpdate({
+						taskId,
+						contextId,
+						status: {
+							state: TaskState.TASK_STATE_INPUT_REQUIRED,
+							message: agentMessage(taskId, contextId, [
+								textPart(outcome.question),
+								dataPart({ kind: "input_required" }),
+							]),
 							timestamp: new Date().toISOString(),
 						},
 						metadata: {},

@@ -25,7 +25,7 @@ import {
 
 const TOKEN = "sekret-token-xyz";
 
-type StubMode = "ok" | "hang" | "budget" | "timeout" | "empty" | "cancelled";
+type StubMode = "ok" | "hang" | "budget" | "timeout" | "empty" | "cancelled" | "ask" | "askbare";
 
 function textPart(value: string): Part {
 	return {
@@ -64,6 +64,7 @@ class StubExecutor implements AgentExecutor {
 	started: Array<{ id: string; text: string; contextId: string }> = [];
 	cancelSeen: string[] = [];
 	terminalPublished: string[] = [];
+	asked: Set<string> = new Set();
 	private hangResolvers = new Map<string, () => void>();
 
 	private publishFailure(
@@ -140,6 +141,41 @@ class StubExecutor implements AgentExecutor {
 					errorKind: "cancelled",
 				});
 				return;
+			case "askbare":
+				eventBus.publish(
+					AgentEvent.statusUpdate({
+						taskId,
+						contextId,
+						status: {
+							state: TaskState.TASK_STATE_INPUT_REQUIRED,
+							message: agentMessage(taskId, contextId, [dataPart({ other: 1 })]),
+							timestamp: new Date().toISOString(),
+						},
+						metadata: {},
+					}),
+				);
+				return;
+			case "ask":
+				if (!this.asked.has(taskId)) {
+					this.asked.add(taskId);
+					eventBus.publish(
+						AgentEvent.statusUpdate({
+							taskId,
+							contextId,
+							status: {
+								state: TaskState.TASK_STATE_INPUT_REQUIRED,
+								message: agentMessage(taskId, contextId, [
+									textPart("Which color should I use?"),
+									dataPart({ kind: "input_required" }),
+								]),
+								timestamp: new Date().toISOString(),
+							},
+							metadata: {},
+						}),
+					);
+					return;
+				}
+				// Resumed task: fall through to the completed default.
 			default:
 				this.terminalPublished.push(taskId);
 				eventBus.publish(
@@ -319,6 +355,29 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		assert.equal(stubExecutor.started.at(-1)?.contextId, "ctx-fixed-1");
 	});
 
+	test("input_required reply carries question/contextId/taskId; answering resumes the same task", async () => {
+		stubExecutor.mode = "ask";
+		resetEnsure();
+		const res = await tool.execute("t-ask", { name: "tester", task: "paint it", contextId: "ctx-tool-ask" });
+		const out = JSON.parse(res.content[0].text) as Record<string, unknown>;
+		assert.equal(out.status, "input_required");
+		assert.equal(out.question, "Which color should I use?");
+		assert.equal(out.contextId, "ctx-tool-ask");
+		assert.equal(typeof out.taskId, "string");
+		assert.ok(!("error" in out), "input_required is a result, not an error");
+		assert.ok(!JSON.stringify(res.details).includes(TOKEN));
+		const answered = await tool.execute("t-ans", {
+			name: "tester",
+			task: "blue",
+			contextId: out.contextId,
+			taskId: out.taskId,
+		});
+		const done = JSON.parse(answered.content[0].text) as Record<string, unknown>;
+		assert.equal(done.status, "completed");
+		assert.equal(done.reply, "stub reply");
+		assert.equal(done.taskId, out.taskId);
+	});
+
 	test("permanent launcher failure returns launcher_error (not retryable) before any task starts", async () => {
 		stubExecutor.mode = "ok";
 		resetEnsure();
@@ -440,7 +499,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			const file = path.join(dir, "ctx.patch");
 			writeFileSync(file, "secret diff body");
 			const refs = attachmentRefs([file]);
-			const out = await delegateViaA2a(infoFor(), "review", "ctx-1", undefined, refs);
+			const out = await delegateViaA2a(infoFor(), "review", "ctx-1", undefined, { attachments: refs });
 			assert.equal(out.reply, "stub reply");
 			const urlPart = stubExecutor.lastParts.find((p) => p.content?.$case === "url");
 			assert.ok(urlPart, "a url part reached the executor");
@@ -461,9 +520,31 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	test("round trip returns reply and server contextId", async () => {
 		stubExecutor.mode = "ok";
 		const out = await delegateViaA2a(infoFor(), "ping", "ctx-1");
-		assert.equal(out.reply, "stub reply");
+		assert.equal(out.status, "completed");
+		if (out.status === "completed") assert.equal(out.reply, "stub reply");
 		assert.equal(out.contextId, "ctx-1");
+		assert.ok(out.taskId.length > 0);
 		assert.equal(stubExecutor.started.at(-1)?.text, "ping");
+	});
+
+	test("input-required returns the question (not an error); answering by taskId resumes the same task", async () => {
+		stubExecutor.mode = "ask";
+		const first = await delegateViaA2a(infoFor(), "paint it", "ctx-ask");
+		assert.equal(first.status, "input_required");
+		if (first.status !== "input_required") return;
+		assert.equal(first.question, "Which color should I use?");
+		assert.equal(first.contextId, "ctx-ask");
+		const resumed = await delegateViaA2a(infoFor(), "blue", "ctx-ask", undefined, { resumeTaskId: first.taskId });
+		assert.equal(resumed.status, "completed");
+		assert.equal(resumed.taskId, first.taskId, "same A2A task resumed");
+		assert.equal(stubExecutor.started.at(-1)?.id, first.taskId);
+		assert.equal(stubExecutor.started.at(-1)?.text, "blue");
+	});
+
+	test("input-required without a question is malformed_response", async () => {
+		stubExecutor.mode = "askbare";
+		const err = await errorKindOf(delegateViaA2a(infoFor(), "x", "ctx-bare"));
+		assert.equal(err.kind, "malformed_response");
 	});
 
 	test("wrong token returns unauthorized and no task starts", async () => {

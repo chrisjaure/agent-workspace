@@ -411,8 +411,7 @@ export async function ensureSubagent(
 	// Read once: parse, hash, and compile all see the same bytes.
 	const definitionText = readFileSync(definitionPath, "utf8");
 	const sessionId = `agent-${name}-${contextId}`;
-	const receiverPath = path.join(workspaceRoot, "pi", "extensions", "subagents", "agent-receiver.ts");
-	const compiled = compileDefinition({ agentName: name, text: definitionText, workspaceRoot, sessionId, receiverPath });
+	const compiled = compileDefinition({ agentName: name, text: definitionText, workspaceRoot, sessionId });
 	const defHash = compiled.hash;
 
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);

@@ -58,4 +58,17 @@ case "$out" in
 *) fail "roll-up missing third session id: $out" ;;
 esac
 
+# Env-injected config activates the hooks with no persistent setting:
+# GIT_CONFIG_* outranks local file config for that process only.
+git config --unset core.hooksPath
+echo five >>file.txt
+git add file.txt
+PI_SESSION_ID=44444444-4444-4444-4444-444444444444 \
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$repo_root/.githooks" \
+    git commit -q -m "env activated"
+git log -1 --format=%B | grep -q '^Pi-Session: 44444444-4444-4444-4444-444444444444$' \
+    || fail "env-config commit missing Pi-Session trailer"
+[ -z "$(git config --get core.hooksPath || true)" ] \
+    || fail "env activation leaked into persistent git config"
+
 printf 'ok: commit provenance\n'

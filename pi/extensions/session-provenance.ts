@@ -1,6 +1,9 @@
-// Activate versioned git hooks (.githooks/) for the session's repo, so
-// commits made from pi sessions carry provenance without manual setup.
-// Only fills an unset core.hooksPath; an existing setting is left alone.
+// Activate versioned git hooks (.githooks/) for the session's repo by
+// injecting core.hooksPath through the GIT_CONFIG_* environment, so
+// commits made from this pi session's bash tools use them. Nothing is
+// written to git config files: the setting lives only in this process's
+// environment (verified: env config outranks local file config).
+// Existing GIT_CONFIG_COUNT entries are preserved by appending.
 // Failures are silent: activation is a convenience, never a session blocker.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -17,17 +20,13 @@ export default function sessionProvenanceExtension(pi: ExtensionAPI) {
 			const { stdout } = await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd });
 			const top = stdout.trim();
 			if (!top || !existsSync(path.join(top, ".githooks", "prepare-commit-msg"))) return;
-			let current = "";
-			try {
-				const { stdout } = await execFileAsync("git", ["config", "--get", "core.hooksPath"], { cwd: top });
-				current = stdout;
-			} catch {
-				// Unset key: git config --get exits 1. That is the case we fill.
-			}
-			if (current.trim()) return;
-			await execFileAsync("git", ["config", "core.hooksPath", path.join(top, ".githooks")], { cwd: top });
+			const parsed = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+			const index = Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+			process.env[`GIT_CONFIG_KEY_${index}`] = "core.hooksPath";
+			process.env[`GIT_CONFIG_VALUE_${index}`] = path.join(top, ".githooks");
+			process.env.GIT_CONFIG_COUNT = String(index + 1);
 		} catch {
-			// Not a git repo, no git binary, or already configured: stay silent.
+			// Not a git repo or no git binary: stay silent.
 		}
 	});
 }

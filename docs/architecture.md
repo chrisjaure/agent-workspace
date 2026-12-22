@@ -2,6 +2,18 @@
 
 This workspace combines a pinned CLI toolchain, Pi agent configuration, workspace commands, and a Zellij session layout. `./agent-workspace` connects them so the tools and configuration are available from both the workspace home and project tabs.
 
+## Design principles
+
+The [malleable software principles](https://malleable.systems/mission/) bind changes to this workspace; the contracts below must satisfy them. They are numbered for citation: a direction review cites the principle number whenever a verdict engages one. Everyday operational consequences live in [`AGENTS.md`](../AGENTS.md#architectural-principles), which is always loaded for root sessions.
+
+1. Software must be as easy to change as it is to use it.
+2. All layers, from the user interface through functionality to the data within, must support arbitrary recombination and reuse in new environments.
+3. Tools should strive to be easy to begin working with but still have lots of open-ended potential.
+4. People of all experience levels must be able to retain ownership and control.
+5. Recombined workflows and experiences must be freely sharable with others
+6. Modifying a system should happen in the context of use, rather than through some separate development toolchain and skill set.
+7. Computing should be a thoughtfully crafted, fun, and empowering experience.
+
 ## Components
 
 - **Workspace launcher and toolchain**: `agent-workspace` resolves the workspace root and a tool provider. `WORKSPACE_PROVIDER=mise` (the default) activates the pinned environment with `mise exec`; `WORKSPACE_PROVIDER=path` uses commands already on `PATH`. There is no silent fallback: an unavailable mise or a missing required tool exits 127 naming the problem (an invalid provider exits 2). The launcher exports the workspace environment used by Pi, Zellij, and the workspace commands. For setting up PATH tools and diagnosing resolution, see the [tool resolution guide](guides/tool-resolution.md).

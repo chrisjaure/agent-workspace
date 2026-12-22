@@ -1,16 +1,6 @@
 # Architectural principles
 
-Consider the [malleable software principles](https://malleable.systems/mission/) when making changes:
-
-1. Software must be as easy to change as it is to use it.
-2. All layers, from the user interface through functionality to the data within, must support arbitrary recombination and reuse in new environments.
-3. Tools should strive to be easy to begin working with but still have lots of open-ended potential.
-4. People of all experience levels must be able to retain ownership and control.
-5. Recombined workflows and experiences must be freely sharable with others
-6. Modifying a system should happen in the context of use, rather than through some separate development toolchain and skill set.
-7. Computing should be a thoughtfully crafted, fun, and empowering experience.
-
-Workspace-specific consequences:
+The seven malleable software principles are canonical in [`docs/architecture.md`](./docs/architecture.md#design-principles), numbered for citation in direction reviews. Their workspace-specific consequences below stay always loaded here, because they govern everyday changes by root agents:
 
 - Prefer composable primitives over fixed, single-use components. If two entry points need the same behavior (root resolution, surface creation, selection, command metadata), extract a shared primitive with a narrow, documented contract instead of duplicating it. Put sourced libraries in `bin/lib/`. `bin/` is prepended to `PATH` in every workspace session (`workspace_export_env`), so it is only for commands meant to be invoked by bare name (`bench`, `workspace-open`); path-invoked repo-maintenance scripts go in `scripts/`, never `bin/`. Migrate existing consumers in the same change.
 - Keep tool-specific integrations explicit and localized; add dependencies only when the workflow needs them. Prefer standard interfaces and user configuration (for example, use `$EDITOR` rather than hard-coding an editor).

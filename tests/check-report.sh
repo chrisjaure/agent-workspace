@@ -19,6 +19,7 @@ elapsed=$(($(date +%s) - start))
 
 if [ "$status" -eq 0 ]; then
 	printf 'check ok: %s (%ss)\n' "$*" "$elapsed"
+	grep '^comment-check:' "$log" || true
 	exit 0
 fi
 
@@ -28,7 +29,7 @@ printf 'check FAILED: %s (%ss)\n' "$*" "$elapsed"
 printf 'full log: %s\n' "$log"
 
 # Node test failures and shellcheck findings, with a few lines of context.
-excerpt=$(awk '/✖|^FAIL:|^[^ ]+:[0-9]+:[0-9]+: /{show = 6} show > 0 {print; show--}' "$log" | head -n 80)
+excerpt=$(awk '/✖|^FAIL:|^comment-check:|^[^ ]+:[0-9]+:[0-9]+: /{show = 6} show > 0 {print; show--}' "$log" | head -n 80)
 if [ -n "$excerpt" ]; then
 	printf '%s\n' "$excerpt"
 else

@@ -87,6 +87,9 @@ node_modules/.bin/tsrs --noEmit -p tests/tsconfig.json
 printf 'extension-check: linting all TypeScript\n'
 ./node_modules/.bin/oxlint pi/extensions "$repo_root/tests" scripts .pi/extensions oxlint.config.ts
 
+printf 'extension-check: reporting comment ratios (warnings only)\n'
+node scripts/comment-check.ts
+
 if [ "$full" -eq 1 ]; then
 	for t in tests/*.test.ts; do
 		[ -e "$t" ] || continue

@@ -22,6 +22,12 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 - Run `mise exec -- shellcheck <script>` on shell scripts you change, and resolve findings or document intentional suppressions.
 - When the user asks to export or share a session for readers (especially to capture intent or rationale), suggest and use `scripts/session-clean` rather than a raw export; it strips system/tool noise, collapses tool-call runs to summaries, and blocks credential-shaped content.
 
+# Code comments
+
+- New files start with a comment saying what the file is for and what lives elsewhere; exported functions and types carry a one-line doc comment stating what they do or guarantee. Keep both to what code cannot say: intent, invariants, and decided trade-offs.
+- Inline comments explain a non-obvious why (cost, race, rule being followed), never what the next line does. If a comment restates the code, delete it or rename/restructure the code until it is unnecessary.
+- Keep functions short and single-purpose (a function much past about 40 lines needs a reason); prefer a named helper over a narrating comment block.
+
 # Clone-specific instructions
 
 - If `AGENTS.local.md` exists in the repository root, read it before acting and treat it as a supplement to this file for this clone.

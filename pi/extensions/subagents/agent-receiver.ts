@@ -410,7 +410,7 @@ function requestInputReply(text: string) {
 }
 
 // --- receiver wiring ---
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI): void {
 	registerAgentDefinitionLink(pi);
 	const port = Number(process.env.AGENT_A2A_PORT || 0);
 	if (!port) {

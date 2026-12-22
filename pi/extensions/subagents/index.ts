@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import registerAgentReceiver from "./agent-receiver.ts";
 import registerAgentTools from "./agent-tools.ts";
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI): void {
 	registerAgentTools(pi);
 	registerAgentReceiver(pi);
 }

@@ -9,6 +9,12 @@ export default defineConfig({
 			"error",
 			{ ignore: [-1, 0, 1], enforceConst: true, detectObjects: false },
 		],
+		// Exported signatures carry their contract so doc comments do
+		// not have to restate return types.
+		"typescript/explicit-module-boundary-types": [
+			"error",
+			{ allowArgumentsExplicitlyTypedAsAny: true },
+		],
 	},
 	overrides: [
 		{

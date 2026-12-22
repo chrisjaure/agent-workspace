@@ -11,7 +11,9 @@ shellcheck = "0.12.0"
 zellij = "0.46.1"
 
 # Optional formatting and terminal recording tools. Bare `mise install` skips lazy tools.
-"aqua:asciinema/asciinema" = { version = "3.2.1", lazy = true, lazy_bins = ["asciinema"] }
+"aqua:asciinema/asciinema" = { version = "3.2.1", lazy = true, lazy_bins = [
+	"asciinema",
+] }
 "aqua:asciinema/agg" = { version = "1.9.0", lazy = true, lazy_bins = ["agg"] }
 
 [tasks.setup]

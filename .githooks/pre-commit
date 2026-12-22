@@ -5,8 +5,8 @@
 # in git config). Self-scopes to the repo owning .githooks/ (see
 # prepare-commit-msg): the env pointer is process-wide, so without
 # the guard this formatting policy would leak into foreign repos.
-# Formats staged Markdown blobs and in-scope TypeScript blobs into
-# the index so the commit contains formatted content. Blocks (exit 1)
+# Formats staged Markdown and TypeScript blobs into the index so
+# the commit contains formatted content. Blocks (exit 1)
 # if a blob needs formatting but its
 # working-tree file also has unstaged changes (A1 policy), if the file
 # cannot be formatted, or if index flags could hide working-tree edits.
@@ -22,15 +22,7 @@ repo_root=$(git rev-parse --show-toplevel) || exit 127
 cd "$repo_root" || exit 127
 
 # Nothing staged for the formatter: do not require oxfmt at all.
-# TypeScript scope mirrors the lint/typecheck scope.
-ts_paths=(
-    'pi/extensions/*.ts'
-    'tests/*.ts'
-    'scripts/*.ts'
-    '.pi/extensions/*.ts'
-    'oxlint.config.ts'
-)
-[ -z "$(git diff --cached --name-only --diff-filter=ACMR -- '*.md')" ] && [ -z "$(git diff --cached --name-only --diff-filter=ACMR -- "${ts_paths[@]}")" ] && exit 0
+[ -z "$(git diff --cached --name-only --diff-filter=ACMR -- '*.md' '*.ts')" ] && exit 0
 
 # --- resolve how to invoke oxfmt: decide first, invoke check once below ---
 # Prefer the pinned devDependency; fall back to an oxfmt on PATH.
@@ -107,10 +99,7 @@ while IFS= read -r -d '' file; do
     # Working tree == old staged blob here, so overwriting it is safe.
     cat "$formatted_file" > "$file"
     formatted_count=$((formatted_count + 1))
-done < <({
-    git diff --cached --name-only --diff-filter=ACMR -z -- '*.md'
-    git diff --cached --name-only --diff-filter=ACMR -z -- "${ts_paths[@]}"
-})
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.md' '*.ts')
 
 blocked_exit=0
 if [ -n "$blocked_partial" ]; then

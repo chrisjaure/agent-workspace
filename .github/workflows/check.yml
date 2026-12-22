@@ -24,6 +24,6 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
       - name: Check formatting
-        run: ./node_modules/.bin/oxfmt --check 'pi/extensions/**/*.ts' 'tests/**/*.ts' 'scripts/**/*.ts' '.pi/extensions/**/*.ts' 'oxlint.config.ts'
+        run: ./node_modules/.bin/oxfmt --check
       - name: Full gate
         run: mise run check:full

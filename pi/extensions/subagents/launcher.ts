@@ -41,8 +41,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { sleep } from "./async.ts";
 import { compileDefinition, LauncherError } from "./definition.ts";
-import { agentStateDir, readRegistry, writeRegistry, REGISTRY_SUFFIX } from './registry.ts';
-import type { Registry } from './registry.ts';
+import {
+	agentStateDir,
+	readRegistry,
+	writeRegistry,
+	REGISTRY_SUFFIX,
+} from "./registry.ts";
+import type { Registry } from "./registry.ts";
 
 export { LauncherError } from "./definition.ts";
 export type { LauncherErrorKind } from "./definition.ts";
@@ -59,7 +64,12 @@ export interface LaunchInfo {
 }
 
 export interface Surface {
-	openStacked(name: string, cwd: string, env: Record<string, string>, argv: Array<string>): Promise<string>;
+	openStacked(
+		name: string,
+		cwd: string,
+		env: Record<string, string>,
+		argv: Array<string>,
+	): Promise<string>;
 	paneExists(id: string): Promise<boolean>;
 	closePane(id: string): Promise<void>;
 	listPanes(): Promise<Array<string>>;
@@ -115,25 +125,37 @@ function permanentError(message: string): LauncherError {
 }
 
 function abortedError(): LauncherError {
-	return new LauncherError("aborted", "delegate_agent aborted (caller cancelled)");
+	return new LauncherError(
+		"aborted",
+		"delegate_agent aborted (caller cancelled)",
+	);
 }
 
 /**
  * Resolve the workspace root: AGENT_WORKSPACE_DIR first, then cwd and
  * its ancestors. A root is a directory containing an agents/ folder.
  */
-export function resolveWorkspaceRoot(cwd: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function resolveWorkspaceRoot(
+	cwd: string = process.cwd(),
+	env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
 	const candidates: Array<string> = [];
-	if (env.AGENT_WORKSPACE_DIR) {candidates.push(env.AGENT_WORKSPACE_DIR);}
+	if (env.AGENT_WORKSPACE_DIR) {
+		candidates.push(env.AGENT_WORKSPACE_DIR);
+	}
 	let dir = path.resolve(cwd);
 	for (;;) {
 		candidates.push(dir);
 		const parent = path.dirname(dir);
-		if (parent === dir) {break;}
+		if (parent === dir) {
+			break;
+		}
 		dir = parent;
 	}
 	for (const candidate of candidates) {
-		if (existsSync(path.join(candidate, "agents"))) {return candidate;}
+		if (existsSync(path.join(candidate, "agents"))) {
+			return candidate;
+		}
 	}
 	return undefined;
 }
@@ -145,18 +167,25 @@ interface LockHandle {
 }
 
 function errorCode(error: unknown): string | undefined {
-	if (typeof error !== "object" || error === null || !("code" in error)) {return undefined;}
+	if (typeof error !== "object" || error === null || !("code" in error)) {
+		return undefined;
+	}
 	return typeof error.code === "string" ? error.code : undefined;
 }
 
 function lockOwnerDead(dir: string): boolean {
 	let pid: number;
 	try {
-		pid = Number.parseInt(readFileSync(path.join(dir, "owner"), "utf8").split(" ")[0], 10);
+		pid = Number.parseInt(
+			readFileSync(path.join(dir, "owner"), "utf8").split(" ")[0],
+			10,
+		);
 	} catch {
 		return true;
 	}
-	if (!Number.isInteger(pid) || pid <= 0) {return true;}
+	if (!Number.isInteger(pid) || pid <= 0) {
+		return true;
+	}
 	try {
 		process.kill(pid, 0);
 		return false;
@@ -172,8 +201,12 @@ function tryStaleTakeover(dir: string, staleMs: number): boolean {
 	} catch {
 		return false;
 	}
-	if (Date.now() - mtimeMs <= staleMs) {return false;}
-	if (!lockOwnerDead(dir)) {return false;}
+	if (Date.now() - mtimeMs <= staleMs) {
+		return false;
+	}
+	if (!lockOwnerDead(dir)) {
+		return false;
+	}
 	try {
 		rmSync(path.join(dir, "owner"), { force: true });
 		rmdirSync(dir);
@@ -210,7 +243,9 @@ function tryAcquireLock(dir: string): LockHandle | undefined {
 	try {
 		mkdirSync(dir);
 	} catch (error) {
-		if (errorCode(error) === "EEXIST") {return undefined;}
+		if (errorCode(error) === "EEXIST") {
+			return undefined;
+		}
 		throw error;
 	}
 	const token = `${process.pid}-${Date.now()}-${randomUUID()}`;
@@ -228,29 +263,59 @@ function tryAcquireLock(dir: string): LockHandle | undefined {
 
 async function acquireLock(
 	dir: string,
-	options: { timeoutMs: number; staleMs: number; label: string; signal?: AbortSignal },
+	options: {
+		timeoutMs: number;
+		staleMs: number;
+		label: string;
+		signal?: AbortSignal;
+	},
 ): Promise<LockHandle> {
 	const deadline = Date.now() + options.timeoutMs;
 	for (;;) {
-		if (options.signal?.aborted) {throw abortedError();}
+		if (options.signal?.aborted) {
+			throw abortedError();
+		}
 		const handle = tryAcquireLock(dir);
-		if (handle) {return handle;}
-		if (tryStaleTakeover(dir, options.staleMs)) {continue;}
+		if (handle) {
+			return handle;
+		}
+		if (tryStaleTakeover(dir, options.staleMs)) {
+			continue;
+		}
 		if (Date.now() >= deadline) {
-			throw new LauncherError("launcher_error", `launch: timed out waiting for the ${options.label} launch lock`);
+			throw new LauncherError(
+				"launcher_error",
+				`launch: timed out waiting for the ${options.label} launch lock`,
+			);
 		}
 		await sleep(LOCK_POLL_INTERVAL_MS, options.signal);
 	}
 }
 
-async function cardMatches(port: number, agentName: string, signal?: AbortSignal): Promise<boolean> {
+async function cardMatches(
+	port: number,
+	agentName: string,
+	signal?: AbortSignal,
+): Promise<boolean> {
 	try {
 		const timeoutSignal = AbortSignal.timeout(CARD_FETCH_TIMEOUT_MS);
-		const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-		const res = await fetch(`http://127.0.0.1:${port}/.well-known/agent-card.json`, { signal: combined });
-		if (!res.ok) {return false;}
+		const combined = signal
+			? AbortSignal.any([signal, timeoutSignal])
+			: timeoutSignal;
+		const res = await fetch(
+			`http://127.0.0.1:${port}/.well-known/agent-card.json`,
+			{ signal: combined },
+		);
+		if (!res.ok) {
+			return false;
+		}
 		const data: unknown = await res.json();
-		return typeof data === "object" && data !== null && "name" in data && data.name === agentName;
+		return (
+			typeof data === "object" &&
+			data !== null &&
+			"name" in data &&
+			data.name === agentName
+		);
 	} catch {
 		return false;
 	}
@@ -266,7 +331,11 @@ function portFree(port: number): Promise<boolean> {
 	});
 }
 
-async function reapIdleInstances(stateDir: string, surface: Surface, idleSeconds: number): Promise<void> {
+async function reapIdleInstances(
+	stateDir: string,
+	surface: Surface,
+	idleSeconds: number,
+): Promise<void> {
 	let entries: Array<string>;
 	try {
 		entries = readdirSync(stateDir);
@@ -274,9 +343,13 @@ async function reapIdleInstances(stateDir: string, surface: Surface, idleSeconds
 		return;
 	}
 	for (const entry of entries) {
-		if (!entry.endsWith(REGISTRY_SUFFIX) || !entry.includes("--")) {continue;}
+		if (!entry.endsWith(REGISTRY_SUFFIX) || !entry.includes("--")) {
+			continue;
+		}
 		const key = entry.slice(0, -REGISTRY_SUFFIX.length);
-		if (existsSync(path.join(stateDir, `${key}.lock.d`))) {continue;}
+		if (existsSync(path.join(stateDir, `${key}.lock.d`))) {
+			continue;
+		}
 		const file = path.join(stateDir, entry);
 		let ageMs: number;
 		try {
@@ -284,7 +357,9 @@ async function reapIdleInstances(stateDir: string, surface: Surface, idleSeconds
 		} catch {
 			continue;
 		}
-		if (ageMs <= idleSeconds * MS_PER_SECOND) {continue;}
+		if (ageMs <= idleSeconds * MS_PER_SECOND) {
+			continue;
+		}
 		const paneId = readRegistry(file).paneId;
 		if (paneId) {
 			try {
@@ -304,7 +379,9 @@ async function reapIdleInstances(stateDir: string, surface: Surface, idleSeconds
 // installed, so panes get the pinned tool versions.
 let miseProbeCache: Promise<boolean> | undefined;
 function misePrefix(env: NodeJS.ProcessEnv): Promise<Array<string>> {
-	if (env.WORKSPACE_PROVIDER === "path") {return Promise.resolve([]);}
+	if (env.WORKSPACE_PROVIDER === "path") {
+		return Promise.resolve([]);
+	}
 	miseProbeCache ??= (async () => {
 		try {
 			await execFileAsync("mise", ["--version"], { timeout: 5000 });
@@ -316,13 +393,23 @@ function misePrefix(env: NodeJS.ProcessEnv): Promise<Array<string>> {
 	return miseProbeCache.then((ok) => (ok ? ["mise", "exec", "--"] : []));
 }
 
-async function runFile(file: string, args: Array<string>, cwd?: string): Promise<string> {
+async function runFile(
+	file: string,
+	args: Array<string>,
+	cwd?: string,
+): Promise<string> {
 	try {
-		const { stdout } = await execFileAsync(file, args, { cwd, maxBuffer: EXEC_MAX_BUFFER_BYTES });
+		const { stdout } = await execFileAsync(file, args, {
+			cwd,
+			maxBuffer: EXEC_MAX_BUFFER_BYTES,
+		});
 		return typeof stdout === "string" ? stdout : String(stdout);
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
-		throw new LauncherError("launcher_error", `launch: ${path.basename(file)} ${args[0] ?? ""} failed: ${msg}`);
+		throw new LauncherError(
+			"launcher_error",
+			`launch: ${path.basename(file)} ${args[0] ?? ""} failed: ${msg}`,
+		);
 	}
 }
 
@@ -340,8 +427,25 @@ export function defaultSurface(env: NodeJS.ProcessEnv = process.env): Surface {
 			];
 			const out = surfaceBin
 				? await runFile(surfaceBin, ["open-stacked", name, cwd, ...cmd], cwd)
-				: await runFile("zellij", ["action", "new-pane", "--stacked", "--name", name, "--cwd", cwd, "--", ...cmd], cwd);
-			const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
+				: await runFile(
+						"zellij",
+						[
+							"action",
+							"new-pane",
+							"--stacked",
+							"--name",
+							name,
+							"--cwd",
+							cwd,
+							"--",
+							...cmd,
+						],
+						cwd,
+					);
+			const lines = out
+				.split("\n")
+				.map((l) => l.trim())
+				.filter(Boolean);
 			const paneId = lines.at(-1) ?? "";
 			if (!paneId.startsWith("terminal_")) {
 				throw new LauncherError(
@@ -365,14 +469,21 @@ export function defaultSurface(env: NodeJS.ProcessEnv = process.env): Surface {
 			}
 		},
 		async paneExists(id) {
-			if (!id) {return false;}
+			if (!id) {
+				return false;
+			}
 			return (await this.listPanes()).includes(id);
 		},
 		async closePane(id) {
-			if (!id) {return;}
+			if (!id) {
+				return;
+			}
 			try {
-				if (surfaceBin) {await runFile(surfaceBin, ["close", id]);}
-				else {await runFile("zellij", ["action", "close-pane", "-p", id]);}
+				if (surfaceBin) {
+					await runFile(surfaceBin, ["close", id]);
+				} else {
+					await runFile("zellij", ["action", "close-pane", "-p", id]);
+				}
 			} catch {
 				// Closing is best-effort (the pane may already be gone).
 			}
@@ -397,23 +508,33 @@ export async function ensureSubagent(
 	const lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
 	const idleReapSeconds = options.idleReapSeconds ?? DEFAULT_IDLE_REAP_SECONDS;
 
-	if (signal?.aborted) {throw abortedError();}
+	if (signal?.aborted) {
+		throw abortedError();
+	}
 	// Depth cap: launched agents run with AGENT_DEPTH=1 and must not
 	// launch others. Registration checks this too; defense in depth.
 	if (process.env.AGENT_DEPTH === "1") {
-		throw permanentError("launch: subagents cannot launch agents (depth cap 1)");
+		throw permanentError(
+			"launch: subagents cannot launch agents (depth cap 1)",
+		);
 	}
 	if (!NAME_RE.test(name)) {
 		throw permanentError(`launch: invalid agent name: ${name}`);
 	}
 	if (contextId && contextId.length > MAX_CONTEXT_ID_LENGTH) {
-		throw permanentError(`launch: --context is too long (max ${MAX_CONTEXT_ID_LENGTH} characters)`);
+		throw permanentError(
+			`launch: --context is too long (max ${MAX_CONTEXT_ID_LENGTH} characters)`,
+		);
 	}
 	if (contextId && !CONTEXT_RE.test(contextId)) {
-		throw permanentError(`launch: invalid --context ${contextId} (letters, digits, _ and - only)`);
+		throw permanentError(
+			`launch: invalid --context ${contextId} (letters, digits, _ and - only)`,
+		);
 	}
 	if (!contextId) {
-		throw permanentError("launch: --context <id> is required (every launch is context-addressed)");
+		throw permanentError(
+			"launch: --context <id> is required (every launch is context-addressed)",
+		);
 	}
 
 	const workspaceRoot = options.workspaceRoot ?? resolveWorkspaceRoot();
@@ -429,7 +550,12 @@ export async function ensureSubagent(
 	// Read once: parse, hash, and compile all see the same bytes.
 	const definitionText = readFileSync(definitionPath, "utf8");
 	const sessionId = `agent-${name}-${contextId}`;
-	const compiled = compileDefinition({ agentName: name, text: definitionText, workspaceRoot, sessionId });
+	const compiled = compileDefinition({
+		agentName: name,
+		text: definitionText,
+		workspaceRoot,
+		sessionId,
+	});
 	const defHash = compiled.hash;
 
 	// The pane discovers its receiver (and tools) from the agent dir, and
@@ -442,7 +568,10 @@ export async function ensureSubagent(
 	// falling back. Workspaces without pi/ keep the inherited agent dir.
 	const workspacePiDir = path.join(workspaceRoot, "pi");
 	const effectiveAgentDir = existsSync(workspacePiDir) ? workspacePiDir : "";
-	if (effectiveAgentDir && !existsSync(path.join(workspacePiDir, "auth.json"))) {
+	if (
+		effectiveAgentDir &&
+		!existsSync(path.join(workspacePiDir, "auth.json"))
+	) {
 		throw permanentError(
 			`launch: ${workspacePiDir} has no auth.json; subagent panes use the workspace agent dir and need credentials there (run pi /login with PI_CODING_AGENT_DIR=${workspacePiDir}, or link/copy auth.json into it)`,
 		);
@@ -450,7 +579,10 @@ export async function ensureSubagent(
 
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
-	const registryFile = path.join(stateDir, `${name}--${contextId}${REGISTRY_SUFFIX}`);
+	const registryFile = path.join(
+		stateDir,
+		`${name}--${contextId}${REGISTRY_SUFFIX}`,
+	);
 	const lockDir = path.join(stateDir, `${name}--${contextId}.lock.d`);
 	const allocLockDir = path.join(stateDir, ".alloc.lock.d");
 	const paneLabel = `${name}-${contextId}`;
@@ -461,7 +593,10 @@ export async function ensureSubagent(
 		// Lazy reap is best-effort and must not fail a launch.
 	}
 
-	const infoFromRegistry = (reg: Partial<Registry>, reused: boolean): LaunchInfo => ({
+	const infoFromRegistry = (
+		reg: Partial<Registry>,
+		reused: boolean,
+	): LaunchInfo => ({
 		name,
 		endpoint: `http://127.0.0.1:${reg.port ?? ""}`,
 		context: contextId,
@@ -477,20 +612,34 @@ export async function ensureSubagent(
 	const registryStale = (reg: Partial<Registry>) =>
 		reg.defHash !== defHash || (reg.agentDir ?? "") !== effectiveAgentDir;
 
-	const tryReuse = async (checkHash: boolean): Promise<LaunchInfo | undefined> => {
+	const tryReuse = async (
+		checkHash: boolean,
+	): Promise<LaunchInfo | undefined> => {
 		const reg = readRegistry(registryFile);
 		const port = reg.port;
-		if (!port) {return undefined;}
-		if (checkHash && reg.defHash !== defHash) {return undefined;}
-		if ((reg.agentDir ?? "") !== effectiveAgentDir) {return undefined;}
-		if (!(await cardMatches(port, name, signal))) {return undefined;}
-		if (!(await surface.paneExists(reg.paneId ?? ""))) {return undefined;}
+		if (!port) {
+			return undefined;
+		}
+		if (checkHash && reg.defHash !== defHash) {
+			return undefined;
+		}
+		if ((reg.agentDir ?? "") !== effectiveAgentDir) {
+			return undefined;
+		}
+		if (!(await cardMatches(port, name, signal))) {
+			return undefined;
+		}
+		if (!(await surface.paneExists(reg.paneId ?? ""))) {
+			return undefined;
+		}
 		return infoFromRegistry(reg, true);
 	};
 
 	const closeRegisteredPane = async () => {
 		const reg = readRegistry(registryFile);
-		if (reg.paneId) {await surface.closePane(reg.paneId);}
+		if (reg.paneId) {
+			await surface.closePane(reg.paneId);
+		}
 		rmSync(registryFile, { force: true });
 	};
 
@@ -508,8 +657,12 @@ export async function ensureSubagent(
 	}
 
 	const preLockReuse = await tryReuse(true);
-	if (preLockReuse) {return preLockReuse;}
-	if (signal?.aborted) {throw abortedError();}
+	if (preLockReuse) {
+		return preLockReuse;
+	}
+	if (signal?.aborted) {
+		throw abortedError();
+	}
 
 	// Serialize concurrent launchers for the same instance. While
 	// waiting, poll the reuse path (another launcher may have just
@@ -519,15 +672,28 @@ export async function ensureSubagent(
 	{
 		const deadline = Date.now() + lockTimeoutMs;
 		for (;;) {
-			if (signal?.aborted) {throw abortedError();}
+			if (signal?.aborted) {
+				throw abortedError();
+			}
 			lock = tryAcquireLock(lockDir);
-			if (lock) {break;}
-			if (tryStaleTakeover(lockDir, STALE_LOCK_MS)) {continue;}
+			if (lock) {
+				break;
+			}
+			if (tryStaleTakeover(lockDir, STALE_LOCK_MS)) {
+				continue;
+			}
 			const raced = await tryReuse(true);
-			if (raced) {return raced;}
-			if (signal?.aborted) {throw abortedError();}
+			if (raced) {
+				return raced;
+			}
+			if (signal?.aborted) {
+				throw abortedError();
+			}
 			if (Date.now() >= deadline) {
-				throw new LauncherError("launcher_error", `launch: timed out waiting for the ${name} launch lock`);
+				throw new LauncherError(
+					"launcher_error",
+					`launch: timed out waiting for the ${name} launch lock`,
+				);
 			}
 			await sleep(LOCK_POLL_INTERVAL_MS, signal);
 		}
@@ -539,8 +705,12 @@ export async function ensureSubagent(
 			await closeRegisteredPane();
 		}
 		const underLockReuse = await tryReuse(true);
-		if (underLockReuse) {return underLockReuse;}
-		if (signal?.aborted) {throw abortedError();}
+		if (underLockReuse) {
+			return underLockReuse;
+		}
+		if (signal?.aborted) {
+			throw abortedError();
+		}
 
 		// Allocate a port under the global allocation lock, then
 		// reserve it in this instance's registry BEFORE spawning:
@@ -562,12 +732,18 @@ export async function ensureSubagent(
 			} else {
 				const usedPorts = new Set<number>();
 				for (const entry of readdirSync(stateDir)) {
-					if (!entry.endsWith(REGISTRY_SUFFIX)) {continue;}
+					if (!entry.endsWith(REGISTRY_SUFFIX)) {
+						continue;
+					}
 					const p = readRegistry(path.join(stateDir, entry)).port ?? 0;
-					if (Number.isInteger(p) && p > 0) {usedPorts.add(p);}
+					if (Number.isInteger(p) && p > 0) {
+						usedPorts.add(p);
+					}
 				}
 				for (let candidate = FIRST_PORT; candidate <= LAST_PORT; candidate++) {
-					if (usedPorts.has(candidate)) {continue;}
+					if (usedPorts.has(candidate)) {
+						continue;
+					}
 					if (await portFree(candidate)) {
 						port = candidate;
 						break;
@@ -575,7 +751,10 @@ export async function ensureSubagent(
 				}
 			}
 			if (!port) {
-				throw new LauncherError("launcher_error", "launch: no free agent port found");
+				throw new LauncherError(
+					"launcher_error",
+					"launch: no free agent port found",
+				);
 			}
 			agentToken = randomBytes(TOKEN_BYTES).toString("hex");
 			writeRegistry(registryFile, {
@@ -603,8 +782,15 @@ export async function ensureSubagent(
 			AGENT_TOKEN: agentToken,
 			AGENT_MAX_TURNS: compiled.definition.maxTurns || "0",
 		};
-		if (effectiveAgentDir) {paneEnv.PI_CODING_AGENT_DIR = effectiveAgentDir;}
-		const paneId = await surface.openStacked(paneLabel, process.cwd(), paneEnv, compiled.argv);
+		if (effectiveAgentDir) {
+			paneEnv.PI_CODING_AGENT_DIR = effectiveAgentDir;
+		}
+		const paneId = await surface.openStacked(
+			paneLabel,
+			process.cwd(),
+			paneEnv,
+			compiled.argv,
+		);
 
 		// Persist the pane id before the readiness wait: if this
 		// launch is aborted mid-wait, a retry can reuse this pane
@@ -623,16 +809,22 @@ export async function ensureSubagent(
 		let ready = false;
 		const readyDeadline = Date.now() + readyTimeoutMs;
 		while (Date.now() < readyDeadline) {
-			if (signal?.aborted) {throw abortedError();}
+			if (signal?.aborted) {
+				throw abortedError();
+			}
 			if (await cardMatches(port, name, signal)) {
 				ready = true;
 				break;
 			}
 			await sleep(READY_POLL_INTERVAL_MS, signal);
 		}
-		if (signal?.aborted) {throw abortedError();}
+		if (signal?.aborted) {
+			throw abortedError();
+		}
 		if (!ready) {
-			if (paneId) {await surface.closePane(paneId);}
+			if (paneId) {
+				await surface.closePane(paneId);
+			}
 			rmSync(registryFile, { force: true });
 			throw new LauncherError(
 				"launcher_error",

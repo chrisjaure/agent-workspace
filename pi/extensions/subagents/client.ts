@@ -5,8 +5,16 @@
 // (agent-tools.ts); these helpers stay transport-level and reusable.
 import type { AgentCard, Message, Part, Task } from "@a2a-js/sdk";
 import { Role, TaskState } from "@a2a-js/sdk";
-import { ClientFactory, JsonRpcTransportFactory, createAuthenticatingFetchWithRetry } from '@a2a-js/sdk/client';
-import type { AuthenticationHandler, Client, HttpHeaders } from '@a2a-js/sdk/client';
+import {
+	ClientFactory,
+	JsonRpcTransportFactory,
+	createAuthenticatingFetchWithRetry,
+} from "@a2a-js/sdk/client";
+import type {
+	AuthenticationHandler,
+	Client,
+	HttpHeaders,
+} from "@a2a-js/sdk/client";
 
 export { Role, TaskState };
 export type { AgentCard, Client, Message, Part, Task };
@@ -25,20 +33,27 @@ export interface SubagentClientFromCardOptions {
 	fetchImpl?: typeof fetch;
 }
 
-function makeFactory(token: string | undefined, fetchImpl: typeof fetch): ClientFactory {
+function makeFactory(
+	token: string | undefined,
+	fetchImpl: typeof fetch,
+): ClientFactory {
 	const auth: AuthenticationHandler = {
 		headers: async (): Promise<HttpHeaders> =>
 			token ? { Authorization: `Bearer ${token}` } : {},
 		shouldRetryWithHeaders: async () => undefined,
 	};
-	const authedFetch = token ? createAuthenticatingFetchWithRetry(fetchImpl, auth) : fetchImpl;
+	const authedFetch = token
+		? createAuthenticatingFetchWithRetry(fetchImpl, auth)
+		: fetchImpl;
 	return new ClientFactory({
 		transports: [new JsonRpcTransportFactory({ fetchImpl: authedFetch })],
 	});
 }
 
 /** Client created by fetching the receiver's Agent Card from baseUrl. */
-export async function createSubagentClient(opts: SubagentClientOptions): Promise<Client> {
+export async function createSubagentClient(
+	opts: SubagentClientOptions,
+): Promise<Client> {
 	const factory = makeFactory(opts.token, opts.fetchImpl ?? fetch);
 	return factory.createFromUrl(opts.baseUrl);
 }
@@ -60,7 +75,11 @@ export interface AttachmentRef {
 
 export function userTextMessage(
 	text: string,
-	opts: { contextId?: string; taskId?: string; attachments?: Array<AttachmentRef> } = {},
+	opts: {
+		contextId?: string;
+		taskId?: string;
+		attachments?: Array<AttachmentRef>;
+	} = {},
 ): Message {
 	const part: Part = {
 		content: { $case: "text", value: text },
@@ -105,7 +124,13 @@ export function replyText(result: Task | Message): string {
 }
 
 /** A validated JSON value (the shape A2A data parts carry on the wire). */
-export type JsonValue = string | number | boolean | null | Array<JsonValue> | JsonObject;
+export type JsonValue =
+	| string
+	| number
+	| boolean
+	| null
+	| Array<JsonValue>
+	| JsonObject;
 
 /** A validated JSON object. */
 export interface JsonObject {
@@ -117,14 +142,20 @@ export function toJsonValue(value: unknown): JsonValue | undefined {
 	switch (typeof value) {
 		case "string":
 		case "number":
-		case "boolean": {return value;}
+		case "boolean": {
+			return value;
+		}
 		case "object": {
-			if (value === null) {return null;}
+			if (value === null) {
+				return null;
+			}
 			if (Array.isArray(value)) {
 				const out: Array<JsonValue> = [];
 				for (const item of value) {
 					const parsed = toJsonValue(item);
-					if (parsed === undefined) {return undefined;}
+					if (parsed === undefined) {
+						return undefined;
+					}
 					out.push(parsed);
 				}
 				return out;
@@ -132,18 +163,24 @@ export function toJsonValue(value: unknown): JsonValue | undefined {
 			const entries: Array<[string, JsonValue]> = [];
 			for (const [key, entry] of Object.entries(value)) {
 				const parsed = toJsonValue(entry);
-				if (parsed === undefined) {return undefined;}
+				if (parsed === undefined) {
+					return undefined;
+				}
 				entries.push([key, parsed]);
 			}
 			return Object.fromEntries(entries);
 		}
-		default: {return undefined;}
+		default: {
+			return undefined;
+		}
 	}
 }
 
 export function toJsonObject(value: unknown): JsonObject | undefined {
 	const parsed = toJsonValue(value);
-	return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : undefined;
+	return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+		? parsed
+		: undefined;
 }
 
 export interface TaskFailure {
@@ -167,7 +204,9 @@ export function taskFailure(task: Task): TaskFailure {
 			const value = toJsonObject(part.content.value);
 			if (value) {
 				failure.data = value;
-				if (typeof value.errorKind === "string") {failure.errorKind = value.errorKind;}
+				if (typeof value.errorKind === "string") {
+					failure.errorKind = value.errorKind;
+				}
 			}
 		}
 	}
@@ -180,12 +219,16 @@ export function taskFailure(task: Task): TaskFailure {
  * {kind: "input_required"}. Undefined for every other task shape.
  */
 export function inputRequest(task: Task): string | undefined {
-	if (task.status?.state !== TaskState.TASK_STATE_INPUT_REQUIRED) {return undefined;}
+	if (task.status?.state !== TaskState.TASK_STATE_INPUT_REQUIRED) {
+		return undefined;
+	}
 	const parts = task.status?.message?.parts ?? [];
 	let kind: unknown;
 	let question: string | undefined;
 	for (const part of parts) {
-		if (part.content?.$case === "text" && !question) {question = part.content.value;}
+		if (part.content?.$case === "text" && !question) {
+			question = part.content.value;
+		}
 		if (part.content?.$case === "data") {
 			kind = toJsonObject(part.content.value)?.kind;
 		}

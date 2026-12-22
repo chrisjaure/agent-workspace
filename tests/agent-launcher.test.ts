@@ -7,18 +7,39 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer } from 'node:http';
-import type { Server } from 'node:http';
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { after, describe, test } from "node:test";
-import { compileDefinition, parseDefinition, LauncherError } from "../pi/extensions/subagents/definition.ts";
-import { defaultSurface, ensureSubagent } from '../pi/extensions/subagents/launcher.ts';
-import type { Surface } from '../pi/extensions/subagents/launcher.ts';
-import { readRegistry, writeRegistry } from "../pi/extensions/subagents/registry.ts";
+import {
+	compileDefinition,
+	parseDefinition,
+	LauncherError,
+} from "../pi/extensions/subagents/definition.ts";
+import {
+	defaultSurface,
+	ensureSubagent,
+} from "../pi/extensions/subagents/launcher.ts";
+import type { Surface } from "../pi/extensions/subagents/launcher.ts";
+import {
+	readRegistry,
+	writeRegistry,
+} from "../pi/extensions/subagents/registry.ts";
 import { toJsonObject } from "../pi/extensions/subagents/client.ts";
 import type { JsonObject } from "../pi/extensions/subagents/client.ts";
 
@@ -32,9 +53,18 @@ interface BenchAgentRow {
 
 function isBenchAgentRow(value: unknown): value is BenchAgentRow {
 	return (
-		typeof value === "object" && value !== null && "subagent" in value && typeof value.subagent === "string" &&
-		"name" in value && typeof value.name === "string" && "context" in value && typeof value.context === "string" &&
-		"port" in value && typeof value.port === "string" && "pane" in value && typeof value.pane === "string"
+		typeof value === "object" &&
+		value !== null &&
+		"subagent" in value &&
+		typeof value.subagent === "string" &&
+		"name" in value &&
+		typeof value.name === "string" &&
+		"context" in value &&
+		typeof value.context === "string" &&
+		"port" in value &&
+		typeof value.port === "string" &&
+		"pane" in value &&
+		typeof value.pane === "string"
 	);
 }
 
@@ -44,7 +74,10 @@ function parseJsonObject(text: string): JsonObject {
 	return parsed;
 }
 
-const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const repoRoot = path.resolve(
+	path.dirname(new URL(import.meta.url).pathname),
+	"..",
+);
 
 interface FakePane {
 	name: string;
@@ -60,7 +93,12 @@ class FakeSurface implements Surface {
 	closed: Array<string> = [];
 	startServer = true;
 
-	async openStacked(name: string, cwd: string, env: Record<string, string>, argv: Array<string>): Promise<string> {
+	async openStacked(
+		name: string,
+		cwd: string,
+		env: Record<string, string>,
+		argv: Array<string>,
+	): Promise<string> {
 		const id = `terminal_${++this.seq}`;
 		const pane: FakePane = { name, cwd, env: { ...env }, argv: [...argv] };
 		if (this.startServer) {
@@ -102,7 +140,9 @@ class FakeSurface implements Surface {
 	}
 
 	async closeAll(): Promise<void> {
-		for (const id of Array.from(this.panes.keys())) {await this.closePane(id);}
+		for (const id of Array.from(this.panes.keys())) {
+			await this.closePane(id);
+		}
 	}
 }
 
@@ -119,14 +159,21 @@ You are tester.
 
 const cleanups: Array<() => Promise<void> | void> = [];
 after(async () => {
-	for (const fn of cleanups.reverse()) {await fn();}
+	for (const fn of cleanups.reverse()) {
+		await fn();
+	}
 });
 
 function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: unknown) {
 	const root = mkdtempSync(path.join(tmpdir(), "agent-launcher-test-"));
 	mkdirSync(path.join(root, "agents"), { recursive: true });
-	mkdirSync(path.join(root, "pi", "extensions", "subagents"), { recursive: true });
-	writeFileSync(path.join(root, "pi", "extensions", "subagents", "agent-receiver.ts"), "// dummy receiver\n");
+	mkdirSync(path.join(root, "pi", "extensions", "subagents"), {
+		recursive: true,
+	});
+	writeFileSync(
+		path.join(root, "pi", "extensions", "subagents", "agent-receiver.ts"),
+		"// dummy receiver\n",
+	);
 	writeFileSync(path.join(root, "pi", "auth.json"), "{}\n");
 	writeFileSync(path.join(root, "agents", "tester.md"), definitionText);
 	if (mcpConfig !== undefined) {
@@ -155,7 +202,10 @@ function throwsPermanent<T>(fn: () => T, pattern: RegExp) {
 	try {
 		fn();
 	} catch (error) {
-		assert.ok(error instanceof LauncherError, `expected LauncherError, got ${String(error)}`);
+		assert.ok(
+			error instanceof LauncherError,
+			`expected LauncherError, got ${String(error)}`,
+		);
 		assert.equal(error.permanent, true, `expected permanent: ${error.message}`);
 		assert.match(error.message, pattern);
 		return;
@@ -230,7 +280,7 @@ body
 	test("malformed yaml, duplicate keys, and non-mapping frontmatter are permanent parse failures", () => {
 		throwsPermanent(
 			() => parseDefinition("---\nname: tester\nname: other\n---\nbody\n"),
-			/cannot parse agent definition frontmatter/, 
+			/cannot parse agent definition frontmatter/,
 		);
 		throwsPermanent(
 			() => parseDefinition("---\ntools: [read,\n---\nbody\n"),
@@ -241,26 +291,48 @@ body
 			/frontmatter must be a mapping/,
 		);
 		throwsPermanent(
-			() => parseDefinition("---\nname: tester\ntools:\n  read: true\n---\nbody\n"),
+			() =>
+				parseDefinition("---\nname: tester\ntools:\n  read: true\n---\nbody\n"),
 			/tools must be a list/,
 		);
 	});
 
 	test("missing or unclosed fences are permanent parse failures", () => {
-		throwsPermanent(() => parseDefinition("just a body\n"), /missing opening ---/);
-		throwsPermanent(() => parseDefinition("---\nname: tester\n"), /missing closing ---/);
+		throwsPermanent(
+			() => parseDefinition("just a body\n"),
+			/missing opening ---/,
+		);
+		throwsPermanent(
+			() => parseDefinition("---\nname: tester\n"),
+			/missing closing ---/,
+		);
 	});
 
 	test("non-native YAML types are permanent parse failures", () => {
-		throwsPermanent(() => parseDefinition(wrapFrontmatter("tools: read, grep")), /tools must be a list/);
-		throwsPermanent(() => parseDefinition(wrapFrontmatter("tools: \"[read, grep]\"" )), /tools must be a list/);
-		throwsPermanent(() => parseDefinition(wrapFrontmatter("tools: [read, 5]")), /tools items must be strings/);
-		throwsPermanent(() => parseDefinition(wrapFrontmatter("max_turns: \"40\"")), /max_turns must be an integer/);
+		throwsPermanent(
+			() => parseDefinition(wrapFrontmatter("tools: read, grep")),
+			/tools must be a list/,
+		);
+		throwsPermanent(
+			() => parseDefinition(wrapFrontmatter('tools: "[read, grep]"')),
+			/tools must be a list/,
+		);
+		throwsPermanent(
+			() => parseDefinition(wrapFrontmatter("tools: [read, 5]")),
+			/tools items must be strings/,
+		);
+		throwsPermanent(
+			() => parseDefinition(wrapFrontmatter('max_turns: "40"')),
+			/max_turns must be an integer/,
+		);
 		throwsPermanent(
 			() => parseDefinition("---\nname: tester\nmodel: 123\n---\nbody\n"),
 			/model must be a string/,
 		);
-		throwsPermanent(() => parseDefinition(wrapFrontmatter("thinking: true")), /thinking must be a string/);
+		throwsPermanent(
+			() => parseDefinition(wrapFrontmatter("thinking: true")),
+			/thinking must be a string/,
+		);
 	});
 });
 
@@ -289,56 +361,97 @@ function compile(text: string, root = "/ws") {
 }
 
 describe("compileDefinition validation", () => {
-
 	test("name mismatch is permanent", () => {
-		throwsPermanent(() => compile(VALID_DEF.replace("name: tester", "name: other")), /does not match filename/);
+		throwsPermanent(
+			() => compile(VALID_DEF.replace("name: tester", "name: other")),
+			/does not match filename/,
+		);
 	});
 
 	test("missing model is permanent", () => {
-		throwsPermanent(() => compile(VALID_DEF.replace("model: test/model\n", "")), /has no model/);
+		throwsPermanent(
+			() => compile(VALID_DEF.replace("model: test/model\n", "")),
+			/has no model/,
+		);
 	});
 
 	test("unknown keys including legacy mode are ignored", () => {
-		const compiled = compile(VALID_DEF.replace("model:", "mode: ephemeral\nmodel:"));
+		const compiled = compile(
+			VALID_DEF.replace("model:", "mode: ephemeral\nmodel:"),
+		);
 		assert.ok(compiled.hash);
 	});
 
 	test("invalid thinking is permanent", () => {
-		throwsPermanent(() => compile(VALID_DEF.replace("thinking: low", "thinking: turbo")), /invalid thinking level/);
+		throwsPermanent(
+			() => compile(VALID_DEF.replace("thinking: low", "thinking: turbo")),
+			/invalid thinking level/,
+		);
 	});
 
 	test("invalid max_turns is permanent", () => {
-		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 0")), /invalid max_turns 0/);
-		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1000000")), /invalid max_turns/);
-		throwsPermanent(() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1.5")), /invalid max_turns 1\.5/);
+		throwsPermanent(
+			() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 0")),
+			/invalid max_turns 0/,
+		);
+		throwsPermanent(
+			() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1000000")),
+			/invalid max_turns/,
+		);
+		throwsPermanent(
+			() => compile(VALID_DEF.replace("max_turns: 40", "max_turns: 1.5")),
+			/invalid max_turns 1\.5/,
+		);
 	});
 
 	test("unknown skill is permanent", () => {
 		throwsPermanent(
-			() => compile(VALID_DEF.replace("tools:", "skills: [no-such-skill]\ntools:"), "/nonexistent-ws-root"),
+			() =>
+				compile(
+					VALID_DEF.replace("tools:", "skills: [no-such-skill]\ntools:"),
+					"/nonexistent-ws-root",
+				),
 			/names unknown skill no-such-skill/,
 		);
 	});
 
 	test("argv shape: session, model, thinking, tools, body, exclusions, receiver", () => {
 		const compiled = compile(VALID_DEF);
-		assert.deepEqual(compiled.argv.slice(0, 7), ["pi", "--session-id", "agent-tester-ctx", "--model", "test/model", "--thinking", "low"]);
+		assert.deepEqual(compiled.argv.slice(0, 7), [
+			"pi",
+			"--session-id",
+			"agent-tester-ctx",
+			"--model",
+			"test/model",
+			"--thinking",
+			"low",
+		]);
 		const toolsIdx = compiled.argv.indexOf("--tools");
 		assert.equal(compiled.argv[toolsIdx + 1], "read,grep,request_input");
 		const bodyIdx = compiled.argv.indexOf("--append-system-prompt");
 		assert.equal(compiled.argv[bodyIdx + 1], "You are tester.");
 		const excludeIdx = compiled.argv.indexOf("--exclude-tools");
 		assert.match(compiled.argv[excludeIdx + 1], /delegate_agent/);
-		assert.ok(!compiled.argv.includes("-e"), "receiver loads via extension auto-discovery, not an explicit -e flag (which double-loaded it)");
+		assert.ok(
+			!compiled.argv.includes("-e"),
+			"receiver loads via extension auto-discovery, not an explicit -e flag (which double-loaded it)",
+		);
 		assert.equal(compiled.hash.length, 32);
 	});
 
 	test("request_input is appended to explicit allowlists only; no allowlist keeps Pi defaults", () => {
 		const noTools = compile(ValidDefWith(""));
 		assert.equal(noTools.toolsCsv, "");
-		assert.ok(!noTools.argv.includes("--tools"), "no --tools restriction: Pi defaults expose request_input");
+		assert.ok(
+			!noTools.argv.includes("--tools"),
+			"no --tools restriction: Pi defaults expose request_input",
+		);
 		const withTools = compile(ValidDefWith("tools: [read, request_input]"));
-		assert.equal(withTools.toolsCsv, "read,request_input", "not duplicated when already declared");
+		assert.equal(
+			withTools.toolsCsv,
+			"read,request_input",
+			"not duplicated when already declared",
+		);
 	});
 
 	test("skills present-but-empty disables discovery with --no-skills", () => {
@@ -357,26 +470,43 @@ describe("compileDefinition validation", () => {
 		});
 		assert.ok(noMcp.argv.includes("--no-mcp"));
 
-		const ws2 = makeWorkspace(VALID_DEF.replace("tools:", "mcp: [alpha-srv]\ntools:"), {
-			mcpServers: { "alpha-srv": {}, beta: {} },
-		});
-		const text2 = readFileSync(path.join(ws2.root, "agents", "tester.md"), "utf8");
+		const ws2 = makeWorkspace(
+			VALID_DEF.replace("tools:", "mcp: [alpha-srv]\ntools:"),
+			{
+				mcpServers: { "alpha-srv": {}, beta: {} },
+			},
+		);
+		const text2 = readFileSync(
+			path.join(ws2.root, "agents", "tester.md"),
+			"utf8",
+		);
 		const compiled2 = compileDefinition({
 			agentName: "tester",
 			text: text2,
 			workspaceRoot: ws2.root,
 			sessionId: "s",
 		});
-		assert.equal(compiled2.toolsCsv, "read,grep,request_input,mcp__alpha_srv__*");
+		assert.equal(
+			compiled2.toolsCsv,
+			"read,grep,request_input,mcp__alpha_srv__*",
+		);
 
-		throwsPermanent(() => compile(VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"), ws2.root), /names unknown MCP server ghost/);
+		throwsPermanent(
+			() =>
+				compile(VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"), ws2.root),
+			/names unknown MCP server ghost/,
+		);
 	});
 });
 
 describe("ensureSubagent lifecycle", () => {
 	test("spawns, persists registry (0600), returns token; second call reuses", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		const info = await ensureSubagent("tester", "ctx-spawn", opts);
 		assert.equal(info.reused, false);
 		assert.match(info.endpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -398,18 +528,32 @@ describe("ensureSubagent lifecycle", () => {
 		assert.match(String(reg.defHash), /^[0-9a-f]{32}$/);
 		assert.equal(reg.name, "tester");
 		assert.equal(reg.context, "ctx-spawn");
-		assert.ok(!existsSync(`${regFile.replace(/\.json$/, "")}.lock.d`), "instance lock released");
+		assert.ok(
+			!existsSync(`${regFile.replace(/\.json$/, "")}.lock.d`),
+			"instance lock released",
+		);
 
 		// bench agents regression: the node entry parses the TS-written
 		// registry through the shared registry lib.
-		const agentsEnv: NodeJS.ProcessEnv = { ...process.env, AGENT_WORKSPACE_DIR: ws.root, XDG_STATE_HOME: ws.xdg };
+		const agentsEnv: NodeJS.ProcessEnv = {
+			...process.env,
+			AGENT_WORKSPACE_DIR: ws.root,
+			XDG_STATE_HOME: ws.xdg,
+		};
 		delete agentsEnv.SURFACE_BIN;
-		const agentsOut = execFileSync(path.join(repoRoot, "bin", "bench-commands", "agents"), ["--json"], {
-			encoding: "utf8",
-			env: agentsEnv,
-		});
+		const agentsOut = execFileSync(
+			path.join(repoRoot, "bin", "bench-commands", "agents"),
+			["--json"],
+			{
+				encoding: "utf8",
+				env: agentsEnv,
+			},
+		);
 		const parsedRows: unknown = JSON.parse(agentsOut);
-		assert.ok(Array.isArray(parsedRows), `bench agents output is not a JSON array: ${agentsOut}`);
+		assert.ok(
+			Array.isArray(parsedRows),
+			`bench agents output is not a JSON array: ${agentsOut}`,
+		);
 		const rows = parsedRows.filter(isBenchAgentRow);
 		const row = rows.find((r) => r.subagent === "tester--ctx-spawn");
 		assert.ok(row, `bench agents row missing: ${agentsOut}`);
@@ -427,7 +571,11 @@ describe("ensureSubagent lifecycle", () => {
 
 	test("definition change closes the old pane and respawns on the same port", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		const first = await ensureSubagent("tester", "ctx-defchange", opts);
 		writeFileSync(
 			path.join(ws.root, "agents", "tester.md"),
@@ -439,12 +587,21 @@ describe("ensureSubagent lifecycle", () => {
 		assert.notEqual(second.pane, first.pane);
 		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
 		assert.equal(ws.surface.panes.size, 1);
-		assert.ok(ws.surface.panes.get(second.pane!)!.argv.join(" ").includes("other/model"));
+		assert.ok(
+			ws.surface.panes
+				.get(second.pane!)!
+				.argv.join(" ")
+				.includes("other/model"),
+		);
 	});
 
 	test("definition change with a stale lock respawns instead of reusing the old pane", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		const first = await ensureSubagent("tester", "ctx-deflock", opts);
 		writeFileSync(
 			path.join(ws.root, "agents", "tester.md"),
@@ -460,35 +617,60 @@ describe("ensureSubagent lifecycle", () => {
 		assert.equal(second.reused, false);
 		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
 		assert.equal(ws.surface.panes.size, 1);
-		assert.ok(ws.surface.panes.get(second.pane!)!.argv.join(" ").includes("other/model"));
+		assert.ok(
+			ws.surface.panes
+				.get(second.pane!)!
+				.argv.join(" ")
+				.includes("other/model"),
+		);
 	});
 
 	test("workspace pi/ with auth.json becomes the pane agent dir and is recorded", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		const info = await ensureSubagent("tester", "ctx-agentdir", opts);
 		const pane = ws.surface.panes.get(info.pane!)!;
 		assert.equal(pane.env.PI_CODING_AGENT_DIR, path.join(ws.root, "pi"));
-		const reg = parseJsonObject(readFileSync(registryPath(ws.stateDir, "ctx-agentdir"), "utf8"));
+		const reg = parseJsonObject(
+			readFileSync(registryPath(ws.stateDir, "ctx-agentdir"), "utf8"),
+		);
 		assert.equal(reg.agentDir, path.join(ws.root, "pi"));
 	});
 
 	test("workspace pi/ without auth.json fails clearly and spawns nothing", async () => {
 		const ws = makeWorkspace();
 		rmSync(path.join(ws.root, "pi", "auth.json"));
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
-		await assert.rejects(ensureSubagent("tester", "ctx-noauth", opts), (err: unknown) => {
-			assert.ok(err instanceof LauncherError, `expected LauncherError, got ${String(err)}`);
-			assert.equal(err.permanent, true);
-			assert.match(err.message, /has no auth\.json/);
-			return true;
-		});
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
+		await assert.rejects(
+			ensureSubagent("tester", "ctx-noauth", opts),
+			(err: unknown) => {
+				assert.ok(
+					err instanceof LauncherError,
+					`expected LauncherError, got ${String(err)}`,
+				);
+				assert.equal(err.permanent, true);
+				assert.match(err.message, /has no auth\.json/);
+				return true;
+			},
+		);
 		assert.equal(ws.surface.panes.size, 0);
 	});
 
 	test("registry recorded under a foreign agent dir is closed and respawned", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		const first = await ensureSubagent("tester", "ctx-foreign", opts);
 		const regFile = registryPath(ws.stateDir, "ctx-foreign");
 		const reg = parseJsonObject(readFileSync(regFile, "utf8"));
@@ -500,12 +682,19 @@ describe("ensureSubagent lifecycle", () => {
 		assert.notEqual(second.pane, first.pane);
 		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
 		assert.equal(ws.surface.panes.size, 1);
-		assert.equal(ws.surface.panes.get(second.pane!)!.env.PI_CODING_AGENT_DIR, path.join(ws.root, "pi"));
+		assert.equal(
+			ws.surface.panes.get(second.pane!)!.env.PI_CODING_AGENT_DIR,
+			path.join(ws.root, "pi"),
+		);
 	});
 
 	test("parallel distinct contexts get distinct panes, ports, and tokens", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		const [a, b] = await Promise.all([
 			ensureSubagent("tester", "ctx-a", opts),
 			ensureSubagent("tester", "ctx-b", opts),
@@ -541,7 +730,10 @@ describe("ensureSubagent lifecycle", () => {
 		const ws = makeWorkspace();
 		const lockDir = path.join(ws.stateDir, "tester--ctx-lock.lock.d");
 		mkdirSync(lockDir, { recursive: true });
-		writeFileSync(path.join(lockDir, "owner"), `${process.pid} foreign-token\n`);
+		writeFileSync(
+			path.join(lockDir, "owner"),
+			`${process.pid} foreign-token\n`,
+		);
 		const controller = new AbortController();
 		const pending = ensureSubagent("tester", "ctx-lock", {
 			workspaceRoot: ws.root,
@@ -568,7 +760,10 @@ describe("ensureSubagent lifecycle", () => {
 		const ws = makeWorkspace();
 		const lockDir = path.join(ws.stateDir, "tester--ctx-blocked.lock.d");
 		mkdirSync(lockDir, { recursive: true });
-		writeFileSync(path.join(lockDir, "owner"), `${process.pid} foreign-token\n`);
+		writeFileSync(
+			path.join(lockDir, "owner"),
+			`${process.pid} foreign-token\n`,
+		);
 		await assert.rejects(
 			ensureSubagent("tester", "ctx-blocked", {
 				workspaceRoot: ws.root,
@@ -579,7 +774,10 @@ describe("ensureSubagent lifecycle", () => {
 			(err: unknown) => {
 				assert.ok(err instanceof LauncherError);
 				assert.equal(err.permanent, false);
-				assert.match(err.message, /timed out waiting for the tester launch lock/);
+				assert.match(
+					err.message,
+					/timed out waiting for the tester launch lock/,
+				);
 				return true;
 			},
 		);
@@ -588,7 +786,11 @@ describe("ensureSubagent lifecycle", () => {
 
 	test("idle instance is reaped on the next launch", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		const old = await ensureSubagent("tester", "ctx-old", opts);
 		const oldReg = registryPath(ws.stateDir, "ctx-old");
 		const past = new Date(Date.now() - 300_000);
@@ -620,7 +822,10 @@ describe("ensureSubagent lifecycle", () => {
 		});
 		assert.equal(info.reused, false);
 		const reg = readRegistry(regFile);
-		assert.ok(reg.port && reg.port >= 9921 && reg.port <= 9999, `registry rewritten with a valid port, got ${reg.port}`);
+		assert.ok(
+			reg.port && reg.port >= 9921 && reg.port <= 9999,
+			`registry rewritten with a valid port, got ${reg.port}`,
+		);
 	});
 
 	test("readRegistry rejects malformed shapes", () => {
@@ -655,17 +860,36 @@ describe("ensureSubagent lifecycle", () => {
 
 	test("validation: depth cap, invalid name/context are permanent", async () => {
 		const ws = makeWorkspace();
-		const opts = { workspaceRoot: ws.root, surface: ws.surface, stateDir: ws.stateDir };
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+		};
 		process.env.AGENT_DEPTH = "1";
 		try {
-			await assert.rejects(ensureSubagent("tester", "ctx-x", opts), /depth cap 1/);
+			await assert.rejects(
+				ensureSubagent("tester", "ctx-x", opts),
+				/depth cap 1/,
+			);
 		} finally {
 			delete process.env.AGENT_DEPTH;
 		}
-		await assert.rejects(ensureSubagent("Bad Name", "ctx-x", opts), /invalid agent name/);
-		await assert.rejects(ensureSubagent("tester", "bad ctx!", opts), /invalid --context/);
-		await assert.rejects(ensureSubagent("tester", "", opts), /--context <id> is required/);
-		await assert.rejects(ensureSubagent("ghost", "ctx-x", opts), /no agent definition/);
+		await assert.rejects(
+			ensureSubagent("Bad Name", "ctx-x", opts),
+			/invalid agent name/,
+		);
+		await assert.rejects(
+			ensureSubagent("tester", "bad ctx!", opts),
+			/invalid --context/,
+		);
+		await assert.rejects(
+			ensureSubagent("tester", "", opts),
+			/--context <id> is required/,
+		);
+		await assert.rejects(
+			ensureSubagent("ghost", "ctx-x", opts),
+			/no agent definition/,
+		);
 	});
 });
 
@@ -720,7 +944,9 @@ function writeFakeSurface(root: string): string {
 }
 
 function writeRunner(root: string): string {
-	const launcherUrl = pathToFileURL(path.join(repoRoot, "pi/extensions/subagents/launcher.ts")).href;
+	const launcherUrl = pathToFileURL(
+		path.join(repoRoot, "pi/extensions/subagents/launcher.ts"),
+	).href;
 	const runnerPath = path.join(root, "runner.mjs");
 	writeFileSync(
 		runnerPath,
@@ -734,8 +960,15 @@ function killFakePanes(root: string) {
 	try {
 		for (const f of readdirSync(panesDir)) {
 			try {
-				const rec: unknown = JSON.parse(readFileSync(path.join(panesDir, f), "utf8"));
-				if (typeof rec === "object" && rec !== null && "pid" in rec && typeof rec.pid === "number") {
+				const rec: unknown = JSON.parse(
+					readFileSync(path.join(panesDir, f), "utf8"),
+				);
+				if (
+					typeof rec === "object" &&
+					rec !== null &&
+					"pid" in rec &&
+					typeof rec.pid === "number"
+				) {
 					process.kill(rec.pid, "SIGTERM");
 				}
 			} catch {
@@ -747,24 +980,47 @@ function killFakePanes(root: string) {
 	}
 }
 
-async function runEnsureChild(runnerPath: string, root: string, stateDir: string, context: string, surfaceBin: string) {
-	const env: NodeJS.ProcessEnv = { ...process.env, SURFACE_BIN: surfaceBin, AGENT_WORKSPACE_DIR: root };
+async function runEnsureChild(
+	runnerPath: string,
+	root: string,
+	stateDir: string,
+	context: string,
+	surfaceBin: string,
+) {
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		SURFACE_BIN: surfaceBin,
+		AGENT_WORKSPACE_DIR: root,
+	};
 	delete env.AGENT_DEPTH;
-	const { stdout } = await execFileAsync(process.execPath, [runnerPath, "tester", context, root, stateDir], {
-		env,
-		timeout: 30_000,
-		maxBuffer: 4 * 1024 * 1024,
-	});
+	const { stdout } = await execFileAsync(
+		process.execPath,
+		[runnerPath, "tester", context, root, stateDir],
+		{
+			env,
+			timeout: 30_000,
+			maxBuffer: 4 * 1024 * 1024,
+		},
+	);
 	const lastLine = stdout.trim().split("\n").at(-1) ?? "{}";
 	const parsed: unknown = JSON.parse(lastLine);
 	if (
-		typeof parsed !== "object" || parsed === null || !("reused" in parsed) || typeof parsed.reused !== "boolean" ||
-		!("endpoint" in parsed) || typeof parsed.endpoint !== "string" || !("pane" in parsed) ||
+		typeof parsed !== "object" ||
+		parsed === null ||
+		!("reused" in parsed) ||
+		typeof parsed.reused !== "boolean" ||
+		!("endpoint" in parsed) ||
+		typeof parsed.endpoint !== "string" ||
+		!("pane" in parsed) ||
 		typeof parsed.pane !== "string"
 	) {
 		throw new Error(`unexpected ensure-child output: ${lastLine}`);
 	}
-	return { reused: parsed.reused, endpoint: parsed.endpoint, pane: parsed.pane };
+	return {
+		reused: parsed.reused,
+		endpoint: parsed.endpoint,
+		pane: parsed.pane,
+	};
 }
 
 describe("default surface adapter", () => {
@@ -773,12 +1029,26 @@ describe("default surface adapter", () => {
 		const surfaceBin = writeFakeSurface(ws.root);
 		const paneEnv = { AGENT_A2A_PORT: "19998", AGENT_NAME: "tester" };
 		try {
-			const pathSurface = defaultSurface({ ...process.env, SURFACE_BIN: surfaceBin, WORKSPACE_PROVIDER: "path" });
-			await pathSurface.openStacked("tester-path", ws.root, paneEnv, ["pi", "--version"]);
-			const hasMise = spawnSync("mise", ["--version"], { encoding: "utf8" }).status === 0;
+			const pathSurface = defaultSurface({
+				...process.env,
+				SURFACE_BIN: surfaceBin,
+				WORKSPACE_PROVIDER: "path",
+			});
+			await pathSurface.openStacked("tester-path", ws.root, paneEnv, [
+				"pi",
+				"--version",
+			]);
+			const hasMise =
+				spawnSync("mise", ["--version"], { encoding: "utf8" }).status === 0;
 			if (hasMise) {
-				const plainSurface = defaultSurface({ ...process.env, SURFACE_BIN: surfaceBin });
-				await plainSurface.openStacked("tester-default", ws.root, paneEnv, ["pi", "--version"]);
+				const plainSurface = defaultSurface({
+					...process.env,
+					SURFACE_BIN: surfaceBin,
+				});
+				await plainSurface.openStacked("tester-default", ws.root, paneEnv, [
+					"pi",
+					"--version",
+				]);
 			}
 			const entries = readFileSync(path.join(ws.root, "surface.log"), "utf8")
 				.trim()
@@ -787,11 +1057,17 @@ describe("default surface adapter", () => {
 					const argv = toJsonObject(JSON.parse(l))?.argv;
 					return { argv: Array.isArray(argv) ? argv : [] };
 				});
-			assert.ok(!entries[0].argv.includes("mise"), "path provider: no mise prefix");
+			assert.ok(
+				!entries[0].argv.includes("mise"),
+				"path provider: no mise prefix",
+			);
 			if (hasMise) {
 				const argv = entries[1].argv;
 				const i = argv.indexOf("mise");
-				assert.ok(i >= 0 && argv[i + 1] === "exec", "default provider: mise exec prefix");
+				assert.ok(
+					i >= 0 && argv[i + 1] === "exec",
+					"default provider: mise exec prefix",
+				);
 			}
 		} finally {
 			killFakePanes(ws.root);
@@ -829,22 +1105,50 @@ describe("ensureSubagent across processes", () => {
 		const runnerPath = writeRunner(ws.root);
 		try {
 			const [a, b] = await Promise.all([
-				runEnsureChild(runnerPath, ws.root, ws.stateDir, "ctx-multi", surfaceBin),
-				runEnsureChild(runnerPath, ws.root, ws.stateDir, "ctx-multi", surfaceBin),
+				runEnsureChild(
+					runnerPath,
+					ws.root,
+					ws.stateDir,
+					"ctx-multi",
+					surfaceBin,
+				),
+				runEnsureChild(
+					runnerPath,
+					ws.root,
+					ws.stateDir,
+					"ctx-multi",
+					surfaceBin,
+				),
 			]);
 			assert.equal(a.endpoint, b.endpoint);
 			assert.equal(a.pane, b.pane);
-			assert.deepEqual([a.reused, b.reused].sort((x, y) => Number(x) - Number(y)), [false, true]);
-			const logLines = readFileSync(path.join(ws.root, "surface.log"), "utf8").trim().split("\n");
+			assert.deepEqual(
+				[a.reused, b.reused].sort((x, y) => Number(x) - Number(y)),
+				[false, true],
+			);
+			const logLines = readFileSync(path.join(ws.root, "surface.log"), "utf8")
+				.trim()
+				.split("\n");
 			assert.equal(logLines.length, 1, "exactly one pane opened");
 			const entry: unknown = JSON.parse(logLines[0]);
 			const argv: Array<unknown> =
-				typeof entry === "object" && entry !== null && "argv" in entry && Array.isArray(entry.argv) ? entry.argv : [];
+				typeof entry === "object" &&
+				entry !== null &&
+				"argv" in entry &&
+				Array.isArray(entry.argv)
+					? entry.argv
+					: [];
 			assert.ok(argv.includes("open-stacked"));
-			assert.ok(argv.includes("AGENT_DEPTH=1"), "pane env assignments recorded");
+			assert.ok(
+				argv.includes("AGENT_DEPTH=1"),
+				"pane env assignments recorded",
+			);
 			assert.ok(argv.includes("-u"), "scrubbed vars passed via env -u");
 			assert.ok(argv.includes("PI_SUBAGENT_PARENT_SESSION"));
-			assert.ok(argv.includes("agent-tester-ctx-multi"), "session id in pane argv");
+			assert.ok(
+				argv.includes("agent-tester-ctx-multi"),
+				"session id in pane argv",
+			);
 		} finally {
 			killFakePanes(ws.root);
 		}
@@ -862,7 +1166,13 @@ describe("ensureSubagent across processes", () => {
 		utimesSync(lockDir, past, past);
 		try {
 			const startedAt = Date.now();
-			const info = await runEnsureChild(runnerPath, ws.root, ws.stateDir, "ctx-stale", surfaceBin);
+			const info = await runEnsureChild(
+				runnerPath,
+				ws.root,
+				ws.stateDir,
+				"ctx-stale",
+				surfaceBin,
+			);
 			assert.ok(Date.now() - startedAt < 15_000, "no 30s lock timeout");
 			assert.equal(info.reused, false);
 			assert.ok(!existsSync(lockDir), "lock released after launch");

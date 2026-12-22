@@ -1,7 +1,7 @@
 #!/bin/sh
 # Hermetic checks for .githooks/pre-commit: staged Markdown is formatted
 # into the index; a staged file that also has unstaged changes blocks.
-# A fake dprint on PATH (strips trailing whitespace) stands in for the
+# A fake oxfmt on PATH (strips trailing whitespace) stands in for the
 # real formatter so the hook logic is tested without tool downloads.
 set -eu
 
@@ -10,12 +10,12 @@ repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shim" "$tmp/repo"
-cat >"$tmp/shim/dprint" <<'EOF'
+cat >"$tmp/shim/oxfmt" <<'EOF'
 #!/bin/sh
-# Fake `dprint fmt --stdin <file>`: strip trailing whitespace per line.
+# Fake `oxfmt --stdin-filepath <file>`: strip trailing whitespace per line.
 sed 's/[[:space:]]*$//'
 EOF
-chmod +x "$tmp/shim/dprint"
+chmod +x "$tmp/shim/oxfmt"
 
 cd "$tmp/repo"
 git init -q

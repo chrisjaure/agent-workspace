@@ -2,10 +2,10 @@
 
 The workspace scripts run under a **provider** that decides where commands come from. [mise](https://mise.jdx.dev/) is the default and the only provider that pins versions, but it is optional. Each entry point resolves its own script path, so this works from any directory.
 
-| Provider       | Set it with                        | Behavior                                                      |
-| -------------- | ---------------------------------- | ------------------------------------------------------------- |
-| mise (default) | `WORKSPACE_PROVIDER=mise` or unset | Activates `mise exec` for the pinned environment.             |
-| PATH           | `WORKSPACE_PROVIDER=path`          | Never invokes mise. Uses the commands already on your `PATH`. |
+| Provider | Set it with | Behavior |
+| --- | --- | --- |
+| mise (default) | `WORKSPACE_PROVIDER=mise` or unset | Activates `mise exec` for the pinned environment. |
+| PATH | `WORKSPACE_PROVIDER=path` | Never invokes mise. Uses the commands already on your `PATH`. |
 
 ## Use tools you installed yourself
 
@@ -39,9 +39,9 @@ Provider settings are read from the environment of the process that runs the com
 
 ## Malleability scorecard
 
-| Customization                 | Where/how                                             | Takes effect              | Reload/restart?                                    |
-| ----------------------------- | ----------------------------------------------------- | ------------------------- | -------------------------------------------------- |
-| Use pinned mise tools         | Default, or `WORKSPACE_PROVIDER=mise`                 | Next workspace invocation | New process; existing panes keep their environment |
-| Use your own tools            | Install them on `PATH`, set `WORKSPACE_PROVIDER=path` | Next workspace invocation | New process                                        |
-| Declare a command requirement | Header comment in the command file                    | Next `bench` dispatch     | No                                                 |
-| Diagnose resolution           | `bench doctor [command]`                              | Immediately               | No                                                 |
+| Customization | Where/how | Takes effect | Reload/restart? |
+| --- | --- | --- | --- |
+| Use pinned mise tools | Default, or `WORKSPACE_PROVIDER=mise` | Next workspace invocation | New process; existing panes keep their environment |
+| Use your own tools | Install them on `PATH`, set `WORKSPACE_PROVIDER=path` | Next workspace invocation | New process |
+| Declare a command requirement | Header comment in the command file | Next `bench` dispatch | No |
+| Diagnose resolution | `bench doctor [command]` | Immediately | No |

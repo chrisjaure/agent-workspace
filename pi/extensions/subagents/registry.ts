@@ -8,7 +8,14 @@
 // see a torn registry.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -35,8 +42,14 @@ export interface Registry {
 	agentDir?: string;
 }
 
-export function agentStateDir(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): string {
-	const hash = createHash("sha256").update(workspaceRoot).digest("hex").slice(0, STATE_DIR_HASH_CHARS);
+export function agentStateDir(
+	workspaceRoot: string,
+	env: NodeJS.ProcessEnv = process.env,
+): string {
+	const hash = createHash("sha256")
+		.update(workspaceRoot)
+		.digest("hex")
+		.slice(0, STATE_DIR_HASH_CHARS);
 	const base = env.XDG_STATE_HOME || path.join(homedir(), ".local", "state");
 	return path.join(base, "agent-workspace", "agents", `ws-${hash}`);
 }
@@ -47,7 +60,9 @@ export function agentStateDir(workspaceRoot: string, env: NodeJS.ProcessEnv = pr
 // allocation rewrites the file, instead of acting on corrupt values
 // (for example a negative port reaching the bind check).
 function isValidRegistry(value: unknown): value is Registry {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {return false;}
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
 	return (
 		"port" in value &&
 		typeof value.port === "number" &&
@@ -55,7 +70,8 @@ function isValidRegistry(value: unknown): value is Registry {
 		value.port >= 1 &&
 		value.port <= MAX_TCP_PORT &&
 		"paneId" in value &&
-		(value.paneId === null || (typeof value.paneId === "string" && value.paneId.length > 0)) &&
+		(value.paneId === null ||
+			(typeof value.paneId === "string" && value.paneId.length > 0)) &&
 		"name" in value &&
 		typeof value.name === "string" &&
 		value.name.length > 0 &&
@@ -70,7 +86,9 @@ function isValidRegistry(value: unknown): value is Registry {
 		"defHash" in value &&
 		typeof value.defHash === "string" &&
 		value.defHash.length > 0 &&
-		(!("agentDir" in value) || value.agentDir === undefined || typeof value.agentDir === "string")
+		(!("agentDir" in value) ||
+			value.agentDir === undefined ||
+			typeof value.agentDir === "string")
 	);
 }
 
@@ -93,7 +111,9 @@ export function writeRegistry(file: string, reg: Registry): void {
 }
 
 /** Pane ids currently visible on the surface (SURFACE_BIN fake in tests, else zellij). */
-export function listVisiblePanes(env: NodeJS.ProcessEnv = process.env): Array<string> {
+export function listVisiblePanes(
+	env: NodeJS.ProcessEnv = process.env,
+): Array<string> {
 	try {
 		const out = env.SURFACE_BIN
 			? execFileSync(env.SURFACE_BIN, ["list"], { encoding: "utf8" })
@@ -119,28 +139,53 @@ export interface SubagentRow {
 }
 
 function humanIdle(mtimeMs: number): string {
-	const ageSeconds = Math.max(0, Math.floor((Date.now() - mtimeMs) / MS_PER_SECOND));
-	if (ageSeconds < SECONDS_PER_MINUTE) {return `${ageSeconds}s`;}
-	if (ageSeconds < SECONDS_PER_HOUR) {return `${Math.floor(ageSeconds / SECONDS_PER_MINUTE)}m`;}
+	const ageSeconds = Math.max(
+		0,
+		Math.floor((Date.now() - mtimeMs) / MS_PER_SECOND),
+	);
+	if (ageSeconds < SECONDS_PER_MINUTE) {
+		return `${ageSeconds}s`;
+	}
+	if (ageSeconds < SECONDS_PER_HOUR) {
+		return `${Math.floor(ageSeconds / SECONDS_PER_MINUTE)}m`;
+	}
 	return `${Math.floor(ageSeconds / SECONDS_PER_HOUR)}h`;
 }
 
-async function cardMatches(port: string, expectedName: string): Promise<boolean> {
-	if (!port) {return false;}
+async function cardMatches(
+	port: string,
+	expectedName: string,
+): Promise<boolean> {
+	if (!port) {
+		return false;
+	}
 	try {
-		const res = await fetch(`http://127.0.0.1:${port}/.well-known/agent-card.json`, {
-			signal: AbortSignal.timeout(CARD_FETCH_TIMEOUT_MS),
-		});
-		if (!res.ok) {return false;}
+		const res = await fetch(
+			`http://127.0.0.1:${port}/.well-known/agent-card.json`,
+			{
+				signal: AbortSignal.timeout(CARD_FETCH_TIMEOUT_MS),
+			},
+		);
+		if (!res.ok) {
+			return false;
+		}
 		const card: unknown = await res.json();
-		return typeof card === "object" && card !== null && "name" in card && card.name === expectedName;
+		return (
+			typeof card === "object" &&
+			card !== null &&
+			"name" in card &&
+			card.name === expectedName
+		);
 	} catch {
 		return false;
 	}
 }
 
 /** Registered instances with display status, for `bench agents`. Pane ids come from listVisiblePanes. */
-export async function listSubagentInstances(stateDir: string, panes: Array<string>): Promise<Array<SubagentRow>> {
+export async function listSubagentInstances(
+	stateDir: string,
+	panes: Array<string>,
+): Promise<Array<SubagentRow>> {
 	let entries: Array<string>;
 	try {
 		entries = readdirSync(stateDir).sort();
@@ -149,14 +194,20 @@ export async function listSubagentInstances(stateDir: string, panes: Array<strin
 	}
 	const rows: Array<SubagentRow> = [];
 	for (const entry of entries) {
-		if (!entry.endsWith(REGISTRY_SUFFIX)) {continue;}
+		if (!entry.endsWith(REGISTRY_SUFFIX)) {
+			continue;
+		}
 		const file = path.join(stateDir, entry);
 		const key = entry.slice(0, -REGISTRY_SUFFIX.length);
 		const reg = readRegistry(file);
 		let name = reg.name || "";
 		let context = reg.context || "";
-		if (!context && key.includes("--")) {context = key.slice(key.indexOf("--") + "--".length);}
-		if (!name) {name = key.includes("--") ? key.slice(0, key.indexOf("--")) : key;}
+		if (!context && key.includes("--")) {
+			context = key.slice(key.indexOf("--") + "--".length);
+		}
+		if (!name) {
+			name = key.includes("--") ? key.slice(0, key.indexOf("--")) : key;
+		}
 		const label = reg.label || (context ? `${name}-${context}` : name);
 		const port = reg.port ? String(reg.port) : "";
 		const pane = reg.paneId || "";
@@ -166,11 +217,12 @@ export async function listSubagentInstances(stateDir: string, panes: Array<strin
 		} catch {
 			// stat raced a concurrent rewrite; idle stays "0s"
 		}
-		const status: SubagentRow["status"] = !pane || !panes.includes(pane)
-			? "stale"
-			: (await cardMatches(port, name))
-				? "running"
-				: "starting";
+		const status: SubagentRow["status"] =
+			!pane || !panes.includes(pane)
+				? "stale"
+				: (await cardMatches(port, name))
+					? "running"
+					: "starting";
 		rows.push({ key, label, name, context, port, pane, idle, status });
 	}
 	return rows;

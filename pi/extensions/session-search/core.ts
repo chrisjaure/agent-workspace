@@ -38,7 +38,9 @@ export interface Matcher {
 }
 
 export function createMatcher(mode: MatchMode, query: string): Matcher {
-	if (!query.trim()) {throw new Error("query must not be empty");}
+	if (!query.trim()) {
+		throw new Error("query must not be empty");
+	}
 	if (mode === "regex") {
 		// Throws on invalid patterns; callers turn this into a tool error.
 		const re = new RegExp(query, "i");
@@ -71,21 +73,33 @@ export function createMatcher(mode: MatchMode, query: string): Matcher {
 
 function isTextBlock(block: unknown): block is { type: "text"; text: string } {
 	return (
-		typeof block === "object" && block !== null && "type" in block && block.type === "text" &&
-		"text" in block && typeof block.text === "string"
+		typeof block === "object" &&
+		block !== null &&
+		"type" in block &&
+		block.type === "text" &&
+		"text" in block &&
+		typeof block.text === "string"
 	);
 }
 
 /** Text of a user/assistant message entry, or null for anything else. */
 export function extractMessageText(message: unknown): string | null {
-	if (!message || typeof message !== "object") {return null;}
+	if (!message || typeof message !== "object") {
+		return null;
+	}
 	const m = message as { role?: unknown; content?: unknown };
-	if (m.role !== "user" && m.role !== "assistant") {return null;}
-	if (typeof m.content === "string") {return m.content;}
+	if (m.role !== "user" && m.role !== "assistant") {
+		return null;
+	}
+	if (typeof m.content === "string") {
+		return m.content;
+	}
 	if (Array.isArray(m.content)) {
 		const parts: Array<string> = [];
 		for (const block of m.content) {
-			if (isTextBlock(block)) {parts.push(block.text);}
+			if (isTextBlock(block)) {
+				parts.push(block.text);
+			}
 		}
 		return parts.length > 0 ? parts.join("\n") : null;
 	}
@@ -97,7 +111,12 @@ const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 50;
 const DEFAULT_MAX_TOTAL_CHARS = 12_000;
 
-export function makeSnippet(text: string, index: number, matchLength: number, radius = DEFAULT_SNIPPET_RADIUS): string {
+export function makeSnippet(
+	text: string,
+	index: number,
+	matchLength: number,
+	radius = DEFAULT_SNIPPET_RADIUS,
+): string {
 	const start = Math.max(0, index - radius);
 	const end = Math.min(text.length, index + Math.max(matchLength, 1) + radius);
 	const slice = text.slice(start, end).replaceAll(/\s+/g, " ").trim();
@@ -143,7 +162,10 @@ export function resolveSessionDirs(opts: {
 		agentDir = path.join(home, ".pi", "agent");
 	}
 	const sessionsRoot = path.join(agentDir, "sessions");
-	return { sessionsRoot, projectDir: path.join(sessionsRoot, encodeProjectDirName(opts.cwd)) };
+	return {
+		sessionsRoot,
+		projectDir: path.join(sessionsRoot, encodeProjectDirName(opts.cwd)),
+	};
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +183,10 @@ export function resolveSessionDirs(opts: {
 // Extraction is lenient (indexing must never lose a usable record over a
 // cosmetic field) but malformed individual records are skipped.
 
-export type StructuredKind = "observation" | "reflection" | "compaction_summary";
+export type StructuredKind =
+	| "observation"
+	| "reflection"
+	| "compaction_summary";
 export type StructuredOrigin = "recorded" | "folded" | "summary";
 
 export interface StructuredRecord {
@@ -185,20 +210,35 @@ export interface StructuredExtraction {
 
 const RELEVANCE_VALUES = new Set(["low", "medium", "high", "critical"]);
 
-type JsonValue = string | number | boolean | null | Array<JsonValue> | JsonObject;
+type JsonValue =
+	| string
+	| number
+	| boolean
+	| null
+	| Array<JsonValue>
+	| JsonObject;
 
 interface JsonObject {
 	[key: string]: JsonValue;
 }
 
-function isJsonValue(value: unknown, seen: Set<object> = new Set()): value is JsonValue {
-	if (value === null) {return true;}
+function isJsonValue(
+	value: unknown,
+	seen: Set<object> = new Set(),
+): value is JsonValue {
+	if (value === null) {
+		return true;
+	}
 	switch (typeof value) {
 		case "string":
 		case "number":
-		case "boolean": {return true;}
+		case "boolean": {
+			return true;
+		}
 		case "object": {
-			if (seen.has(value)) {return false;}
+			if (seen.has(value)) {
+				return false;
+			}
 			seen.add(value);
 			const ok = Array.isArray(value)
 				? value.every((item) => isJsonValue(item, seen))
@@ -206,12 +246,19 @@ function isJsonValue(value: unknown, seen: Set<object> = new Set()): value is Js
 			seen.delete(value);
 			return ok;
 		}
-		default: {return false;}
+		default: {
+			return false;
+		}
 	}
 }
 
 function isRecordValue(v: unknown): v is JsonObject {
-	return typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((item) => isJsonValue(item));
+	return (
+		typeof v === "object" &&
+		v !== null &&
+		!Array.isArray(v) &&
+		Object.values(v).every((item) => isJsonValue(item))
+	);
 }
 
 function nonEmptyString(v: unknown): string | null {
@@ -219,7 +266,9 @@ function nonEmptyString(v: unknown): string | null {
 }
 
 function stringArray(v: unknown): Array<string> {
-	if (!Array.isArray(v)) {return [];}
+	if (!Array.isArray(v)) {
+		return [];
+	}
 	return v.filter((x): x is string => typeof x === "string");
 }
 
@@ -227,11 +276,20 @@ function normalizeRelevance(v: unknown): string | null {
 	return typeof v === "string" && RELEVANCE_VALUES.has(v) ? v : null;
 }
 
-function parseObservation(raw: unknown, origin: StructuredOrigin, entryId: string, entryTs: string | null): StructuredRecord | null {
-	if (!isRecordValue(raw)) {return null;}
+function parseObservation(
+	raw: unknown,
+	origin: StructuredOrigin,
+	entryId: string,
+	entryTs: string | null,
+): StructuredRecord | null {
+	if (!isRecordValue(raw)) {
+		return null;
+	}
 	const memoryId = nonEmptyString(raw.id);
 	const content = nonEmptyString(raw.content);
-	if (!memoryId || !content) {return null;}
+	if (!memoryId || !content) {
+		return null;
+	}
 	return {
 		memoryId,
 		kind: "observation",
@@ -245,11 +303,20 @@ function parseObservation(raw: unknown, origin: StructuredOrigin, entryId: strin
 	};
 }
 
-function parseReflection(raw: unknown, origin: StructuredOrigin, entryId: string, entryTs: string | null): StructuredRecord | null {
-	if (!isRecordValue(raw)) {return null;}
+function parseReflection(
+	raw: unknown,
+	origin: StructuredOrigin,
+	entryId: string,
+	entryTs: string | null,
+): StructuredRecord | null {
+	if (!isRecordValue(raw)) {
+		return null;
+	}
 	const memoryId = nonEmptyString(raw.id);
 	const content = nonEmptyString(raw.content);
-	if (!memoryId || !content) {return null;}
+	if (!memoryId || !content) {
+		return null;
+	}
 	return {
 		memoryId,
 		kind: "reflection",
@@ -274,13 +341,17 @@ function recordsFromMemoryLists(
 	if (Array.isArray(observations)) {
 		for (const o of observations) {
 			const r = parseObservation(o, origin, entryId, entryTs);
-			if (r) {out.push(r);}
+			if (r) {
+				out.push(r);
+			}
 		}
 	}
 	if (Array.isArray(reflections)) {
 		for (const r of reflections) {
 			const parsed = parseReflection(r, origin, entryId, entryTs);
-			if (parsed) {out.push(parsed);}
+			if (parsed) {
+				out.push(parsed);
+			}
 		}
 	}
 	return out;
@@ -288,30 +359,68 @@ function recordsFromMemoryLists(
 
 /** om.folded MemoryDetails at details itself or nested one level (blackhole unwrap). */
 function memoryDetailsOf(details: unknown): JsonObject | null {
-	if (!isRecordValue(details)) {return null;}
-	if (details.type === "om.folded") {return details;}
+	if (!isRecordValue(details)) {
+		return null;
+	}
+	if (details.type === "om.folded") {
+		return details;
+	}
 	const nested = details["om.folded"];
-	if (isRecordValue(nested) && nested.type === "om.folded") {return nested;}
+	if (isRecordValue(nested) && nested.type === "om.folded") {
+		return nested;
+	}
 	return null;
 }
 
 /** Structured records carried by one session entry; empty for ordinary messages. */
 export function extractStructuredRecords(entry: unknown): StructuredExtraction {
 	const empty: StructuredExtraction = { records: [], droppedIds: [] };
-	if (!isRecordValue(entry)) {return empty;}
+	if (!isRecordValue(entry)) {
+		return empty;
+	}
 	const entryId = typeof entry.id === "string" ? entry.id : "";
 	const entryTs = nonEmptyString(entry.timestamp);
 	const data = isRecordValue(entry.data) ? entry.data : {};
 
 	if (entry.type === "custom") {
-		if (entry.customType === "om.observations.recorded" || entry.customType === "om.observations.unanchored") {
-			return { records: recordsFromMemoryLists(data.observations, undefined, "recorded", entryId, entryTs), droppedIds: [] };
+		if (
+			entry.customType === "om.observations.recorded" ||
+			entry.customType === "om.observations.unanchored"
+		) {
+			return {
+				records: recordsFromMemoryLists(
+					data.observations,
+					undefined,
+					"recorded",
+					entryId,
+					entryTs,
+				),
+				droppedIds: [],
+			};
 		}
 		if (entry.customType === "om.observation") {
-			return { records: recordsFromMemoryLists(data.records, undefined, "recorded", entryId, entryTs), droppedIds: [] };
+			return {
+				records: recordsFromMemoryLists(
+					data.records,
+					undefined,
+					"recorded",
+					entryId,
+					entryTs,
+				),
+				droppedIds: [],
+			};
 		}
 		if (entry.customType === "om.reflections.recorded") {
-			return { records: recordsFromMemoryLists(undefined, data.reflections, "recorded", entryId, entryTs), droppedIds: [] };
+			return {
+				records: recordsFromMemoryLists(
+					undefined,
+					data.reflections,
+					"recorded",
+					entryId,
+					entryTs,
+				),
+				droppedIds: [],
+			};
 		}
 		if (entry.customType === "om.observations.dropped") {
 			return { records: [], droppedIds: stringArray(data.observationIds) };
@@ -322,30 +431,47 @@ export function extractStructuredRecords(entry: unknown): StructuredExtraction {
 	if (entry.type === "compaction") {
 		const folded = memoryDetailsOf(entry.details);
 		if (folded) {
-			return { records: recordsFromMemoryLists(folded.observations, folded.reflections, "folded", entryId, entryTs), droppedIds: [] };
+			return {
+				records: recordsFromMemoryLists(
+					folded.observations,
+					folded.reflections,
+					"folded",
+					entryId,
+					entryTs,
+				),
+				droppedIds: [],
+			};
 		}
 		// No OM details: index the provider-visible summary text as one record.
 		// Blackhole V2 details carry segment.summary/trailingSummary when the
 		// top-level summary is absent (defensive; not observed in current data).
 		let content = nonEmptyString(entry.summary);
-		if (!content && isRecordValue(entry.details) && isRecordValue(entry.details.segment)) {
+		if (
+			!content &&
+			isRecordValue(entry.details) &&
+			isRecordValue(entry.details.segment)
+		) {
 			const seg = nonEmptyString(entry.details.segment.summary);
 			const trail = nonEmptyString(entry.details.trailingSummary);
 			content = [seg, trail].filter(Boolean).join("\n") || null;
 		}
-		if (!content) {return empty;}
+		if (!content) {
+			return empty;
+		}
 		return {
-			records: [{
-				memoryId: entryId,
-				kind: "compaction_summary",
-				content,
-				relevance: null,
-				timestamp: entryTs,
-				linkedIds: [],
-				supersedes: [],
-				origin: "summary",
-				entryId,
-			}],
+			records: [
+				{
+					memoryId: entryId,
+					kind: "compaction_summary",
+					content,
+					relevance: null,
+					timestamp: entryTs,
+					linkedIds: [],
+					supersedes: [],
+					origin: "summary",
+					entryId,
+				},
+			],
 			droppedIds: [],
 		};
 	}
@@ -390,19 +516,27 @@ async function collectSessionFiles(dir: string): Promise<Array<string>> {
 		.map((n) => path.join(dir, n));
 }
 
-async function listSessionFiles(dirs: SessionDirs, scope: SearchScope): Promise<Array<string>> {
+async function listSessionFiles(
+	dirs: SessionDirs,
+	scope: SearchScope,
+): Promise<Array<string>> {
 	let files: Array<string>;
 	if (scope === "all") {
 		files = [];
 		let projects: Array<string>;
 		try {
-			projects = await readdir(dirs.sessionsRoot, { withFileTypes: true }).then((es) =>
-				es.filter((e) => e.isDirectory()).map((e) => path.join(dirs.sessionsRoot, e.name)),
+			projects = await readdir(dirs.sessionsRoot, { withFileTypes: true }).then(
+				(es) =>
+					es
+						.filter((e) => e.isDirectory())
+						.map((e) => path.join(dirs.sessionsRoot, e.name)),
 			);
 		} catch {
 			projects = [];
 		}
-		for (const p of projects) {files.push(...(await collectSessionFiles(p)));}
+		for (const p of projects) {
+			files.push(...(await collectSessionFiles(p)));
+		}
 	} else {
 		files = await collectSessionFiles(dirs.projectDir);
 	}
@@ -410,15 +544,23 @@ async function listSessionFiles(dirs: SessionDirs, scope: SearchScope): Promise<
 	return files.sort((a, b) => path.basename(b).localeCompare(path.basename(a)));
 }
 
-export async function searchSessions(opts: SearchOptions, dirs?: SessionDirs): Promise<SearchOutcome> {
+export async function searchSessions(
+	opts: SearchOptions,
+	dirs?: SessionDirs,
+): Promise<SearchOutcome> {
 	const resolvedDirs: SessionDirs = dirs ?? {
 		sessionsRoot: opts.sessionsRoot,
 		projectDir: opts.projectDir,
 	};
 	const scope = opts.scope ?? "project";
-	const limit = Math.min(Math.max(opts.limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT);
+	const limit = Math.min(
+		Math.max(opts.limit ?? DEFAULT_SEARCH_LIMIT, 1),
+		MAX_SEARCH_LIMIT,
+	);
 	const maxTotalChars = opts.maxTotalChars ?? DEFAULT_MAX_TOTAL_CHARS;
-	const current = opts.currentSessionFile ? path.resolve(opts.currentSessionFile) : null;
+	const current = opts.currentSessionFile
+		? path.resolve(opts.currentSessionFile)
+		: null;
 
 	const files = await listSessionFiles(resolvedDirs, scope);
 	const hits: Array<SearchHit> = [];
@@ -427,7 +569,9 @@ export async function searchSessions(opts: SearchOptions, dirs?: SessionDirs): P
 	let truncated = false;
 
 	outer: for (const file of files) {
-		if (current && !opts.includeCurrent && path.resolve(file) === current) {continue;}
+		if (current && !opts.includeCurrent && path.resolve(file) === current) {
+			continue;
+		}
 		if (opts.signal?.aborted) {
 			truncated = true;
 			break;
@@ -438,21 +582,37 @@ export async function searchSessions(opts: SearchOptions, dirs?: SessionDirs): P
 			crlfDelay: Infinity,
 		});
 		for await (const line of rl) {
-			if (!opts.matcher.testRaw(line)) {continue;}
+			if (!opts.matcher.testRaw(line)) {
+				continue;
+			}
 			let entry: unknown;
 			try {
 				entry = JSON.parse(line);
 			} catch {
 				continue;
 			}
-			if (typeof entry !== "object" || entry === null || !("type" in entry) || entry.type !== "message") {continue;}
+			if (
+				typeof entry !== "object" ||
+				entry === null ||
+				!("type" in entry) ||
+				entry.type !== "message"
+			) {
+				continue;
+			}
 			const message: unknown = "message" in entry ? entry.message : undefined;
 			const text = extractMessageText(message);
-			if (!text) {continue;}
+			if (!text) {
+				continue;
+			}
 			const index = opts.matcher.find(text);
-			if (index < 0) {continue;}
+			if (index < 0) {
+				continue;
+			}
 			const role =
-				typeof message === "object" && message !== null && "role" in message && typeof message.role === "string"
+				typeof message === "object" &&
+				message !== null &&
+				"role" in message &&
+				typeof message.role === "string"
 					? message.role
 					: "";
 			const snippet = makeSnippet(
@@ -462,7 +622,10 @@ export async function searchSessions(opts: SearchOptions, dirs?: SessionDirs): P
 			);
 			hits.push({
 				sessionFile: file,
-				timestamp: "timestamp" in entry && typeof entry.timestamp === "string" ? entry.timestamp : "",
+				timestamp:
+					"timestamp" in entry && typeof entry.timestamp === "string"
+						? entry.timestamp
+						: "",
 				entryId: "id" in entry && typeof entry.id === "string" ? entry.id : "",
 				role,
 				snippet,

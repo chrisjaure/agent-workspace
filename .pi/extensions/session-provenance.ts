@@ -21,9 +21,17 @@ export default function sessionProvenanceExtension(pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		const cwd = ctx.cwd ?? process.cwd();
 		try {
-			const { stdout } = await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd });
+			const { stdout } = await execFileAsync(
+				"git",
+				["rev-parse", "--show-toplevel"],
+				{ cwd },
+			);
 			const top = stdout.trim();
-			if (!top || !existsSync(path.join(top, ".githooks", "prepare-commit-msg"))) return;
+			if (
+				!top ||
+				!existsSync(path.join(top, ".githooks", "prepare-commit-msg"))
+			)
+				return;
 			const parsed = Number(process.env.GIT_CONFIG_COUNT ?? 0);
 			const index = Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 			process.env[`GIT_CONFIG_KEY_${index}`] = "core.hooksPath";

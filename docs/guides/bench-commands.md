@@ -66,7 +66,7 @@ To remove the command, delete `bin/bench-commands/handoff` or remove its executa
 
 ## Malleability scorecard
 
-| Customization                 | Where/how                                                                      | Takes effect                                                                                      | Reload/restart?                                                                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Add a shared handoff command  | Add executable `bin/bench-commands/handoff`.                                   | On the next `bench handoff` invocation. It opens `HANDOFF.md` from the current working directory. | No reload or restart. A workspace-launched session already has `bin/` on `PATH`; an active Zellij session is needed to open the floating editor. |
-| Declare a command requirement | Add `# bench-requires:` or `# bench-requires-optional:` to the command header. | The next `bench` dispatch, or the next `bench doctor` report.                                     | No.                                                                                                                                              |
+| Customization | Where/how | Takes effect | Reload/restart? |
+| --- | --- | --- | --- |
+| Add a shared handoff command | Add executable `bin/bench-commands/handoff`. | On the next `bench handoff` invocation. It opens `HANDOFF.md` from the current working directory. | No reload or restart. A workspace-launched session already has `bin/` on `PATH`; an active Zellij session is needed to open the floating editor. |
+| Declare a command requirement | Add `# bench-requires:` or `# bench-requires-optional:` to the command header. | The next `bench` dispatch, or the next `bench doctor` report. | No. |

@@ -5,7 +5,7 @@ description: "Use when a visible signal might not reflect the underlying truth. 
 
 # mode-trace
 
-Posture: refuse surface signals as proof. Work backwards from what's visible to what's true. The failure mode being suppressed is *patching* — fixing the visible thing without verifying the underlying thing.
+Posture: refuse surface signals as proof. Work backwards from what's visible to what's true. The failure mode being suppressed is _patching_ — fixing the visible thing without verifying the underlying thing.
 
 Applies beyond debugging: wherever visible evidence might not match the underlying truth.
 
@@ -47,7 +47,7 @@ Step 1: error rate spike in Datadog after a 14:28 deploy.
 
 Step 2: the metric is supposed to indicate production API failures.
 
-Step 3: should this metric be trusted here? First verify: did request volume drop at 14:32? A traffic drop inflates error *rate* without more actual errors. Also check whether the spike aligns with the deploy timestamp or precedes it.
+Step 3: should this metric be trusted here? First verify: did request volume drop at 14:32? A traffic drop inflates error _rate_ without more actual errors. Also check whether the spike aligns with the deploy timestamp or precedes it.
 
 → Step 3 is **maybe** — verify the metric is measuring correctly before treating this as a deploy regression. Apply 5 Whys after confirming the signal is real.
 

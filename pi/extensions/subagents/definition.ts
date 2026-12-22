@@ -82,17 +82,27 @@ type FrontmatterKey = keyof FrontmatterFields;
 /** Scalar fields must be YAML strings; absent means empty. */
 function scalarField(fm: FrontmatterFields, key: FrontmatterKey): string {
 	const value = fm[key];
-	if (value === undefined) {return "";}
-	if (typeof value === "string") {return value;}
-	throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a string`);
+	if (value === undefined) {
+		return "";
+	}
+	if (typeof value === "string") {
+		return value;
+	}
+	throw permanentError(
+		`launch: cannot parse agent definition frontmatter: ${key} must be a string`,
+	);
 }
 
 /** List fields must be YAML sequences of strings; absent means empty. */
 function listField(fm: FrontmatterFields, key: FrontmatterKey): Array<string> {
 	const value = fm[key];
-	if (value === undefined) {return [];}
+	if (value === undefined) {
+		return [];
+	}
 	if (!Array.isArray(value)) {
-		throw permanentError(`launch: cannot parse agent definition frontmatter: ${key} must be a list`);
+		throw permanentError(
+			`launch: cannot parse agent definition frontmatter: ${key} must be a list`,
+		);
 	}
 	const out: Array<string> = [];
 	for (const item of value) {
@@ -109,9 +119,15 @@ function listField(fm: FrontmatterFields, key: FrontmatterKey): Array<string> {
 /** max_turns must be a YAML integer (normalized to string for compile-time range checks). */
 function maxTurnsField(fm: FrontmatterFields): string {
 	const value = fm["max_turns"];
-	if (value === undefined) {return "";}
-	if (typeof value === "number") {return String(value);}
-	throw permanentError("launch: cannot parse agent definition frontmatter: max_turns must be an integer");
+	if (value === undefined) {
+		return "";
+	}
+	if (typeof value === "number") {
+		return String(value);
+	}
+	throw permanentError(
+		"launch: cannot parse agent definition frontmatter: max_turns must be an integer",
+	);
 }
 
 /** Parse the frontmatter. Fences are required; the body is everything after the closing fence. */
@@ -131,40 +147,70 @@ export function parseDefinition(text: string): ParsedDefinition {
 		harnessOverride: [],
 		body: "",
 	};
-	const normalized = text.replace(/^\uFEFF/, "").replaceAll('\r\n', "\n").replaceAll('\r', "\n");
+	const normalized = text
+		.replace(/^\uFEFF/, "")
+		.replaceAll("\r\n", "\n")
+		.replaceAll("\r", "\n");
 	const lines = normalized.split("\n");
 	if (lines[0] !== "---") {
-		throw permanentError("launch: cannot parse agent definition frontmatter: missing opening ---");
+		throw permanentError(
+			"launch: cannot parse agent definition frontmatter: missing opening ---",
+		);
 	}
 	const closeIndex = lines.findIndex((line, i) => i > 0 && line === "---");
 	if (closeIndex === -1) {
-		throw permanentError("launch: cannot parse agent definition frontmatter: missing closing ---");
+		throw permanentError(
+			"launch: cannot parse agent definition frontmatter: missing closing ---",
+		);
 	}
 	const yamlText = lines.slice(1, closeIndex).join("\n");
 	let parsed: unknown;
 	try {
 		parsed = parseYaml(yamlText);
 	} catch (error) {
-		const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
-		throw permanentError(`launch: cannot parse agent definition frontmatter: ${detail}`);
+		const detail =
+			error instanceof Error ? error.message.split("\n")[0] : String(error);
+		throw permanentError(
+			`launch: cannot parse agent definition frontmatter: ${detail}`,
+		);
 	}
 	def.body = lines.slice(closeIndex + 1).join("\n");
-	if (parsed === null || parsed === undefined) {return def;}
+	if (parsed === null || parsed === undefined) {
+		return def;
+	}
 	if (typeof parsed !== "object" || Array.isArray(parsed)) {
 		throw permanentError(
 			"launch: cannot parse agent definition frontmatter: frontmatter must be a mapping",
 		);
 	}
 	const fm: FrontmatterFields = {};
-	if ("name" in parsed) {fm.name = parsed.name;}
-	if ("description" in parsed) {fm.description = parsed.description;}
-	if ("model" in parsed) {fm.model = parsed.model;}
-	if ("thinking" in parsed) {fm.thinking = parsed.thinking;}
-	if ("max_turns" in parsed) {fm.max_turns = parsed.max_turns;}
-	if ("tools" in parsed) {fm.tools = parsed.tools;}
-	if ("skills" in parsed) {fm.skills = parsed.skills;}
-	if ("mcp" in parsed) {fm.mcp = parsed.mcp;}
-	if ("harness_override" in parsed) {fm.harness_override = parsed.harness_override;}
+	if ("name" in parsed) {
+		fm.name = parsed.name;
+	}
+	if ("description" in parsed) {
+		fm.description = parsed.description;
+	}
+	if ("model" in parsed) {
+		fm.model = parsed.model;
+	}
+	if ("thinking" in parsed) {
+		fm.thinking = parsed.thinking;
+	}
+	if ("max_turns" in parsed) {
+		fm.max_turns = parsed.max_turns;
+	}
+	if ("tools" in parsed) {
+		fm.tools = parsed.tools;
+	}
+	if ("skills" in parsed) {
+		fm.skills = parsed.skills;
+	}
+	if ("mcp" in parsed) {
+		fm.mcp = parsed.mcp;
+	}
+	if ("harness_override" in parsed) {
+		fm.harness_override = parsed.harness_override;
+	}
 	def.name = scalarField(fm, "name");
 	def.description = scalarField(fm, "description");
 	def.model = scalarField(fm, "model");
@@ -210,7 +256,15 @@ export const REQUEST_INPUT_TOOL = "request_input";
 const BASE_EXCLUDE_TOOLS =
 	"delegate_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode";
 
-const THINKING_LEVELS = new Set(["", "off", "minimal", "low", "medium", "high", "xhigh"]);
+const THINKING_LEVELS = new Set([
+	"",
+	"off",
+	"minimal",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+]);
 
 /**
  * Validate a definition and compile the Pi argv for its pane. The text
@@ -220,7 +274,10 @@ const THINKING_LEVELS = new Set(["", "off", "minimal", "low", "medium", "high", 
 export function compileDefinition(input: CompileInput): CompiledDefinition {
 	const { agentName, text, workspaceRoot, sessionId } = input;
 	const def = parseDefinition(text);
-	const hash = createHash("sha256").update(text).digest("hex").slice(0, DEFINITION_HASH_CHARS);
+	const hash = createHash("sha256")
+		.update(text)
+		.digest("hex")
+		.slice(0, DEFINITION_HASH_CHARS);
 
 	if (def.name !== agentName) {
 		throw permanentError(
@@ -231,7 +288,9 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		throw permanentError(`launch: definition ${agentName} has no model`);
 	}
 	if (!THINKING_LEVELS.has(def.thinking)) {
-		throw permanentError(`launch: invalid thinking level ${def.thinking} in definition ${agentName}`);
+		throw permanentError(
+			`launch: invalid thinking level ${def.thinking} in definition ${agentName}`,
+		);
 	}
 	if (def.maxTurns !== "") {
 		if (/[^0-9]/.test(def.maxTurns)) {
@@ -239,7 +298,10 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 				`launch: invalid max_turns ${def.maxTurns} in definition ${agentName} (positive integer)`,
 			);
 		}
-		if (def.maxTurns.length > MAX_MAX_TURNS_DIGITS || Number(def.maxTurns) === 0) {
+		if (
+			def.maxTurns.length > MAX_MAX_TURNS_DIGITS ||
+			Number(def.maxTurns) === 0
+		) {
 			throw permanentError(
 				`launch: invalid max_turns ${def.maxTurns} in definition ${agentName} (positive integer, at most 999999)`,
 			);
@@ -257,7 +319,9 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 				? path.join(workspaceRoot, skill)
 				: path.join(workspaceRoot, "pi", "skills", skill);
 			if (!existsSync(skillPath)) {
-				throw permanentError(`launch: definition ${agentName} names unknown skill ${skill} (${skillPath})`);
+				throw permanentError(
+					`launch: definition ${agentName} names unknown skill ${skill} (${skillPath})`,
+				);
 			}
 			skillPaths.push(skillPath);
 		}
@@ -287,7 +351,12 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 			try {
 				const parsed: unknown = JSON.parse(readFileSync(mcpConfigPath, "utf8"));
 				const servers = toJsonObject(parsed)?.mcpServers;
-				knownServers = servers !== null && typeof servers === "object" && !Array.isArray(servers) ? Object.keys(servers) : [];
+				knownServers =
+					servers !== null &&
+					typeof servers === "object" &&
+					!Array.isArray(servers)
+						? Object.keys(servers)
+						: [];
 			} catch {
 				throw permanentError(`launch: cannot parse ${mcpConfigPath}`);
 			}
@@ -317,19 +386,39 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 			? def.tools
 			: [...def.tools, REQUEST_INPUT_TOOL];
 	const toolsCsv = [...declaredTools, ...mcpToolPatterns].join(",");
-	const excludeCsv = [BASE_EXCLUDE_TOOLS, ...mcpExcludePatterns].filter(Boolean).join(",");
+	const excludeCsv = [BASE_EXCLUDE_TOOLS, ...mcpExcludePatterns]
+		.filter(Boolean)
+		.join(",");
 
-	const argv: Array<string> = ["pi", "--session-id", sessionId, "--model", def.model];
-	if (def.thinking !== "") {argv.push("--thinking", def.thinking);}
+	const argv: Array<string> = [
+		"pi",
+		"--session-id",
+		sessionId,
+		"--model",
+		def.model,
+	];
+	if (def.thinking !== "") {
+		argv.push("--thinking", def.thinking);
+	}
 	if (def.skillsPresent) {
 		argv.push("--no-skills");
-		for (const skillPath of skillPaths) {argv.push("--skill", skillPath);}
+		for (const skillPath of skillPaths) {
+			argv.push("--skill", skillPath);
+		}
 	}
-	if (mcpDisabled) {argv.push("--no-mcp");}
-	if (toolsCsv !== "") {argv.push("--tools", toolsCsv);}
+	if (mcpDisabled) {
+		argv.push("--no-mcp");
+	}
+	if (toolsCsv !== "") {
+		argv.push("--tools", toolsCsv);
+	}
 	const bodyText = def.body.replace(/\n+$/, "");
-	if (bodyText !== "") {argv.push("--append-system-prompt", bodyText);}
-	for (const token of def.harnessOverride) {argv.push(token);}
+	if (bodyText !== "") {
+		argv.push("--append-system-prompt", bodyText);
+	}
+	for (const token of def.harnessOverride) {
+		argv.push(token);
+	}
 	argv.push("--exclude-tools", excludeCsv);
 	// No -e receiver flag: Pi auto-discovers extensions/subagents/index.ts
 	// in the pane's agent dir, which composes the receiver. Passing the

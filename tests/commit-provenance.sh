@@ -3,6 +3,15 @@
 # prepare-commit-msg stamp and the scripts/pi-session-provenance roll-up.
 set -eu
 
+# Env config (GIT_CONFIG_*) outranks the local config set below, so a
+# surrounding pi session's injected core.hooksPath would point this
+# test repo at the wrong hooks. Strip it, mirroring clearGitConfigEnv()
+# in tests/session-provenance.test.ts. The one case below that exercises
+# env config sets it inline for that single command.
+for _k in $(env | sed -n 's/^\(GIT_CONFIG_[A-Za-z0-9_]*\)=.*/\1/p'); do
+	unset "$_k"
+done
+
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 
 tmp=$(mktemp -d)

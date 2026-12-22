@@ -30,8 +30,9 @@ export default function sessionProvenanceExtension(pi: ExtensionAPI) {
 			if (
 				!top ||
 				!existsSync(path.join(top, ".githooks", "prepare-commit-msg"))
-			)
+			) {
 				return;
+			}
 			const parsed = Number(process.env.GIT_CONFIG_COUNT ?? 0);
 			const index = Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 			process.env[`GIT_CONFIG_KEY_${index}`] = "core.hooksPath";

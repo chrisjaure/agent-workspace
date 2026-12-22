@@ -9,7 +9,14 @@
 import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
@@ -431,6 +438,8 @@ interface ToolDef {
 			attachments?: Array<string>;
 		},
 		signal?: AbortSignal,
+		_onUpdate?: unknown,
+		ctx?: { sessionManager?: { getSessionId: () => string } },
 	) => Promise<{
 		content: Array<{ type: string; text: string }>;
 		details: ToolDetails;
@@ -480,6 +489,61 @@ const sentMessages: Array<SentMessage> = [];
 );
 const tool = tools[0];
 const stopTool = tools[1];
+
+function fakeSessionCtx(sessionId: string): {
+	sessionManager: { getSessionId: () => string };
+} {
+	return { sessionManager: { getSessionId: () => sessionId } };
+}
+
+/**
+ * Register a fresh extension instance (fresh watcher map) against a
+ * fake pi recording event handlers, simulating a /reload cycle.
+ */
+function registerFakeSession(opts: {
+	stateDir: string;
+	endpoint: string;
+	token: string;
+}) {
+	const handlers = new Map<
+		string,
+		Array<(event: unknown, ctx: unknown) => void>
+	>();
+	const sessionTools: Array<ToolDef> = [];
+	const sent: Array<SentMessage> = [];
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test registers through a fake pi
+	(mod.default as (pi: unknown, deps: unknown) => void)(
+		{
+			registerTool: (t: ToolDef) => sessionTools.push(t),
+			sendMessage: (
+				message: SentMessage["message"],
+				options?: SentMessage["options"],
+			) => {
+				sent.push({ message, options });
+			},
+			on: (event: string, handler: (ev: unknown, ctx: unknown) => void) => {
+				const list = handlers.get(event) ?? [];
+				list.push(handler);
+				handlers.set(event, list);
+				return () => {};
+			},
+		},
+		{
+			ensureSubagent: fakeEnsure,
+			resolveInstance: () => ({ endpoint: opts.endpoint, token: opts.token }),
+			stateDir: opts.stateDir,
+		},
+	);
+	return {
+		tools: sessionTools,
+		sent,
+		fire: (event: string, payload: unknown, ctx: unknown) => {
+			for (const handler of handlers.get(event) ?? []) {
+				handler(payload, ctx);
+			}
+		},
+	};
+}
 
 type ToolResult = Awaited<ReturnType<ToolDef["execute"]>>;
 function expectErrorKind(res: ToolResult, kind: string, retryable: boolean) {
@@ -1482,6 +1546,122 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		} finally {
 			resetEnsure();
 			await fake.close();
+		}
+	});
+
+	test("pending watcher survives a simulated reload, scoped to its session", async () => {
+		const fake = await startFakeA2aServer();
+		fake.state.streamMode = "end";
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
+		const persistedFile = path.join(
+			stateDir,
+			"watchers",
+			"session-reload-1",
+			"fake-task-1.json",
+		);
+		try {
+			resetEnsure();
+			ensureBehavior = async (call) =>
+				infoFor({
+					name: call.name,
+					context: call.contextId,
+					endpoint: fake.endpoint,
+					token: "fake-token",
+				});
+			const first = registerFakeSession({
+				stateDir,
+				endpoint: fake.endpoint,
+				token: "fake-token",
+			});
+			const res = await first.tools[0].execute(
+				"t-reload-dispatch",
+				{
+					name: "tester",
+					task: "reload job",
+					contextId: "ctx-reload-1",
+					wait: false,
+				},
+				undefined,
+				undefined,
+				fakeSessionCtx("session-reload-1"),
+			);
+			assert.equal(res.details.status, "working");
+			assert.equal(res.details.taskId, "fake-task-1");
+			assert.ok(
+				existsSync(persistedFile),
+				"watcher entry persisted under the owning session",
+			);
+			// Reload: the old instance shuts down, a fresh one starts.
+			first.fire(
+				"session_shutdown",
+				{ type: "session_shutdown", reason: "reload" },
+				fakeSessionCtx("session-reload-1"),
+			);
+			const second = registerFakeSession({
+				stateDir,
+				endpoint: fake.endpoint,
+				token: "fake-token",
+			});
+			// A different session must not inherit the entry.
+			second.fire(
+				"session_start",
+				{ type: "session_start", reason: "new" },
+				fakeSessionCtx("session-other"),
+			);
+			fake.state.taskState = "TASK_STATE_COMPLETED";
+			await new Promise((r) => {
+				setTimeout(r, 800);
+			});
+			assert.equal(second.sent.length, 0, "foreign session receives nothing");
+			assert.ok(
+				existsSync(persistedFile),
+				"foreign session leaves the entry untouched",
+			);
+			// The owning session rehydrates and delivers.
+			second.fire(
+				"session_start",
+				{ type: "session_start", reason: "reload" },
+				fakeSessionCtx("session-reload-1"),
+			);
+			await waitFor(
+				() =>
+					second.sent.some((m) => /fake reply/.test(m.message.content ?? "")),
+				10_000,
+			);
+			assert.equal(
+				first.sent.length,
+				0,
+				"pre-reload instance delivers nothing",
+			);
+			assert.ok(!existsSync(persistedFile), "entry cleaned up after delivery");
+		} finally {
+			resetEnsure();
+			rmSync(stateDir, { recursive: true, force: true });
+			await fake.close();
+		}
+	});
+
+	test("rehydration prunes stale watcher entries from dead sessions", () => {
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
+		try {
+			const staleDir = path.join(stateDir, "watchers", "session-dead");
+			mkdirSync(staleDir, { recursive: true });
+			writeFileSync(path.join(staleDir, "fake-task-9.json"), "{}");
+			const old = new Date(Date.now() - 8 * 86_400_000);
+			utimesSync(staleDir, old, old);
+			const session = registerFakeSession({
+				stateDir,
+				endpoint: "http://127.0.0.1:1",
+				token: "x",
+			});
+			session.fire(
+				"session_start",
+				{ type: "session_start", reason: "startup" },
+				fakeSessionCtx("session-live"),
+			);
+			assert.ok(!existsSync(staleDir), "stale session dir pruned on start");
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
 		}
 	});
 

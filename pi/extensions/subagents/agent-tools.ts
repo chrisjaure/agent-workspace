@@ -15,7 +15,15 @@
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -26,6 +34,7 @@ import {
 	isTaskWaitDone,
 	replyText,
 	taskFailure,
+	toJsonObject,
 	userTextMessage,
 	TaskState,
 } from "./client.ts";
@@ -141,6 +150,11 @@ function listAgents(): string {
 	return "(no agent definitions found)";
 }
 
+/** Make an id safe to use as a single path segment. */
+function safePathSegment(value: string): string {
+	return value.replaceAll(/[^A-Za-z0-9_-]/g, "_");
+}
+
 function abortError(): Error {
 	const err = new Error("delegate_agent aborted (caller cancelled)");
 	err.name = "AbortError";
@@ -151,6 +165,8 @@ export interface DelegateDeps {
 	ensureSubagent?: typeof ensureSubagent;
 	/** Resolve a running instance for stop_agent without spawning one. */
 	resolveInstance?: (name: string, contextId: string) => RegisteredInstance;
+	/** Base dir for persisted watcher entries (tests; default: workspace state dir). */
+	stateDir?: string;
 }
 
 /** A running instance's connection details, resolved from the registry. */
@@ -826,14 +842,19 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	// only and reconciles every hint against getTask, so completion
 	// before subscribing, stream drops, and stream replays can neither
 	// lose nor duplicate the result: terminal delivery injects exactly
-	// one message into this session. Watchers live and die with the
-	// root session; the task itself survives in the pane regardless.
+	// one message into this session. Pending watchers persist (handles
+	// only, no endpoint/token) under the state dir keyed by root session
+	// id, so a /reload or same-session restart rehydrates them on
+	// session_start; session_shutdown only aborts the in-memory watcher.
+	// A different session never inherits another session's entries.
 	type WatcherEntry = {
 		name: string;
 		contextId: string;
 		taskId: string;
 		endpoint: string;
 		token: string;
+		/** Root session that owns delivery; undefined disables persistence. */
+		sessionId: string | undefined;
 		controller: AbortController;
 		delivered: boolean;
 	};
@@ -841,7 +862,77 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	const WATCHER_RETRY_BASE_MS = 250;
 	const WATCHER_RETRY_MAX_MS = 4000;
 	const WATCHER_BACKOFF_FACTOR = 2;
+	const WATCHER_PERSIST_DIR = "watchers";
+	const MS_PER_SECOND = 1000;
+	const SECONDS_PER_MINUTE = 60;
+	const MINUTES_PER_HOUR = 60;
+	const HOURS_PER_DAY = 24;
+	const WATCHER_STALE_DAYS = 7;
+	const WATCHER_STALE_SESSION_MS =
+		WATCHER_STALE_DAYS *
+		HOURS_PER_DAY *
+		MINUTES_PER_HOUR *
+		SECONDS_PER_MINUTE *
+		MS_PER_SECOND;
 	const watchers = new Map<string, WatcherEntry>();
+
+	function watcherStateDir(): string | undefined {
+		if (deps.stateDir) {
+			return deps.stateDir;
+		}
+		const root = resolveWorkspaceRoot();
+		return root ? agentStateDir(root) : undefined;
+	}
+
+	function persistedWatcherFile(entry: {
+		sessionId: string | undefined;
+		taskId: string;
+	}): string | undefined {
+		const base = watcherStateDir();
+		if (!base || !entry.sessionId) {
+			return undefined;
+		}
+		return path.join(
+			base,
+			WATCHER_PERSIST_DIR,
+			safePathSegment(entry.sessionId),
+			`${safePathSegment(entry.taskId)}.json`,
+		);
+	}
+
+	/** Best-effort: persistence must never break delegation itself. */
+	function persistWatcher(entry: WatcherEntry): void {
+		const file = persistedWatcherFile(entry);
+		if (!file) {
+			return;
+		}
+		try {
+			mkdirSync(path.dirname(file), { recursive: true });
+			writeFileSync(
+				file,
+				JSON.stringify({
+					name: entry.name,
+					contextId: entry.contextId,
+					taskId: entry.taskId,
+					sessionId: entry.sessionId,
+				}),
+			);
+		} catch {
+			// Persistence is best-effort; an in-memory watcher still runs.
+		}
+	}
+
+	function removePersistedWatcher(entry: WatcherEntry): void {
+		const file = persistedWatcherFile(entry);
+		if (!file) {
+			return;
+		}
+		try {
+			rmSync(file, { force: true });
+		} catch {
+			// Best-effort cleanup; stale-file pruning covers leftovers.
+		}
+	}
 
 	function injectWatcherResult(
 		entry: WatcherEntry,
@@ -877,6 +968,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		if (watchers.get(entry.taskId) === entry) {
 			watchers.delete(entry.taskId);
 		}
+		removePersistedWatcher(entry);
 		const state = task.status?.state;
 		let headline: string;
 		let body: string;
@@ -915,6 +1007,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		if (watchers.get(entry.taskId) === entry) {
 			watchers.delete(entry.taskId);
 		}
+		removePersistedWatcher(entry);
 		injectWatcherResult(
 			entry,
 			`Lost track of subagent ${entry.name} (task ${entry.taskId}, context ${entry.contextId}): ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
@@ -1020,16 +1113,23 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		taskId: string;
 		endpoint: string;
 		token: string;
+		sessionId?: string;
 	}): void {
 		if (watchers.has(args.taskId)) {
 			return;
 		}
 		const entry: WatcherEntry = {
-			...args,
+			name: args.name,
+			contextId: args.contextId,
+			taskId: args.taskId,
+			endpoint: args.endpoint,
+			token: args.token,
+			sessionId: args.sessionId,
 			controller: new AbortController(),
 			delivered: false,
 		};
 		watchers.set(args.taskId, entry);
+		persistWatcher(entry);
 		void runWatcher(entry);
 	}
 
@@ -1048,6 +1148,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		entry.delivered = true;
 		entry.controller.abort();
 		watchers.delete(taskId);
+		removePersistedWatcher(entry);
 		return entry;
 	}
 
@@ -1062,9 +1163,116 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			taskId: entry.taskId,
 			endpoint: entry.endpoint,
 			token: entry.token,
+			sessionId: entry.sessionId,
 		});
 	}
 
+	/** Drop other sessions' persisted entries once they are clearly stale. */
+	function pruneStaleWatcherSessions(currentSessionId: string): void {
+		const base = watcherStateDir();
+		if (!base) {
+			return;
+		}
+		const root = path.join(base, WATCHER_PERSIST_DIR);
+		let names: Array<string>;
+		try {
+			names = readdirSync(root);
+		} catch {
+			return;
+		}
+		const cutoff = Date.now() - WATCHER_STALE_SESSION_MS;
+		for (const name of names) {
+			if (name === safePathSegment(currentSessionId)) {
+				continue;
+			}
+			const dir = path.join(root, name);
+			try {
+				if (statSync(dir).mtimeMs < cutoff) {
+					rmSync(dir, { recursive: true, force: true });
+				}
+			} catch {
+				// Best-effort pruning; a racing session may hold the dir.
+			}
+		}
+	}
+
+	/**
+	 * Re-register watchers persisted by this session before a reload (or
+	 * a previous process run of the same session). Endpoint/token are
+	 * re-resolved from the registry so a respawned pane's current port
+	 * wins and no secret is stored in the watcher file. Entries whose
+	 * instance no longer resolves are undeliverable and dropped.
+	 */
+	function rehydrateWatchers(sessionId: string): void {
+		const base = watcherStateDir();
+		if (!base) {
+			return;
+		}
+		pruneStaleWatcherSessions(sessionId);
+		const dir = path.join(
+			base,
+			WATCHER_PERSIST_DIR,
+			safePathSegment(sessionId),
+		);
+		let files: Array<string>;
+		try {
+			files = readdirSync(dir);
+		} catch {
+			return;
+		}
+		for (const file of files) {
+			if (!file.endsWith(".json")) {
+				continue;
+			}
+			const full = path.join(dir, file);
+			let parsed: ReturnType<typeof toJsonObject>;
+			try {
+				parsed = toJsonObject(JSON.parse(readFileSync(full, "utf8")));
+			} catch {
+				parsed = undefined;
+			}
+			const name = parsed?.name;
+			const contextId = parsed?.contextId;
+			const taskId = parsed?.taskId;
+			if (
+				typeof name !== "string" ||
+				typeof contextId !== "string" ||
+				typeof taskId !== "string" ||
+				parsed?.sessionId !== sessionId
+			) {
+				try {
+					rmSync(full, { force: true });
+				} catch {
+					// Best-effort cleanup of a corrupt/foreign entry.
+				}
+				continue;
+			}
+			try {
+				const instance = resolveWithDeps(name, contextId);
+				watchTask({
+					name,
+					contextId,
+					taskId,
+					endpoint: instance.endpoint,
+					token: instance.token,
+					sessionId,
+				});
+			} catch {
+				try {
+					rmSync(full, { force: true });
+				} catch {
+					// Best-effort cleanup; pruning covers leftovers.
+				}
+			}
+		}
+	}
+
+	pi.on?.("session_start", (_event, ctx) => {
+		rehydrateWatchers(ctx.sessionManager.getSessionId());
+	});
+
+	// Shutdown aborts only the in-memory watchers: persisted entries stay
+	// so a reload (or same-session restart) rehydrates them above.
 	pi.on?.("session_shutdown", () => {
 		for (const entry of watchers.values()) {
 			entry.controller.abort();
@@ -1116,10 +1324,17 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			_id,
 			params,
 			signal,
+			_onUpdate,
+			ctx,
 		): Promise<{
 			content: Array<{ type: "text"; text: string }>;
 			details: DelegateDetails;
 		}> {
+			// Session id scopes persisted watcher entries (reload survival).
+			const sessionId =
+				typeof ctx?.sessionManager?.getSessionId === "function"
+					? ctx.sessionManager.getSessionId()
+					: undefined;
 			const contextId =
 				params.contextId ??
 				`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
@@ -1207,6 +1422,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						taskId: outcome.taskId,
 						endpoint: info.endpoint,
 						token: info.token,
+						sessionId,
 					});
 				}
 				return {

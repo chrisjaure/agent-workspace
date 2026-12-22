@@ -19,16 +19,18 @@ BENCH_PAGER='less -R' bench diff
 
 ## Change the diff view globally
 
-[Delta](https://github.com/dandavison/delta) is a common replacement for `less`. Install it, then run this from the workspace root to configure it in your global Git config:
+[Delta](https://github.com/dandavison/delta) is a common replacement for `less`. Install it, then fetch its theme definitions into your own Git config directory and configure your global Git config:
 
 ```sh
-git config --global include.path "$PWD/delta/themes.gitconfig"
+mkdir -p ~/.config/git
+curl -fsSL https://raw.githubusercontent.com/dandavison/delta/master/themes.gitconfig -o ~/.config/git/delta-themes.gitconfig
+git config --global include.path "$HOME/.config/git/delta-themes.gitconfig"
 git config --global pager.diff 'delta --tui'
 git config --global delta.features chameleon  # optional
 git config --global delta.start-folded true   # optional
 ```
 
-This changes `git diff` for every repository, not just `bench diff`. The include path is absolute, so update it if the workspace moves. To undo, restore or remove these keys from `~/.gitconfig`.
+Re-running the `curl` line refreshes the themes file to the current upstream version. This changes `git diff` for every repository, not just `bench diff`. The themes file lives in your home Git config directory rather than this checkout, so moving or deleting the workspace does not break the include. To undo, restore or remove these keys from `~/.gitconfig`, and optionally delete `~/.config/git/delta-themes.gitconfig`.
 
 Notes:
 

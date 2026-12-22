@@ -32,12 +32,19 @@ export function deadlineSignal(
 /**
  * Per-call fetch signal: the caller's own signal untouched when one
  * exists, otherwise a fresh timeout signal bounded by the deadline.
+ * An infinite deadline (no wait budget) yields no signal when the
+ * caller supplied none: AbortSignal.timeout(Infinity) is invalid.
  */
 export function signalOrDeadline(
 	initSignal: AbortSignal | null | undefined,
 	deadlineAt: number,
-): AbortSignal {
-	return initSignal ?? AbortSignal.timeout(remainingMs(deadlineAt));
+): AbortSignal | undefined {
+	if (initSignal) {
+		return initSignal;
+	}
+	return Number.isFinite(deadlineAt)
+		? AbortSignal.timeout(remainingMs(deadlineAt))
+		: undefined;
 }
 
 /** Abortable sleep: resolves early (does not reject) when the signal fires. */

@@ -1,10 +1,11 @@
 // Agent tool for root (depth-0) agents: delegate_agent. It goes through
 // the internal subagent launcher: ensure the target is running, deliver
 // the task over A2A HTTP (async dispatch + getTask polling via
-// @a2a-js/sdk), return the reply plus a context handle. Caller abort
-// (Ctrl+C in the root session) or the overall deadline issues a
-// best-effort cancelTask with a fresh signal, so the subagent turn
-// actually stops instead of being orphaned. There is deliberately no
+// @a2a-js/sdk), return the reply plus a context handle. Only caller abort
+// (Ctrl+C in the root session) issues a best-effort cancelTask with a
+// fresh signal, so the subagent turn actually stops instead of being
+// orphaned; the per-call wait timeout never cancels (see the client
+// section below). There is deliberately no
 // mode parameter: every delegation is a context-addressed instance
 // (fresh unless the caller threads a previous contextId). Spawning for
 // human visibility/interjection is the launcher's stacked pane, not a model
@@ -29,13 +30,14 @@ import {
 	TaskState,
 } from "./client.ts";
 import type { AttachmentRef, Client, Task } from "./client.ts";
-import { deadlineSignal, pollUntil, signalOrDeadline } from "./async.ts";
+import { deadlineSignal, pollUntil, signalOrDeadline, sleep } from "./async.ts";
 import { parseDefinition } from "./definition.ts";
 import {
 	ensureSubagent,
 	resolveWorkspaceRoot,
 	LauncherError,
 } from "./launcher.ts";
+import { agentStateDir, readRegistry, REGISTRY_SUFFIX } from "./registry.ts";
 import type { LaunchInfo } from "./launcher.ts";
 
 type DelegateErrorKind =
@@ -82,8 +84,18 @@ function errMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
+/** Result details for stop_agent: a confirmed cancel, a cancel whose
+ * confirmation timed out, or a task that had already finished. */
+interface StopDetails {
+	status?: "cancelled" | "cancel_requested" | "already_finished";
+	name: string;
+	contextId: string;
+	taskId: string;
+	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
+}
+
 interface DelegateDetails {
-	status?: "completed" | "input_required";
+	status?: "completed" | "input_required" | "timeout" | "working";
 	reply?: string;
 	question?: string;
 	taskId?: string;
@@ -131,6 +143,61 @@ function abortError(): Error {
 
 export interface DelegateDeps {
 	ensureSubagent?: typeof ensureSubagent;
+	/** Resolve a running instance for stop_agent without spawning one. */
+	resolveInstance?: (name: string, contextId: string) => RegisteredInstance;
+}
+
+/** A running instance's connection details, resolved from the registry. */
+export interface RegisteredInstance {
+	endpoint: string;
+	token: string;
+}
+
+const INSTANCE_NAME_RE = /^[a-z0-9_-]+$/;
+const INSTANCE_CONTEXT_RE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * Resolve a running instance's endpoint/token from the launcher
+ * registry by name+context, without ensuring or spawning anything
+ * (stop_agent must never resurrect a pane just to cancel into it).
+ * Throws DelegateError when no usable instance is registered.
+ */
+export function resolveRegisteredInstance(
+	name: string,
+	contextId: string,
+	opts?: { stateDir?: string; workspaceRoot?: string },
+): RegisteredInstance {
+	if (!INSTANCE_NAME_RE.test(name) || !INSTANCE_CONTEXT_RE.test(contextId)) {
+		throw new DelegateError(
+			"agent_error",
+			`invalid instance handle '${name}' (${contextId})`,
+			false,
+		);
+	}
+	const root = opts?.workspaceRoot ?? resolveWorkspaceRoot();
+	const stateDir = opts?.stateDir ?? (root ? agentStateDir(root) : undefined);
+	if (!stateDir) {
+		throw new DelegateError(
+			"launcher_error",
+			"cannot resolve the workspace state dir for instance lookup",
+			false,
+		);
+	}
+	const file = path.join(stateDir, `${name}--${contextId}${REGISTRY_SUFFIX}`);
+	const reg = readRegistry(file);
+	if (
+		reg.port === undefined ||
+		!reg.token ||
+		reg.name !== name ||
+		reg.context !== contextId
+	) {
+		throw new DelegateError(
+			"launcher_error",
+			`no running instance registered for '${name}' (${contextId})`,
+			false,
+		);
+	}
+	return { endpoint: `http://127.0.0.1:${reg.port}`, token: reg.token };
 }
 
 async function ensure(
@@ -185,19 +252,25 @@ async function ensure(
 // --- A2A delegation client ---
 //
 // Async flow: sendMessage(returnImmediately) acknowledges with a working
-// task; getTask polls until a terminal state. One monotonic deadline
-// (overall, env-overridable only so tests can exercise it without waiting
-// 260s) covers card fetch, dispatch, and polling. Caller abort and
-// deadline both issue a best-effort cancelTask under a fresh short signal:
-// the SDK handler blocks cancelTask until the task is terminal, so it is
-// raced with a timeout and never allowed to hold the result hostage; the
+// task; getTask polls until a terminal state. The per-call wait budget
+// (`timeout`, seconds) starts at the dispatch ack: before it, a deadline
+// expiry would strand an accepted task whose id nobody knows. Expiry stops
+// polling and returns a timeout outcome carrying the task handles; it
+// never cancels. That is A2A-native: the task lifecycle is server-side,
+// so a client that stops polling has no effect on the task, whose reply
+// stays retrievable from the task store. Only caller abort (Ctrl+C)
+// issues a best-effort cancelTask, under a fresh short signal: the SDK
+// handler blocks cancelTask until the task is terminal, so it is raced
+// with a timeout and never allowed to hold the result hostage; the
 // receiver stops the subagent turn server-side regardless.
 const POLL_INTERVAL_MS = 200;
 const CANCEL_TIMEOUT_MS = 5000;
 // On caller abort, how long the dispatch ack is still awaited so the task id
 // is known and the task can be canceled instead of orphaned.
 const ACK_GRACE_MS = 2000;
-const DEFAULT_DEADLINE_MS = 260_000;
+/** Max wait timeout in seconds: Pi's bash tool cap (int32 milliseconds). */
+const MAX_TIMEOUT_SECONDS = 2_147_483.647;
+const MS_PER_SECOND = 1000;
 const ENDPOINT_PREVIEW_CHARS = 200;
 const JSON_RPC_UNAUTHORIZED_CODE = -32_004;
 const HTTP_STATUS_UNAUTHORIZED = 401;
@@ -237,19 +310,53 @@ function parseSdkErrorShape(err: unknown): SdkErrorShape | null {
 	return shape;
 }
 
+/**
+ * Validate the caller-facing `timeout` (seconds, Pi bash-tool shape) and
+ * convert to milliseconds. Undefined means no wait budget: the call waits
+ * for a terminal state or caller abort. Throws DelegateError (agent_error)
+ * on non-finite, non-positive, or over-cap values, before any pane is ensured.
+ */
+export function resolveTimeoutMs(
+	timeoutSeconds: number | undefined,
+): number | undefined {
+	if (timeoutSeconds === undefined) {
+		return undefined;
+	}
+	if (
+		typeof timeoutSeconds !== "number" ||
+		!Number.isFinite(timeoutSeconds) ||
+		timeoutSeconds <= 0
+	) {
+		throw new DelegateError(
+			"agent_error",
+			`timeout must be a positive number of seconds, got ${String(timeoutSeconds)}`,
+			false,
+		);
+	}
+	if (timeoutSeconds > MAX_TIMEOUT_SECONDS) {
+		throw new DelegateError(
+			"agent_error",
+			`timeout exceeds the maximum of ${MAX_TIMEOUT_SECONDS} seconds`,
+			false,
+		);
+	}
+	return timeoutSeconds * MS_PER_SECOND;
+}
+
 function classifyDelegateError(
 	err: unknown,
 	endpoint: string,
 	callerSignal: AbortSignal | undefined,
-	deadlineAt: number,
-	timeoutError: () => DelegateError,
 ): DelegateError {
 	const name = err instanceof Error ? err.name : "";
 	if (callerSignal?.aborted) {
 		return new DelegateError("aborted", abortError().message);
 	}
-	if (performance.now() >= deadlineAt || name === "TimeoutError") {
-		return timeoutError();
+	if (name === "TimeoutError") {
+		// Reachable only for a fetch signal synthesized outside the poll
+		// loop's deadline handling (which returns a timeout outcome and
+		// never reaches here); keep it a timeout rather than agent_error.
+		return new DelegateError("timeout", "delegate request timed out");
 	}
 	if (name === "AbortError") {
 		return new DelegateError("aborted", abortError().message);
@@ -292,15 +399,15 @@ async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
 			{ signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) },
 		);
 	} catch {
-		// Best effort only: the caller-abort/deadline result must not wait
+		// Best effort only: the caller-abort result must not wait
 		// on a wedged receiver. The receiver-side cancel (executor hook)
 		// fires as soon as the request lands, before any handler wait.
 	}
 }
 
 /**
- * Dispatch bounded by the overall deadline only, plus a short grace on
- * caller abort. Aborting the dispatch fetch used to lose the ack, and with
+ * Dispatch bounded by a short grace on caller abort only (the wait
+ * timeout starts at the ack, deliberately). Aborting the dispatch fetch used to lose the ack, and with
  * it the task id, leaving a task running with no way to cancel it. Now an
  * abort waits ACK_GRACE_MS for the ack; if it arrives later, its task id is
  * handed to onLateTask so the orphan is still canceled.
@@ -456,7 +563,14 @@ export type DelegateOutcome =
 			question: string;
 			contextId: string;
 			taskId: string;
-	  };
+	  }
+	// Wait budget expired: the task keeps running server-side and its reply
+	// stays in the receiver's task store. Not an error and not retryable
+	// (retrying would queue duplicate work behind the still-running task).
+	| { status: "timeout"; contextId: string; taskId: string }
+	// Non-blocking dispatch: acked and running server-side; completion is
+	// delivered to the caller session by the extension watcher.
+	| { status: "working"; contextId: string; taskId: string };
 
 /** Delegation client over an ensured endpoint. Exported for tests. */
 export async function delegateViaA2a(
@@ -464,19 +578,26 @@ export async function delegateViaA2a(
 	text: string,
 	contextId: string,
 	callerSignal?: AbortSignal,
-	opts?: { attachments?: Array<AttachmentRef>; resumeTaskId?: string },
+	opts?: {
+		attachments?: Array<AttachmentRef>;
+		resumeTaskId?: string;
+		/** Wait budget in ms, starting at the dispatch ack; undefined = unbounded. */
+		timeoutMs?: number;
+		/** False returns right after the dispatch ack (status "working"). */
+		wait?: boolean;
+	},
 ): Promise<DelegateOutcome> {
-	const { attachments, resumeTaskId } = opts ?? {};
+	const { attachments, resumeTaskId, timeoutMs } = opts ?? {};
 	const endpoint = info.endpoint;
-	const deadlineMs = Number(
-		process.env.AGENT_DELEGATE_DEADLINE_MS || DEFAULT_DEADLINE_MS,
-	);
-	const deadlineAt = performance.now() + deadlineMs;
-	const timeoutError = () =>
-		new DelegateError(
-			"timeout",
-			`delegate request timed out (overall deadline ${deadlineMs}ms)`,
-		);
+	// The wait deadline is set from the ack below; until then it is
+	// infinite, so card fetch/dispatch are bounded only by caller abort
+	// (loopback refuse/reset surfaces promptly as a transport error).
+	let waitDeadlineAt = Infinity;
+	const timeoutOutcome = (id: string): DelegateOutcome => ({
+		status: "timeout",
+		contextId,
+		taskId: id,
+	});
 	if (callerSignal?.aborted) {
 		throw new DelegateError("aborted", abortError().message);
 	}
@@ -494,17 +615,11 @@ export async function delegateViaA2a(
 			fetchImpl: (input, init) =>
 				fetch(input, {
 					...init,
-					signal: signalOrDeadline(init?.signal, deadlineAt),
+					signal: signalOrDeadline(init?.signal, waitDeadlineAt),
 				}),
 		});
 	} catch (error) {
-		throw classifyDelegateError(
-			error,
-			endpoint,
-			callerSignal,
-			deadlineAt,
-			timeoutError,
-		);
+		throw classifyDelegateError(error, endpoint, callerSignal);
 	}
 
 	let taskId: string | undefined;
@@ -533,8 +648,9 @@ export async function delegateViaA2a(
 						taskPushNotificationConfig: undefined,
 					},
 				},
-				// Deadline only: the caller abort is handled by the grace below.
-				{ signal: deadlineSignal(undefined, deadlineAt) },
+				// No signal: the caller abort is handled by the grace below,
+				// and the wait budget deliberately starts only after the ack.
+				{},
 			),
 			callerSignal,
 			(a) => ("id" in a ? a.id : undefined),
@@ -555,6 +671,9 @@ export async function delegateViaA2a(
 		}
 		const id = ack.id;
 		taskId = id;
+		if (timeoutMs !== undefined) {
+			waitDeadlineAt = performance.now() + timeoutMs;
+		}
 		if (resumeTaskId && id !== resumeTaskId) {
 			await cancelOnce();
 			throw new DelegateError(
@@ -569,18 +688,29 @@ export async function delegateViaA2a(
 				`contextId mismatch: sent '${contextId}', got '${ack.contextId}'`,
 			);
 		}
+		if (opts?.wait === false) {
+			return {
+				status: "working",
+				contextId: ack.contextId || contextId,
+				taskId: id,
+			};
+		}
 		const outcome = await pollUntil({
 			initial: ack,
 			fetchState: () =>
 				client.getTask(
 					{ id, tenant: "" },
-					{ signal: deadlineSignal(callerSignal, deadlineAt) },
+					{
+						signal: Number.isFinite(waitDeadlineAt)
+							? deadlineSignal(callerSignal, waitDeadlineAt)
+							: callerSignal,
+					},
 				),
 			isDone: (t) => {
 				const s = t.status?.state;
 				return s !== undefined && isTaskWaitDone(s);
 			},
-			deadlineAt,
+			deadlineAt: waitDeadlineAt,
 			signal: callerSignal,
 			intervalMs: POLL_INTERVAL_MS,
 		});
@@ -589,8 +719,8 @@ export async function delegateViaA2a(
 			throw new DelegateError("aborted", abortError().message);
 		}
 		if (outcome.kind === "deadline") {
-			await cancelOnce();
-			throw timeoutError();
+			// Wait budget expired: stop polling, leave the task running.
+			return timeoutOutcome(id);
 		}
 		const task: Task = outcome.state;
 		const state = task.status?.state;
@@ -632,30 +762,255 @@ export async function delegateViaA2a(
 		if (error instanceof DelegateError) {
 			throw error;
 		}
-		if (taskId && (callerSignal?.aborted || performance.now() >= deadlineAt)) {
+		if (taskId && callerSignal?.aborted) {
 			await cancelOnce();
+		} else if (
+			taskId &&
+			Number.isFinite(waitDeadlineAt) &&
+			performance.now() >= waitDeadlineAt
+		) {
+			// A poll fetch that fails at/past the wait deadline (e.g. its
+			// deadline signal fired) is a wait expiry, not a transport
+			// failure: return the timeout outcome, still without cancelling.
+			return timeoutOutcome(taskId);
 		}
-		throw classifyDelegateError(
-			error,
-			endpoint,
-			callerSignal,
-			deadlineAt,
-			timeoutError,
-		);
+		throw classifyDelegateError(error, endpoint, callerSignal);
 	}
 }
 
 export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	const ensureWithDeps = deps.ensureSubagent ?? ensureSubagent;
+	const resolveWithDeps = deps.resolveInstance ?? resolveRegisteredInstance;
 	if (process.env.AGENT_DEPTH === "1") {
 		return;
 	}
 	const catalog = listAgents();
 
+	// --- completion watcher for delegated tasks that outlive their call ---
+	// A task dispatched with wait:false, or left running by an expired wait
+	// timeout, finishes after delegate_agent has returned. The watcher
+	// consumes the A2A task stream (resubscribeTask) as a notification
+	// only and reconciles every hint against getTask, so completion
+	// before subscribing, stream drops, and stream replays can neither
+	// lose nor duplicate the result: terminal delivery injects exactly
+	// one message into this session. Watchers live and die with the
+	// root session; the task itself survives in the pane regardless.
+	type WatcherEntry = {
+		name: string;
+		contextId: string;
+		taskId: string;
+		endpoint: string;
+		token: string;
+		controller: AbortController;
+		delivered: boolean;
+	};
+	const WATCHER_MAX_ATTEMPTS = 8;
+	const WATCHER_RETRY_BASE_MS = 250;
+	const WATCHER_RETRY_MAX_MS = 4000;
+	const WATCHER_BACKOFF_FACTOR = 2;
+	const watchers = new Map<string, WatcherEntry>();
+
+	function injectWatcherResult(
+		entry: WatcherEntry,
+		content: string,
+		status: string,
+	): void {
+		try {
+			pi.sendMessage?.(
+				{
+					customType: "subagent-result",
+					content,
+					display: true,
+					details: {
+						subagent: entry.name,
+						taskId: entry.taskId,
+						contextId: entry.contextId,
+						status,
+					},
+				},
+				{ deliverAs: "steer", triggerTurn: true },
+			);
+		} catch {
+			// Session already gone: exactly-once delivery means no retry.
+		}
+	}
+
+	/** Deliver a reconciled terminal task exactly once, then deregister. */
+	function deliverWatcherTask(entry: WatcherEntry, task: Task): void {
+		if (entry.delivered) {
+			return;
+		}
+		entry.delivered = true;
+		if (watchers.get(entry.taskId) === entry) {
+			watchers.delete(entry.taskId);
+		}
+		const state = task.status?.state;
+		let headline: string;
+		let body: string;
+		if (state === TaskState.TASK_STATE_COMPLETED) {
+			const reply = replyText(task);
+			headline = reply
+				? `Subagent ${entry.name} finished`
+				: `Subagent ${entry.name} finished with an empty reply`;
+			body = reply;
+		} else if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
+			const question = inputRequest(task);
+			headline = question
+				? `Subagent ${entry.name} needs your input`
+				: `Subagent ${entry.name} paused without a readable question`;
+			body = question ?? "";
+		} else {
+			const detail =
+				taskFailure(task).detail ?? `task ended in state ${String(state)}`;
+			headline = `Subagent ${entry.name} ended without completing`;
+			body = detail;
+		}
+		let content = `${headline} (task ${entry.taskId}, context ${entry.contextId}):\n\n${body}`;
+		if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
+			content +=
+				"\n\nAnswer by calling delegate_agent again with that contextId AND taskId, putting your answer in the task text.";
+		}
+		injectWatcherResult(entry, content, String(state));
+	}
+
+	/** Surface a watcher that could never reconcile, with the handles. */
+	function failWatcher(entry: WatcherEntry, error: unknown): void {
+		if (entry.delivered) {
+			return;
+		}
+		entry.delivered = true;
+		if (watchers.get(entry.taskId) === entry) {
+			watchers.delete(entry.taskId);
+		}
+		injectWatcherResult(
+			entry,
+			`Lost track of subagent ${entry.name} (task ${entry.taskId}, context ${entry.contextId}): ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
+			"watcher_failed",
+		);
+	}
+
+	async function runWatcher(entry: WatcherEntry): Promise<void> {
+		let failures = 0;
+		try {
+			while (!entry.controller.signal.aborted && !entry.delivered) {
+				try {
+					const client = await createSubagentClient({
+						baseUrl: entry.endpoint,
+						token: entry.token,
+					});
+					if (entry.controller.signal.aborted) {
+						return;
+					}
+					const task = await client.getTask(
+						{ id: entry.taskId, tenant: "" },
+						{ signal: entry.controller.signal },
+					);
+					const state = task.status?.state;
+					if (state !== undefined && isTaskWaitDone(state)) {
+						deliverWatcherTask(entry, task);
+						return;
+					}
+					failures = 0;
+					for await (const event of client.resubscribeTask(
+						{ id: entry.taskId, tenant: "" },
+						{ signal: entry.controller.signal },
+					)) {
+						if (entry.controller.signal.aborted || entry.delivered) {
+							break;
+						}
+						const payload = event.payload;
+						if (!payload) {
+							continue;
+						}
+						if (payload.$case === "statusUpdate" || payload.$case === "task") {
+							const s = payload.value.status?.state;
+							if (s !== undefined && isTaskWaitDone(s)) {
+								break;
+							}
+						} else if (
+							payload.$case === "artifactUpdate" &&
+							payload.value.lastChunk
+						) {
+							break;
+						}
+					}
+					if (entry.controller.signal.aborted || entry.delivered) {
+						return;
+					}
+					// Stream ended or hinted terminal: loop to reconcile via
+					// getTask. The pause also prevents a tight loop when the
+					// server closes streams immediately.
+					await sleep(WATCHER_RETRY_BASE_MS, entry.controller.signal);
+				} catch (error) {
+					if (entry.controller.signal.aborted || entry.delivered) {
+						return;
+					}
+					failures++;
+					if (failures >= WATCHER_MAX_ATTEMPTS) {
+						failWatcher(entry, error);
+						return;
+					}
+					await sleep(
+						Math.min(
+							WATCHER_RETRY_BASE_MS * WATCHER_BACKOFF_FACTOR ** (failures - 1),
+							WATCHER_RETRY_MAX_MS,
+						),
+						entry.controller.signal,
+					);
+				}
+			}
+		} finally {
+			if (watchers.get(entry.taskId) === entry) {
+				watchers.delete(entry.taskId);
+			}
+		}
+	}
+
+	function watchTask(args: {
+		name: string;
+		contextId: string;
+		taskId: string;
+		endpoint: string;
+		token: string;
+	}): void {
+		if (watchers.has(args.taskId)) {
+			return;
+		}
+		const entry: WatcherEntry = {
+			...args,
+			controller: new AbortController(),
+			delivered: false,
+		};
+		watchers.set(args.taskId, entry);
+		void runWatcher(entry);
+	}
+
+	/**
+	 * Suppress a task's pending watcher delivery and abort its stream.
+	 * Called before awaiting cancellation so a completion racing the
+	 * cancel cannot inject a result for a task the caller just stopped.
+	 */
+	function stopWatching(taskId: string): void {
+		const entry = watchers.get(taskId);
+		if (!entry) {
+			return;
+		}
+		entry.delivered = true;
+		entry.controller.abort();
+		watchers.delete(taskId);
+	}
+
+	pi.on?.("session_shutdown", () => {
+		for (const entry of watchers.values()) {
+			entry.controller.abort();
+		}
+		watchers.clear();
+	});
+
 	pi.registerTool({
 		name: "delegate_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for root agents. Each new contextId is an isolated subagent instance (parallel-safe); pass a previous contextId to continue that conversation. A subagent that needs caller input pauses and returns {"status":"input_required","question":...,"contextId":...,"taskId":...} instead of a reply: answer it by calling delegate_agent again with that contextId AND taskId, which resumes the same task.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for root agents. Each new contextId is an isolated subagent instance (parallel-safe); pass a previous contextId to continue that conversation. A subagent that needs caller input pauses and returns {"status":"input_required","question":...,"contextId":...,"taskId":...} instead of a reply: answer it by calling delegate_agent again with that contextId AND taskId, which resumes the same task. With wait:false the reply is delivered later as a message in this session instead of the tool result; likewise a task left running by an expired wait timeout delivers its reply that way.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
 			name: Type.String({
 				description: "Subagent name (agent definition name)",
@@ -679,6 +1034,18 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						"Optional taskId from a previous input_required reply: resumes that exact paused task (answer its question in the task text). With only a contextId, a new task starts in the same conversation instead.",
 				}),
 			),
+			timeout: Type.Optional(
+				Type.Number({
+					description:
+						'Timeout in seconds (optional, no default timeout): how long to wait for the reply. When it expires the subagent keeps running (nothing is cancelled) and the result is {status:"timeout",taskId,contextId} instead of a reply; its reply is then delivered later as a message in this session. Leave unset to wait until the subagent finishes or pauses for input.',
+				}),
+			),
+			wait: Type.Optional(
+				Type.Boolean({
+					description:
+						'Wait for the reply instead of returning immediately (default true). With false the call returns {status:"working",taskId,contextId} right after dispatch (timeout is ignored) and the result is delivered later as a message in this session.',
+				}),
+			),
 		}),
 		async execute(
 			_id,
@@ -693,6 +1060,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
 			let endpoint: string | undefined;
 			try {
+				const timeoutMs = resolveTimeoutMs(params.timeout);
 				const refs = attachmentRefs(params.attachments ?? []);
 				const info = await ensure(
 					params.name,
@@ -709,6 +1077,8 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 					{
 						attachments: refs.length > 0 ? refs : undefined,
 						resumeTaskId: params.taskId,
+						timeoutMs,
+						wait: params.wait,
 					},
 				);
 				// Exhaustive over DelegateOutcome: a new status must fail
@@ -734,12 +1104,42 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 							endpoint: info.endpoint,
 						};
 						break;
+					case "timeout":
+						out = {
+							status: "timeout",
+							contextId: outcome.contextId,
+							taskId: outcome.taskId,
+							endpoint: info.endpoint,
+						};
+						break;
+					case "working":
+						out = {
+							status: "working",
+							contextId: outcome.contextId,
+							taskId: outcome.taskId,
+							endpoint: info.endpoint,
+						};
+						break;
 					default: {
 						const unreachable: never = outcome;
 						throw new Error(
 							`unhandled delegate outcome: ${JSON.stringify(unreachable)}`,
 						);
 					}
+				}
+				// Tasks that outlive this call (non-blocking dispatch or an
+				// expired wait) get a watcher so their result is injected
+				// into this session when they finish. Registered before
+				// returning: the watcher's first getTask reconcile covers a
+				// task that completes before the stream subscribes.
+				if (outcome.status === "working" || outcome.status === "timeout") {
+					watchTask({
+						name: params.name,
+						contextId: outcome.contextId,
+						taskId: outcome.taskId,
+						endpoint: info.endpoint,
+						token: info.token,
+					});
 				}
 				return {
 					content: [{ type: "text", text: JSON.stringify(out) }],
@@ -763,6 +1163,97 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 					contextId,
 					...(params.taskId ? { taskId: params.taskId } : null),
 					endpoint,
+				};
+				return {
+					content: [{ type: "text", text: JSON.stringify(out) }],
+					details: out,
+				};
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "stop_agent",
+		label: "Stop Agent",
+		description:
+			'Stop a running subagent task by the handles from its delegate_agent result (name, contextId, taskId): issues an A2A cancelTask to the running instance and suppresses its pending completion delivery. Returns {status:"cancelled"|"cancel_requested"|"already_finished",name,contextId,taskId}. Resolves the instance from the launcher registry only; it never spawns a pane.',
+		parameters: Type.Object({
+			name: Type.String({
+				description: "Subagent name from the delegate_agent result",
+			}),
+			contextId: Type.String({
+				description: "contextId from the delegate_agent result",
+			}),
+			taskId: Type.String({
+				description: "taskId from the delegate_agent result",
+			}),
+		}),
+		async execute(
+			_id,
+			params,
+		): Promise<{
+			content: Array<{ type: "text"; text: string }>;
+			details: StopDetails;
+		}> {
+			const base = {
+				name: params.name,
+				contextId: params.contextId,
+				taskId: params.taskId,
+			};
+			try {
+				const instance = resolveWithDeps(params.name, params.contextId);
+				// Suppress delivery before awaiting cancellation to narrow
+				// the completion-versus-stop race (advisor checkpoint 3).
+				stopWatching(params.taskId);
+				let client: Client;
+				try {
+					client = await createSubagentClient({
+						baseUrl: instance.endpoint,
+						token: instance.token,
+					});
+				} catch (error) {
+					throw classifyDelegateError(error, instance.endpoint, undefined);
+				}
+				// Bounded: bestEffortCancel races the cancel RPC at 5s and
+				// swallows its errors, so a wedged receiver cannot hold
+				// this tool open.
+				await bestEffortCancel(client, params.taskId);
+				let status: StopDetails["status"] = "cancel_requested";
+				try {
+					const task = await client.getTask(
+						{ id: params.taskId, tenant: "" },
+						{ signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) },
+					);
+					const state = task.status?.state;
+					if (state === TaskState.TASK_STATE_CANCELED) {
+						status = "cancelled";
+					} else if (
+						state === TaskState.TASK_STATE_COMPLETED ||
+						state === TaskState.TASK_STATE_FAILED
+					) {
+						status = "already_finished";
+					}
+				} catch {
+					// Confirmation is best-effort; cancel_requested stands.
+				}
+				const out: StopDetails = { ...base, status };
+				return {
+					content: [{ type: "text", text: JSON.stringify(out) }],
+					details: out,
+				};
+			} catch (error) {
+				const delegateErr =
+					error instanceof DelegateError
+						? error
+						: new DelegateError("agent_error", errMessage(error));
+				const out: StopDetails = {
+					...base,
+					error: {
+						kind: delegateErr.kind,
+						message: delegateErr.message,
+						retryable:
+							delegateErr.retryableOverride ?? retryableFor(delegateErr.kind),
+					},
 				};
 				return {
 					content: [{ type: "text", text: JSON.stringify(out) }],

@@ -305,7 +305,6 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 export const MAX_ATTACHMENT_COUNT = 8;
 export const MAX_ATTACHMENT_BYTES = 524_288;
 export const MAX_ATTACHMENTS_TOTAL_BYTES = 1_048_576;
-const DEFAULT_JOB_TIMEOUT_MS = 240_000;
 
 const ATTACHMENT_IMAGE_MIME = new Set([
 	"image/png",
@@ -419,9 +418,6 @@ export default function (pi: ExtensionAPI): void {
 	const name = process.env.AGENT_NAME || "agent";
 	const description = process.env.AGENT_DESCRIPTION || "";
 	const authToken = process.env.AGENT_TOKEN || "";
-	const jobTimeoutMs = Number(
-		process.env.AGENT_JOB_TIMEOUT_MS || DEFAULT_JOB_TIMEOUT_MS,
-	);
 	const maxTurns = Number(process.env.AGENT_MAX_TURNS || 0); // 0 = unlimited
 	// Launcher registry file for ephemeral instances: touched on each task
 	// (and heartbeat while a task runs) so the launcher's lazy reap only
@@ -459,7 +455,7 @@ export default function (pi: ExtensionAPI): void {
 			}
 		},
 	};
-	const engine = new HostSessionJobEngine({ host, jobTimeoutMs, maxTurns });
+	const engine = new HostSessionJobEngine({ host, maxTurns });
 
 	// Subagent-to-caller channel: recording a question pauses the active
 	// job at the next turn boundary (engine turns it into an

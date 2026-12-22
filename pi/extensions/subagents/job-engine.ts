@@ -2,10 +2,13 @@
 // receiver. It owns the semantics that do not depend on how tasks arrive:
 // serialization (a single host session runs one job at a time), reply
 // attribution (a job's reply is read only from assistant entries appended
-// after the job's own user entry in the session branch), the enqueue-based
-// deadline (queue wait counts), abort handling (an aborted job holds the
-// queue until its real settle arrives, so late turn_ends/replies cannot
-// cross into the next job), and the optional per-job turn budget.
+// after the job's own user entry in the session branch), abort handling
+// (an aborted job holds the queue until its real settle arrives, so late
+// turn_ends/replies cannot cross into the next job), and the optional
+// per-job turn budget. There is deliberately no job deadline: how long a
+// caller waits is the caller's business (A2A client polling), and no
+// timer ever aborts a job mid-response. The turn budget is the only
+// automatic bound, and it fires at turn_end, never mid-message.
 //
 // Transport adapters (see executor.ts) translate their protocol into
 // submit()/cancel() calls and JobOutcome results; Pi host events are fed
@@ -41,7 +44,6 @@ export type JobOutcome =
 	| { kind: "completed"; reply: string }
 	| { kind: "input_required"; question: string }
 	| { kind: "cancelled" }
-	| { kind: "timeout"; stage: "queue" | "run" }
 	| { kind: "budget_exceeded"; turns: number }
 	| { kind: "empty_reply" };
 
@@ -58,22 +60,19 @@ export interface JobHandle {
 
 export interface JobEngineOptions {
 	host: HostSession;
-	/** Per-job deadline from submit, queue wait included. */
-	jobTimeoutMs: number;
 	/** Abort a job after this many turns; 0 = unlimited. */
 	maxTurns: number;
 	/** Registry heartbeat interval while a job runs. */
 	heartbeatMs?: number;
 }
 
-type AbortReason = "cancelled" | "budget" | "timeout";
+type AbortReason = "cancelled" | "budget";
 
 interface InternalJob {
 	taskId: string;
 	contextId: string;
 	text: string;
 	content?: Array<JobContentPart>;
-	deadline: number;
 	settled: boolean;
 	dispatched: boolean;
 	snapshotIndex: number;
@@ -121,7 +120,6 @@ function entryText(e: SessionEntryLike): string {
 
 export class HostSessionJobEngine {
 	private readonly host: HostSession;
-	private readonly jobTimeoutMs: number;
 	private readonly maxTurns: number;
 	private readonly heartbeatMs: number;
 	private active: InternalJob | null = null;
@@ -130,7 +128,6 @@ export class HostSessionJobEngine {
 
 	constructor(opts: JobEngineOptions) {
 		this.host = opts.host;
-		this.jobTimeoutMs = opts.jobTimeoutMs;
 		this.maxTurns = opts.maxTurns;
 		this.heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 	}
@@ -146,7 +143,6 @@ export class HostSessionJobEngine {
 			contextId: input.contextId,
 			text: input.text,
 			content: input.content,
-			deadline: Date.now() + this.jobTimeoutMs,
 			settled: false,
 			dispatched: false,
 			snapshotIndex: 0,
@@ -276,7 +272,7 @@ export class HostSessionJobEngine {
 		job.resolveDone = null;
 	}
 
-	// First abort reason wins (cancelled beats budget beats timeout): it
+	// First abort reason wins (cancelled beats budget): it
 	// decides the job's outcome after the real settle arrives.
 	private requestAbort(job: InternalJob, reason: AbortReason): void {
 		if (job.aborting) {
@@ -296,10 +292,6 @@ export class HostSessionJobEngine {
 		if (job.settled) {
 			return;
 		} // cancelled while queued; done already resolved
-		if (Date.now() > job.deadline) {
-			this.finish(job, { kind: "timeout", stage: "queue" });
-			return;
-		}
 		this.host.touchActivity();
 		const heartbeat = setInterval(
 			() => this.host.touchActivity(),
@@ -310,34 +302,20 @@ export class HostSessionJobEngine {
 			job.dispatched = true;
 			this.active = job;
 			this.host.dispatch(job.content ?? job.text);
-			const remaining = Math.max(1, job.deadline - Date.now());
-			let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
 			const first = await Promise.race([
 				job.settledPromise.then(() => "settled" as const),
 				job.abortPromise.then(() => "abort" as const),
-				new Promise<"timeout">((resolve) => {
-					deadlineTimer = setTimeout(() => {
-						this.requestAbort(job, "timeout");
-						resolve("timeout");
-					}, remaining);
-				}),
 			]);
-			if (deadlineTimer) {
-				clearTimeout(deadlineTimer);
-			}
 			if (first !== "settled") {
-				// An abort was requested (cancel, budget, or the deadline
-				// above): hold the queue until the aborted turn's real
-				// agent_settled arrives, so late turn_ends/replies cannot
-				// cross into the next job.
+				// An abort was requested (cancel or budget): hold the queue
+				// until the aborted turn's real agent_settled arrives, so
+				// late turn_ends/replies cannot cross into the next job.
 				await job.settledPromise;
 			}
-			if (job.abortReason === "timeout") {
-				this.finish(job, { kind: "timeout", stage: "run" });
-			} else if (job.abortReason === "cancelled") {
+			if (job.abortReason === "cancelled") {
 				this.finish(job, { kind: "cancelled" });
 			} else if (job.inputRequest !== null) {
-				// Cancelled/timeout above outrank a pending question, but a
+				// Cancelled above outranks a pending question, but a
 				// recorded question outranks budget: budget may trip on the
 				// very turn that asked (max_turns: 1 asks always would),
 				// and the caller must still receive the question. A

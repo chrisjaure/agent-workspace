@@ -40,6 +40,7 @@ const TOKEN = "sekret-token-xyz";
 type StubMode =
 	| "ok"
 	| "hang"
+	| "slow"
 	| "budget"
 	| "timeout"
 	| "empty"
@@ -90,6 +91,48 @@ class StubExecutor implements AgentExecutor {
 	terminalPublished: Array<string> = [];
 	asked: Set<string> = new Set();
 	private hangResolvers = new Map<string, () => void>();
+
+	private publishCompleted(
+		bus: ExecutionEventBus,
+		taskId: string,
+		contextId: string,
+	) {
+		this.terminalPublished.push(taskId);
+		bus.publish(
+			AgentEvent.artifactUpdate({
+				taskId,
+				contextId,
+				artifact: {
+					artifactId: "reply",
+					name: "reply",
+					description: "",
+					parts: [textPart("stub reply")],
+					metadata: {},
+					extensions: [],
+				},
+				append: false,
+				lastChunk: true,
+				metadata: {},
+			}),
+		);
+		bus.publish(
+			AgentEvent.statusUpdate({
+				taskId,
+				contextId,
+				status: {
+					state: TaskState.TASK_STATE_COMPLETED,
+					message: undefined,
+					timestamp: new Date().toISOString(),
+				},
+				metadata: {},
+			}),
+		);
+	}
+
+	/** Release a "slow" task so it completes normally (no cancel involved). */
+	releaseSlow(taskId: string) {
+		this.hangResolvers.get(taskId)?.();
+	}
 
 	private publishFailure(
 		bus: ExecutionEventBus,
@@ -157,6 +200,12 @@ class StubExecutor implements AgentExecutor {
 						errorKind: "cancelled",
 					},
 				);
+				return;
+			case "slow":
+				await new Promise<void>((r) => {
+					this.hangResolvers.set(taskId, r);
+				});
+				this.publishCompleted(eventBus, taskId, contextId);
 				return;
 			case "budget":
 				this.publishFailure(
@@ -355,7 +404,7 @@ function resetEnsure() {
 
 delete process.env.AGENT_DEPTH;
 const mod = await import("../pi/extensions/subagents/agent-tools.ts");
-const { delegateViaA2a, attachmentRefs } = mod;
+const { delegateViaA2a, attachmentRefs, resolveRegisteredInstance } = mod;
 interface ToolDetails {
 	status?: string;
 	reply?: string;
@@ -376,6 +425,8 @@ interface ToolDef {
 			task?: string;
 			contextId?: string;
 			taskId?: string;
+			timeout?: number;
+			wait?: boolean;
 			attachments?: Array<string>;
 		},
 		signal?: AbortSignal,
@@ -391,12 +442,43 @@ function parseResultObject(text: string): JsonObject {
 	return parsed;
 }
 const tools: Array<ToolDef> = [];
+// Injected stop_agent instance resolution (checkpoint 3): defaults to
+// the stub server; tests override for missing/unreachable instances.
+let stopResolveBehavior: (
+	name: string,
+	contextId: string,
+) => { endpoint: string; token: string } = () => ({ endpoint, token: TOKEN });
+
+// Recorded pi.sendMessage injections (checkpoint 2 watcher delivery).
+interface SentMessage {
+	message: {
+		customType?: string;
+		content?: string;
+		details?: { taskId?: string; status?: string };
+	};
+	options?: { deliverAs?: string; triggerTurn?: boolean };
+}
+const sentMessages: Array<SentMessage> = [];
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test registers through a fake pi
 (mod.default as (pi: unknown, deps: unknown) => void)(
-	{ registerTool: (t: ToolDef) => tools.push(t) },
-	{ ensureSubagent: fakeEnsure },
+	{
+		registerTool: (t: ToolDef) => tools.push(t),
+		sendMessage: (
+			message: SentMessage["message"],
+			options?: SentMessage["options"],
+		) => {
+			sentMessages.push({ message, options });
+		},
+		on: () => () => {},
+	},
+	{
+		ensureSubagent: fakeEnsure,
+		resolveInstance: (name: string, contextId: string) =>
+			stopResolveBehavior(name, contextId),
+	},
 );
 const tool = tools[0];
+const stopTool = tools[1];
 
 type ToolResult = Awaited<ReturnType<ToolDef["execute"]>>;
 function expectErrorKind(res: ToolResult, kind: string, retryable: boolean) {
@@ -459,9 +541,11 @@ after(async () => {
 });
 
 describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
-	test("registers exactly the delegate_agent tool", () => {
-		assert.equal(tools.length, 1);
-		assert.equal(tool.name, "delegate_agent");
+	test("registers delegate_agent and stop_agent", () => {
+		assert.deepEqual(
+			tools.map((t) => t.name),
+			["delegate_agent", "stop_agent"],
+		);
 	});
 
 	test("round trip: ensure receives generated context; token sent on wire but never returned", async () => {
@@ -678,7 +762,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 				{ registerTool: (t: ToolDef) => captured.push(t) },
 				{ ensureSubagent: fakeEnsure },
 			);
-			assert.equal(captured.length, 1);
+			assert.equal(captured.length, 2); // delegate_agent + stop_agent
 			const desc = captured[0].description;
 			assert.ok(desc.includes("- quoted: Quoted desc"), desc);
 			assert.ok(desc.includes("- folded: folded one two lines"), desc);
@@ -862,28 +946,276 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		stubExecutor.mode = "ok";
 	});
 
-	test("overall deadline cancels the subagent task and returns timeout promptly", async () => {
-		stubExecutor.mode = "hang";
-		process.env.AGENT_DELEGATE_DEADLINE_MS = "250";
+	test("wait timeout returns a timeout outcome without cancelling; the task still completes", async () => {
+		stubExecutor.mode = "slow";
 		try {
 			const startedAt = Date.now();
-			const err = await errorKindOf(
-				delegateViaA2a(infoFor(), "slow job deadline", "ctx-1"),
+			const outcome = await delegateViaA2a(
+				infoFor(),
+				"slow job wait timeout",
+				"ctx-1",
+				undefined,
+				{ timeoutMs: 250 },
 			);
-			assert.equal(err.kind, "timeout");
-			assert.match(err.message, /overall deadline/);
-			assert.ok(Date.now() - startedAt < 10_000, "deadline fired promptly");
-			await waitFor(() =>
-				stubExecutor.started.some((s) => s.text === "slow job deadline"),
-			);
+			assert.equal(outcome.status, "timeout");
+			assert.ok(Date.now() - startedAt < 10_000, "wait timeout fired promptly");
 			const task = stubExecutor.started.find(
-				(s) => s.text === "slow job deadline",
+				(s) => s.text === "slow job wait timeout",
 			);
 			assert.ok(task, "task reached the stub executor");
-			await waitFor(() => stubExecutor.cancelSeen.includes(task.id));
+			assert.equal(outcome.taskId, task.id);
+			assert.ok(
+				!stubExecutor.cancelSeen.includes(task.id),
+				"wait expiry must not cancel the task",
+			);
+			// The task is still running server-side and completes normally.
+			assert.ok(
+				!stubExecutor.terminalPublished.includes(task.id),
+				"task still running after wait expiry",
+			);
+			stubExecutor.releaseSlow(task.id);
+			await waitFor(() => stubExecutor.terminalPublished.includes(task.id));
+			assert.ok(
+				!stubExecutor.cancelSeen.includes(task.id),
+				"task completed without ever being cancelled",
+			);
 		} finally {
-			delete process.env.AGENT_DELEGATE_DEADLINE_MS;
 			stubExecutor.mode = "ok";
+		}
+	});
+
+	test("tool timeout param: expiry maps to a timeout result; invalid values fail before ensure", async () => {
+		resetEnsure();
+		sentMessages.length = 0;
+		stubExecutor.mode = "slow";
+		try {
+			const res = await tool.execute("t-timeout", {
+				name: "tester",
+				task: "tool level slow job",
+				timeout: 0.25,
+			});
+			assert.equal(res.details.status, "timeout");
+			assert.equal(res.details.error, undefined);
+			const task = stubExecutor.started.find(
+				(s) => s.text === "tool level slow job",
+			);
+			assert.ok(task, "task reached the stub executor");
+			assert.equal(res.details.taskId, task.id);
+			assert.ok(!stubExecutor.cancelSeen.includes(task.id));
+			stubExecutor.releaseSlow(task.id);
+			await waitFor(() => stubExecutor.terminalPublished.includes(task.id));
+			// The expired-wait watcher delivers the late reply by injection;
+			// drain it here so it cannot land in a later test.
+			await waitFor(() => sentMessages.length >= 1);
+		} finally {
+			stubExecutor.mode = "ok";
+		}
+		for (const bad of [0, -5, Number.NaN, 3_000_000]) {
+			resetEnsure();
+			const res = await tool.execute("t-timeout-bad", {
+				name: "tester",
+				task: "never dispatched",
+				timeout: bad,
+			});
+			const err = expectErrorKind(res, "agent_error", false);
+			assert.match(err.error.message, /timeout/);
+			assert.equal(
+				ensureCalls.length,
+				0,
+				"validation fails before ensuring a pane",
+			);
+		}
+	});
+
+	test("wait:false returns working immediately and completion is injected exactly once", async () => {
+		resetEnsure();
+		sentMessages.length = 0;
+		stubExecutor.mode = "slow";
+		try {
+			const startedAt = Date.now();
+			const res = await tool.execute("t-waitfalse", {
+				name: "tester",
+				task: "background slow job",
+				wait: false,
+			});
+			assert.ok(
+				Date.now() - startedAt < 10_000,
+				"returned without waiting for the reply",
+			);
+			assert.equal(res.details.status, "working");
+			assert.equal(res.details.error, undefined);
+			const task = stubExecutor.started.find(
+				(s) => s.text === "background slow job",
+			);
+			assert.ok(task, "task reached the stub executor");
+			assert.equal(res.details.taskId, task.id);
+			assert.ok(!stubExecutor.cancelSeen.includes(task.id));
+			assert.equal(
+				sentMessages.length,
+				0,
+				"nothing injected before completion",
+			);
+			stubExecutor.releaseSlow(task.id);
+			await waitFor(() => sentMessages.length >= 1);
+			const injected = sentMessages[0].message;
+			assert.equal(injected.customType, "subagent-result");
+			assert.match(injected.content ?? "", /stub reply/);
+			assert.equal(injected.details?.taskId, task.id);
+			assert.deepEqual(sentMessages[0].options, {
+				deliverAs: "steer",
+				triggerTurn: true,
+			});
+			// Exactly once: give any replayed stream event a chance to
+			// double-deliver, then re-check.
+			await new Promise((r) => {
+				setTimeout(r, 300);
+			});
+			assert.equal(sentMessages.length, 1, "completion injected exactly once");
+		} finally {
+			const t = stubExecutor.started.find(
+				(s) => s.text === "background slow job",
+			);
+			if (t) {
+				stubExecutor.releaseSlow(t.id);
+			}
+			stubExecutor.mode = "ok";
+		}
+	});
+
+	test("a blocking call that times out still delivers its late reply by injection", async () => {
+		resetEnsure();
+		sentMessages.length = 0;
+		stubExecutor.mode = "slow";
+		try {
+			const res = await tool.execute("t-timeout-inject", {
+				name: "tester",
+				task: "timeout then deliver job",
+				timeout: 0.25,
+			});
+			assert.equal(res.details.status, "timeout");
+			const task = stubExecutor.started.find(
+				(s) => s.text === "timeout then deliver job",
+			);
+			assert.ok(task, "task reached the stub executor");
+			assert.equal(res.details.taskId, task.id);
+			assert.ok(!stubExecutor.cancelSeen.includes(task.id));
+			stubExecutor.releaseSlow(task.id);
+			await waitFor(() => sentMessages.length >= 1);
+			const injected = sentMessages[0].message;
+			assert.match(injected.content ?? "", /stub reply/);
+		} finally {
+			const t = stubExecutor.started.find(
+				(s) => s.text === "timeout then deliver job",
+			);
+			if (t) {
+				stubExecutor.releaseSlow(t.id);
+			}
+			stubExecutor.mode = "ok";
+		}
+	});
+
+	test("stop_agent cancels a watched task, confirms cancelled, and suppresses its injection", async () => {
+		resetEnsure();
+		sentMessages.length = 0;
+		stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+		// "hang" (not "slow"): resolving it via cancelTask publishes a
+		// canceled terminal state, matching the real receiver's abort path.
+		stubExecutor.mode = "hang";
+		try {
+			const res = await tool.execute("t-stop-dispatch", {
+				name: "tester",
+				task: "stoppable job",
+				contextId: "ctx-stop",
+				wait: false,
+			});
+			assert.equal(res.details.status, "working");
+			const taskId = res.details.taskId;
+			assert.ok(taskId, "working result carries taskId");
+			const stopped = await stopTool.execute("t-stop", {
+				name: "tester",
+				contextId: "ctx-stop",
+				taskId,
+			});
+			assert.equal(stopped.details.status, "cancelled");
+			assert.equal(stopped.details.error, undefined);
+			assert.ok(
+				stubExecutor.cancelSeen.includes(taskId),
+				"cancelTask reached the stub executor",
+			);
+			// Suppress-then-cancel: the terminal canceled state must not
+			// be injected as a watcher result.
+			await new Promise((r) => {
+				setTimeout(r, 400);
+			});
+			assert.equal(sentMessages.length, 0, "no injection for a stopped task");
+		} finally {
+			const t = stubExecutor.started.find((s) => s.text === "stoppable job");
+			if (t) {
+				stubExecutor.releaseSlow(t.id);
+			}
+			stubExecutor.mode = "ok";
+		}
+	});
+
+	test("stop_agent errors without ensuring anything when the instance is missing or unreachable", async () => {
+		resetEnsure();
+		stopResolveBehavior = () => {
+			throw new Error("no running instance registered");
+		};
+		try {
+			const missing = await stopTool.execute("t-stop-missing", {
+				name: "tester",
+				contextId: "ctx-absent",
+				taskId: "task-absent",
+			});
+			expectErrorKind(missing, "agent_error", false);
+			assert.equal(ensureCalls.length, 0, "stop never ensures/spawns a pane");
+			const closedPort = await freePort();
+			stopResolveBehavior = () => ({
+				endpoint: `http://127.0.0.1:${closedPort}`,
+				token: "x",
+			});
+			const unreachable = await stopTool.execute("t-stop-unreachable", {
+				name: "tester",
+				contextId: "ctx-absent",
+				taskId: "task-absent",
+			});
+			expectErrorKind(unreachable, "transport_error", true);
+		} finally {
+			stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+		}
+	});
+
+	test("resolveRegisteredInstance reads the launcher registry and rejects bad handles", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "stop-agent-registry-"));
+		try {
+			writeFileSync(
+				path.join(dir, "tester--ctx-9.json"),
+				JSON.stringify({
+					port: 19_876,
+					paneId: "terminal_1",
+					name: "tester",
+					context: "ctx-9",
+					label: "tester:ctx-9",
+					token: "tok-9",
+					defHash: "abc",
+				}),
+			);
+			assert.deepEqual(
+				resolveRegisteredInstance("tester", "ctx-9", { stateDir: dir }),
+				{ endpoint: "http://127.0.0.1:19876", token: "tok-9" },
+			);
+			assert.throws(
+				() =>
+					resolveRegisteredInstance("tester", "ctx-absent", { stateDir: dir }),
+				/launcher_error|no running instance/,
+			);
+			assert.throws(
+				() => resolveRegisteredInstance("../evil", "ctx-9", { stateDir: dir }),
+				/invalid instance handle/,
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });

@@ -31,15 +31,25 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Node dependencies with `npm ci` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from the root `node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Formatting uses oxfmt, installed as a devDependency by `npm ci` (see [`.oxfmtrc.json`](./.oxfmtrc.json)): Markdown prose is kept unwrapped (`proseWrap: "never"`), JSON and HTML written by other tools are ignored, and you format or verify the tree with `./node_modules/.bin/oxfmt` or `./node_modules/.bin/oxfmt --check`.
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Node dependencies with `npm ci` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from the root `node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Formatting uses oxfmt, installed as a devDependency by `npm ci` (see [`.oxfmtrc.json`](./.oxfmtrc.json)): Markdown prose is kept unwrapped (`proseWrap: "never"`), JSON and HTML written by other tools are ignored, and you format or verify the tree with `mise run format` or `mise run format:check`.
 
 ## Workspace map
 
-- [`pi/`](./pi/README.md) — Pi agent directory, instructions, settings, and extensions.
+- [`pi/`](./pi/README.md) — Pi agent directory (instructions, settings, extensions); `.pi/` beside it is the project-local counterpart that loads only in trusted sessions rooted here. See the [two-directory table](./pi/README.md#two-pi-directories).
 - [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
 - `bin/` — workspace CLI tools; see the command reference below.
 - `scripts/` — standalone helper tools, each documented by its own `--help`.
 - `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
+
+## Entry points
+
+Two human layers; everything else is implementation invoked by path from them or from CI, not a surface to memorize.
+
+| Layer | Invoke | Purpose |
+| --- | --- | --- |
+| Enter | `./agent-workspace` (first run: `mise run setup`) | Start the workspace: Zellij `Agent` layout in the selected agent, pinned tools ready |
+| Operate | `bench …` and the mise tasks (`mise tasks ls` lists them and their purposes) | Day-to-day workspace operations: commands, checks, formatting, updates |
+| Implementation | `scripts/`, `tests/*.sh`, library files | Invoked by path from the layers above or from CI; learn these only when changing them |
 
 ## Commands
 

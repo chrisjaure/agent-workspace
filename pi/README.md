@@ -9,6 +9,19 @@ This directory is the Pi agent directory when launched through `../agent-workspa
 
 Local credentials, trust state, sessions, and generated package data are excluded from version control. The permission system's global policy is in [`extensions/pi-permission-system/config.json`](extensions/pi-permission-system/config.json); this workspace's project-specific policy is in [`../.pi/extensions/pi-permission-system/config.json`](../.pi/extensions/pi-permission-system/config.json). See the [Pi permissions guide](../docs/guides/pi-permissions.md) for scope, reload, and disable options.
 
+## Two Pi directories
+
+`pi/` and `.pi/` are different mechanisms that share a name. Neither is a typo, and neither can be renamed casually: `pi/` is pinned by `PI_CODING_AGENT_DIR`, and `.pi/` is Pi's project-local discovery convention.
+
+|  | `pi/` (agent home) | `.pi/` (project-local) |
+| --- | --- | --- |
+| Job | The agent environment itself: instructions, settings, extensions, skills, and package config for every session launched through `./agent-workspace` | This repo's additions to that environment: project permission policy and the session-provenance extension |
+| Reached by | `bin/lib/workspace-env.sh` sets `PI_CODING_AGENT_DIR` to `pi/`, in every pane including project tabs in other directories | Pi discovers it relative to the session's working directory |
+| Loads when | Always, for sessions using this workspace's Pi setup, whatever directory the session works in | Only for sessions whose working directory is this repo, and only once the project is trusted; untrusted sessions skip it |
+| Tracked vs local | Config is tracked; credentials, trust state, sessions, and installed packages in the same directory are not (see `.gitignore`) | Tracked; it is part of this repo, not of the agent home |
+
+For permission scope, reload, and disable options, see the [permissions guide](../docs/guides/pi-permissions.md).
+
 ## Extensions
 
 These packages are declared in `settings.json`:

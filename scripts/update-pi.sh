@@ -106,4 +106,4 @@ printf 'update-pi: pi %s, typebox %s synced (mise.toml, package.json, package-lo
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 	git diff --stat -- mise.toml package.json package-lock.json
 fi
-printf 'update-pi: next: review the diff, then run: mise run check:full\n'
+printf 'update-pi: next: review the diff, then run: mise run check\n'

@@ -25,7 +25,10 @@ cd "$repo_root" || exit 127
 [ -z "$(git diff --cached --name-only --diff-filter=ACMR -- '*.md' '*.ts')" ] && exit 0
 
 # --- resolve how to invoke oxfmt: decide first, invoke check once below ---
-# Prefer the pinned devDependency; fall back to an oxfmt on PATH.
+# Prefer the pinned devDependency; fall back to an oxfmt on PATH. Resolution
+# is direct, not via the `format` mise task: Git invokes this hook (it is
+# implementation, not a human entry point) and it formats individual staged
+# blobs via stdin below, which a whole-tree task cannot express.
 if [ -x ./node_modules/.bin/oxfmt ]; then
     oxfmt_cmd=(./node_modules/.bin/oxfmt)
 elif command -v oxfmt >/dev/null 2>&1; then

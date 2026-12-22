@@ -20,6 +20,14 @@ zellij = "0.46.1"
 # One-command setup: pinned tools, then Node dependencies (clean install from package-lock.json).
 run = ["mise install", "npm ci"]
 
+[tasks.format]
+description = "Format the tree with oxfmt (see .oxfmtrc.json)"
+run = "./node_modules/.bin/oxfmt"
+
+[tasks."format:check"]
+description = "Verify formatting with oxfmt --check without writing"
+run = "./node_modules/.bin/oxfmt --check"
+
 [tasks.check]
 # Fast loop: typecheck plus affected tests; static gate only when needed.
 description = "Fast, change-aware checks for the iteration loop"

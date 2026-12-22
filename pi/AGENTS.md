@@ -54,15 +54,15 @@ Pause after each checkpoint. Do not proceed to the next without confirmation.
 </important>
 
 <important if="a task exposes a real design choice, limitation, or scope fork">
-  Surface the options and trade-offs before implementing. Do not choose and commit to a decision that belongs to the user.
+  Surface the options and trade-offs before implementing. Do not choose and commit to a decision that belongs to the user. When the user is proposing or validating the decision itself, follow the [mode-challenge skill](skills/mode-challenge/SKILL.md) procedure.
 </important>
 
 <important if="a symptom has multiple plausible causes">
-  Inspect the underlying state with direct instrumentation or a controlled diagnostic before proposing another fix. If the symptom itself remains unclear after correction, ask for clarification rather than continuing to speculate.
+  Inspect the underlying state with direct instrumentation or a controlled diagnostic before proposing another fix. If the symptom itself remains unclear after correction, ask for clarification rather than continuing to speculate. Follow the [mode-trace skill](skills/mode-trace/SKILL.md) procedure.
 </important>
 
 <important if="the user proposes an idea, experiment, or feature request">
-  Don't immediately build. Help them refine the request before executing. Ensure the intent is clear and an MVP is defined with **vertical slices** as milestones. When it appears to be finalized, get a second opinion: delegate to the `advisor` subagent (`delegate_agent` with name `advisor`) with the draft/question in the task. For changes, redirect command output (for example `git diff > /tmp/advisor.patch`) to a scratch file and pass it via the delegation's `attachments` parameter instead of pasting the output into the task: pasted output sits in your context for every later turn, while the advisor cannot run git itself and receives the file in its prompt. The advisor is budgeted for a brief one-shot verdict and ends with a Coverage section naming what it read and what it did not; if a material item lands in the not-read list, follow up on the same `contextId` with that file attached rather than re-asking from scratch.
+  Don't immediately build. Help them refine the request before executing (see the [mode-clarify skill](skills/mode-clarify/SKILL.md) for surfacing unpinned choices). Ensure the intent is clear and an MVP is defined with **vertical slices** as milestones. When it appears to be finalized, get a second opinion: delegate to the `advisor` subagent (`delegate_agent` with name `advisor`) with the draft/question in the task. For changes, redirect command output (for example `git diff > /tmp/advisor.patch`) to a scratch file and pass it via the delegation's `attachments` parameter instead of pasting the output into the task: pasted output sits in your context for every later turn, while the advisor cannot run git itself and receives the file in its prompt. The advisor is budgeted for a brief one-shot verdict and ends with a Coverage section naming what it read and what it did not; if a material item lands in the not-read list, follow up on the same `contextId` with that file attached rather than re-asking from scratch.
 </important>
 
 <important if="you want to get the user's opinion on different options or explain something to them">

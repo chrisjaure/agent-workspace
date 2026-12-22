@@ -9,7 +9,7 @@
 # Usage: sh scripts/update-extensions.sh [--dry-run]
 #   Every npm package in pi/settings.json must be pinned to an exact
 #   x.y.z version ("npm:<name>@<version>"); unpinned or non-npm entries
-#   are refused. Set MIN_RELEASE_AGE_DAYS (default 7) to change the
+#   are refused. Set MIN_RELEASE_AGE_DAYS (default 1) to change the
 #   release-age gate. --dry-run prints the plan without writing anything.
 set -eu
 
@@ -21,7 +21,7 @@ usage() {
 		'Usage: sh scripts/update-extensions.sh [--dry-run]' \
 		'' \
 		"Update the Pi extension pins in pi/settings.json (and pi/README.md specs)" \
-		"to the newest npm release at least MIN_RELEASE_AGE_DAYS (default 7) old." \
+		"to the newest npm release at least MIN_RELEASE_AGE_DAYS (default 1) old." \
 		'Every packages entry must be an npm spec pinned to an exact x.y.z version.'
 }
 
@@ -34,7 +34,7 @@ for arg in "$@"; do
 	esac
 done
 
-min_days=${MIN_RELEASE_AGE_DAYS:-7}
+min_days=${MIN_RELEASE_AGE_DAYS:-1}
 printf '%s\n' "$min_days" | grep -Eq '^[0-9]+$' ||
 	die "MIN_RELEASE_AGE_DAYS must be a non-negative integer: '$min_days'"
 

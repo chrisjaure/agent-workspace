@@ -38,7 +38,7 @@ description = "Update the pi pin in sync everywhere: mise.toml, package.json (@e
 run = "sh scripts/update-pi.sh"
 
 [tasks."update:extensions"]
-description = "Update the Pi extension package pins in pi/settings.json (and pi/README.md specs) to the newest npm release at least MIN_RELEASE_AGE_DAYS (default 7) old. Usage: mise run update:extensions [-- --dry-run]."
+description = "Update the Pi extension package pins in pi/settings.json (and pi/README.md specs) to the newest npm release at least MIN_RELEASE_AGE_DAYS (default 1) old. Usage: mise run update:extensions [-- --dry-run]."
 run = "sh scripts/update-extensions.sh"
 
 [tasks."check:full"]

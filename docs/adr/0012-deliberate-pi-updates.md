@@ -12,8 +12,8 @@ Pi announced its own new releases at startup while the pinned toolchain could no
 
 - Updates arrive through review, not at startup. Workspace-launched Pi sessions do not check for a newer Pi or extension versions on launch.
 - Pi and its extension packages are pinned to exact versions. Version moves happen only as deliberate, reviewed changes.
-- A scheduled automation proposes combined Pi-plus-extension bumps on a weekly cadence and opens them for human review and merge. There is no automatic merging.
-- A proposed version must have been published at least seven days before it can be proposed, and a bump never proposes a downgrade. The age gate supersedes the previous shorter gate for proposed pins so a release cannot be proposed inside its first week.
+- A scheduled automation proposes combined Pi-plus-extension bumps on a daily cadence and opens them for human review and merge. There is no automatic merging.
+- A proposed version must have been published at least 24 hours before it can be proposed, and a bump never proposes a downgrade. The gate matches the existing 24-hour minimum release age on the pinned toolchain, so a version is proposed only once it is installable here.
 - The combined bump must pass the full verification gate inside the automation run before a pull request is opened, rather than relying on the pull-request checks that a token-created pull request cannot reliably trigger.
 - If a combined bump fails verification, no pull request is opened.
 
@@ -23,7 +23,7 @@ Pi announced its own new releases at startup while the pinned toolchain could no
 - Fully offline startup: rejected. It also freezes unrelated startup refreshes (such as the model catalog) that were not part of the complaint.
 - Condense rather than suppress the extension changelog notice: rejected. One line per package still leaves the notice cadence unchanged.
 - Managed dependency bots for the standard manifests only: rejected for now. They do not express this workspace's cross-surface pin synchronization or release-age invariants without substantial custom configuration, and the Pi pin spans more than one manifest.
-- Separate pull requests for Pi and extensions: rejected. No invariant spans the two version sets, but one combined review unit keeps the weekly cadence to a single decision; either piece can still be reverted or split if combined failures prove common.
+- Separate pull requests for Pi and extensions: rejected. No invariant spans the two version sets, but one combined review unit keeps the daily cadence to a single decision; either piece can still be reverted or split if combined failures prove common.
 - A personal-access or app token so pull-request checks run on bot pull requests: deferred. The ephemeral per-run token plus the in-automation gate covers verification without a long-lived credential; revisit if visible pull-request status becomes necessary.
 
 ## Consequences

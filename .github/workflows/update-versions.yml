@@ -2,9 +2,9 @@ name: update-versions
 
 on:
   schedule:
-    # Weekly, Mondays 06:00 UTC. Scheduled workflows run from the default
+    # Daily at 06:00 UTC. Scheduled workflows run from the default
     # branch, so this takes effect once merged to main.
-    - cron: "0 6 * * 1"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,8 +24,8 @@ jobs:
     env:
       # Explicit release-age gates: runners do not inherit the local mise
       # config that update-pi.sh's "mise latest pi" relies on.
-      MISE_MINIMUM_RELEASE_AGE: 7d
-      MIN_RELEASE_AGE_DAYS: "7"
+      MISE_MINIMUM_RELEASE_AGE: 24h
+      MIN_RELEASE_AGE_DAYS: "1"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +49,7 @@ jobs:
           {
             echo "## Intent"
             echo
-            echo "Scheduled weekly update of the pi pin and the Pi extension package pins to the newest releases that pass the 7-day release-age gate. Extension pins are exact versions in pi/settings.json (Pi does not check them at startup), so bumps land here for review instead of arriving unannounced at launch."
+            echo "Scheduled daily update of the pi pin and the Pi extension package pins to the newest releases that pass the 24-hour release-age gate. Extension pins are exact versions in pi/settings.json (Pi does not check them at startup), so bumps land here for review instead of arriving unannounced at launch."
             echo
             echo "## Decisions"
             echo

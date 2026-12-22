@@ -19,6 +19,7 @@ shellcheck \
     agent-workspace \
     scripts/pi-session-provenance \
     scripts/update-pi.sh \
+    scripts/update-extensions.sh \
     bin/bench \
     bin/bench-commands/diff \
     bin/bench-commands/doctor \

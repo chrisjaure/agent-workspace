@@ -18,11 +18,22 @@ pkg="@earendil-works/pi-coding-agent"
 printf_err() { printf '%s\n' "$*" >&2; }
 die() { printf_err "update-pi: $*"; exit 1; }
 
+usage() {
+	printf '%s\n' \
+		'Usage: sh scripts/update-pi.sh [--dry-run] [VERSION]' \
+		'' \
+		"Update the workspace Pi pin in sync everywhere: mise.toml, package.json" \
+		"(@earendil-works/pi-coding-agent plus typebox matched to that build)," \
+		'package-lock.json, and the installed pi binary. Without VERSION, resolve' \
+		"via mise latest pi (respecting minimum_release_age)."
+}
+
 dry_run=0
 target=""
 for arg in "$@"; do
 	case "$arg" in
 	--dry-run) dry_run=1 ;;
+	--help | -h) usage; exit 0 ;;
 	-*) die "unknown option: $arg (usage: update-pi.sh [--dry-run] [VERSION])" ;;
 	*)
 		[ -z "$target" ] || die "unexpected extra argument: $arg"
@@ -31,7 +42,14 @@ for arg in "$@"; do
 	esac
 done
 
-repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
+# Bootstrap only locates the sibling library by script path; root
+# discovery itself is the shared workspace_root_from primitive.
+script_dir=$(CDPATH='' cd -P "$(dirname "$0")" && pwd) ||
+	die "could not resolve script directory from $0"
+# shellcheck source=../bin/lib/workspace-env.sh
+. "$script_dir/../bin/lib/workspace-env.sh"
+repo_root=$(workspace_root_from "$0") ||
+	die "could not find the workspace root from $0"
 cd "$repo_root"
 for tool in node npm mise; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH; run through mise (mise run update:pi)"

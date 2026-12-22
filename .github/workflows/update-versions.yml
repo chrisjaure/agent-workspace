@@ -1,0 +1,90 @@
+name: update-versions
+
+on:
+  schedule:
+    # Daily at 06:00 UTC. Scheduled workflows run from the default
+    # branch, so this takes effect once merged to main.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-versions
+  cancel-in-progress: false
+
+jobs:
+  update-versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # Explicit release-age gates: runners do not inherit the local mise
+      # config that update-pi.sh's "mise latest pi" relies on.
+      MISE_MINIMUM_RELEASE_AGE: 24h
+      MIN_RELEASE_AGE_DAYS: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pinned tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Update pi pin
+        run: mise run update:pi 2>&1 | tee "$RUNNER_TEMP/update-pi.log"
+      - name: Update extension pins
+        run: mise run update:extensions 2>&1 | tee "$RUNNER_TEMP/update-extensions.log"
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Check formatting
+        run: mise run format:check
+      # Gate before PR creation: a PR opened with GITHUB_TOKEN does not
+      # reliably trigger check.yml, so the PR must only exist once this
+      # same diff has passed the full gate here.
+      - name: Full gate
+        run: mise run check:full
+      - name: Compose pull request body
+        run: |
+          {
+            echo "## Intent"
+            echo
+            echo "Scheduled daily update of the pi pin and the Pi extension package pins to the newest releases that pass the 24-hour release-age gate. Extension pins are exact versions in pi/settings.json (Pi does not check them at startup), so bumps land here for review instead of arriving unannounced at launch."
+            echo
+            echo "## Decisions"
+            echo
+            echo "- **Combined update.** Pi and extension pins move together in one pull request; revert the merge to undo both."
+            echo "- **Gate ran before this PR was created.** A PR opened with GITHUB_TOKEN does not reliably trigger the check workflow, so check:full passed on this diff inside the update workflow."
+            echo "- **No ADR:** routine application of the accepted pin-update policy; no new trade-off."
+            echo
+            echo "## Validation"
+            echo
+            echo "Evidence for the reviewer: [this workflow run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) passed mise run format:check and mise run check:full on this diff before creating the PR. Not verified: runtime behavior of the new extension versions, which CI does not install; launch pi once after merging to confirm."
+            echo
+            echo "Updater output:"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/update-pi.log"
+            cat "$RUNNER_TEMP/update-extensions.log"
+            echo '```'
+            echo
+            echo "Diffstat:"
+            echo
+            echo '```'
+            git diff --stat
+            echo '```'
+          } >"$RUNNER_TEMP/pr-body.md"
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          branch: update-versions
+          delete-branch: true
+          commit-message: "chore(build): update pi and extension pins"
+          title: "chore(build): update pi and extension pins"
+          body-path: ${{ runner.temp }}/pr-body.md
+          add-paths: |
+            mise.toml
+            package.json
+            package-lock.json
+            pi/settings.json
+            pi/README.md

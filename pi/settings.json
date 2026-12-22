@@ -5,10 +5,10 @@
   "defaultModel": "muse-ember-1.1",
   "defaultThinkingLevel": "medium",
   "packages": [
-    "npm:@gotgenes/pi-permission-system",
-    "npm:pi-context-view",
-    "npm:pi-zentui",
-    "npm:pi-blackhole"
+    "npm:@gotgenes/pi-permission-system@55.0.0",
+    "npm:pi-context-view@0.10.0",
+    "npm:pi-zentui@0.35.0",
+    "npm:pi-blackhole@0.6.0"
   ],
   "compaction": {
     "enabled": false
@@ -24,7 +24,10 @@
     "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "55.0.0",
     "{\"source\":\"npm:pi-context-view\",\"scope\":\"user\"}": "0.10.0",
     "{\"source\":\"npm:@sting8k/pi-vcc\",\"scope\":\"user\"}": "0.13.1",
-    "{\"source\":\"npm:pi-blackhole\",\"scope\":\"user\"}": "0.6.0"
+    "{\"source\":\"npm:pi-blackhole\",\"scope\":\"user\"}": "0.6.0",
+    "{\"source\":\"npm:@gotgenes/pi-permission-system@55.0.0\",\"scope\":\"user\"}": "55.0.0",
+    "{\"source\":\"npm:pi-context-view@0.10.0\",\"scope\":\"user\"}": "0.10.0",
+    "{\"source\":\"npm:pi-blackhole@0.6.0\",\"scope\":\"user\"}": "0.6.0"
   },
   "extensions": [],
   "enabledModels": [

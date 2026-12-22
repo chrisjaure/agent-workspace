@@ -1,8 +1,9 @@
 // Programmatic A2A client primitives for talking to a subagent receiver:
 // bearer-authenticated SDK client construction, user-message building, and
 // reply/failure extraction from Task/Message results. Delegation policy
-// (deadlines, polling, error-kind mapping) lives with the caller
-// (agent-tools.ts); these helpers stay transport-level and reusable.
+// (deadlines, polling, error-kind mapping) lives with the callers
+// (delegate-client.ts, delegate-errors.ts, and the completion watcher);
+// these helpers stay transport-level and reusable.
 import type { AgentCard, Message, Part, Task } from "@a2a-js/sdk";
 import { Role, TaskState } from "@a2a-js/sdk";
 import {

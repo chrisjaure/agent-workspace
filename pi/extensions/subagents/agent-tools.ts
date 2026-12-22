@@ -46,12 +46,10 @@ import {
 	sleep,
 } from "./async.ts";
 import { parseDefinition } from "./definition.ts";
-import {
-	ensureSubagent,
-	resolveWorkspaceRoot,
-	LauncherError,
-} from "./launcher.ts";
-import { agentStateDir, readRegistry, REGISTRY_SUFFIX } from "./registry.ts";
+import { ensureSubagent, resolveWorkspaceRoot } from "./launcher.ts";
+import { agentStateDir } from "./registry.ts";
+import { ensure, resolveRegisteredInstance } from "./delegate-instances.ts";
+import type { RegisteredInstance } from "./delegate-instances.ts";
 import type { LaunchInfo } from "./launcher.ts";
 import {
 	DelegateError,
@@ -65,6 +63,8 @@ import type { DelegateErrorKind } from "./delegate-errors.ts";
 import { attachmentRefs, MAX_ATTACHMENTS } from "./delegate-attachments.ts";
 
 export { attachmentRefs, MAX_ATTACHMENTS };
+export { resolveRegisteredInstance };
+export type { RegisteredInstance };
 
 /** Result details for stop_agent: a confirmed cancel, a cancel whose
  * confirmation timed out, or a task that had already finished. */
@@ -130,108 +130,6 @@ export interface DelegateDeps {
 	stateDir?: string;
 }
 
-/** A running instance's connection details, resolved from the registry. */
-export interface RegisteredInstance {
-	endpoint: string;
-	token: string;
-}
-
-const INSTANCE_NAME_RE = /^[a-z0-9_-]+$/;
-const INSTANCE_CONTEXT_RE = /^[A-Za-z0-9_-]+$/;
-
-/**
- * Resolve a running instance's endpoint/token from the launcher
- * registry by name+context, without ensuring or spawning anything
- * (stop_agent must never resurrect a pane just to cancel into it).
- * Throws DelegateError when no usable instance is registered.
- */
-export function resolveRegisteredInstance(
-	name: string,
-	contextId: string,
-	opts?: { stateDir?: string; workspaceRoot?: string },
-): RegisteredInstance {
-	if (!INSTANCE_NAME_RE.test(name) || !INSTANCE_CONTEXT_RE.test(contextId)) {
-		throw new DelegateError(
-			"agent_error",
-			`invalid instance handle '${name}' (${contextId})`,
-			false,
-		);
-	}
-	const root = opts?.workspaceRoot ?? resolveWorkspaceRoot();
-	const stateDir = opts?.stateDir ?? (root ? agentStateDir(root) : undefined);
-	if (!stateDir) {
-		throw new DelegateError(
-			"launcher_error",
-			"cannot resolve the workspace state dir for instance lookup",
-			false,
-		);
-	}
-	const file = path.join(stateDir, `${name}--${contextId}${REGISTRY_SUFFIX}`);
-	const reg = readRegistry(file);
-	if (
-		reg.port === undefined ||
-		!reg.token ||
-		reg.name !== name ||
-		reg.context !== contextId
-	) {
-		throw new DelegateError(
-			"launcher_error",
-			`no running instance registered for '${name}' (${contextId})`,
-			false,
-		);
-	}
-	return { endpoint: `http://127.0.0.1:${reg.port}`, token: reg.token };
-}
-
-async function ensure(
-	name: string,
-	contextId: string | undefined,
-	signal: AbortSignal | undefined,
-	ensureFn: typeof ensureSubagent = ensureSubagent,
-): Promise<LaunchInfo> {
-	try {
-		const info = await ensureFn(name, contextId ?? "", { signal });
-		// Validate before trusting: a stale or foreign process must never
-		// silently become this delegation's endpoint.
-		if (
-			!/^http:\/\/127\.0\.0\.1:\d+$/.test(info.endpoint) ||
-			info.name !== name
-		) {
-			throw new DelegateError(
-				"launcher_error",
-				`launcher returned invalid endpoint for agent '${name}': ${JSON.stringify(info)?.slice(0, ENDPOINT_PREVIEW_CHARS)}`,
-				false,
-			);
-		}
-		return info;
-	} catch (error) {
-		if (error instanceof DelegateError) {
-			throw error;
-		}
-		if (
-			signal?.aborted ||
-			(error instanceof Error && error.name === "AbortError") ||
-			(error instanceof LauncherError && error.kind === "aborted")
-		) {
-			throw new DelegateError(
-				"aborted",
-				"delegate_agent aborted (caller cancelled)",
-			);
-		}
-		if (error instanceof LauncherError) {
-			throw new DelegateError(
-				"launcher_error",
-				`launcher failed for agent '${name}': ${error.message}`,
-				error.permanent ? false : undefined,
-			);
-		}
-		throw new DelegateError(
-			"launcher_error",
-			`launcher failed for agent '${name}': ${errMessage(error)}`,
-		);
-	}
-}
-
 // --- A2A delegation client ---
 //
 // Async flow: sendMessage(returnImmediately) acknowledges with a working
@@ -254,7 +152,6 @@ const ACK_GRACE_MS = 2000;
 /** Max wait timeout in seconds: Pi's bash tool cap (int32 milliseconds). */
 const MAX_TIMEOUT_SECONDS = 2_147_483.647;
 const MS_PER_SECOND = 1000;
-const ENDPOINT_PREVIEW_CHARS = 200;
 const CONTEXT_ID_RANDOM_RANGE = 1_000_000;
 
 /**

@@ -21,6 +21,15 @@ import path from "node:path";
 
 export const REGISTRY_SUFFIX = ".json";
 
+/** Path of the registry file for one instance: `<stateDir>/<name>--<context>.json`. */
+export function registryPath(
+	stateDir: string,
+	name: string,
+	contextId: string,
+): string {
+	return path.join(stateDir, `${name}--${contextId}${REGISTRY_SUFFIX}`);
+}
+
 const STATE_DIR_HASH_CHARS = 16;
 const MAX_TCP_PORT = 65_535;
 const JSON_INDENT_SPACES = 2;

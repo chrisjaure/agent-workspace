@@ -46,6 +46,8 @@ Run the workspace checks before opening a pull request: `mise run check`.
 
 CI runs the full gate (`mise run check:full`) on pull requests and pushes to `main`.
 
+The full gate shellchecks the workspace's shell scripts. While editing a shell script, run `mise exec -- shellcheck <script>` on it and resolve findings or document intentional suppressions.
+
 ## Pull request descriptions
 
 Use this format. Scale it to the change: a tiny PR needs only Intent and Validation; omit Review follow-up and Deferred when they are empty rather than writing "N/A".

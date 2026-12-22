@@ -47,8 +47,8 @@ Two human layers; everything else is implementation invoked by path from them or
 
 | Layer | Invoke | Purpose |
 | --- | --- | --- |
-| Enter (L0) | `./agent-workspace` (first run: `mise run setup`) | Start the workspace: Zellij `Agent` layout in the selected agent, pinned tools ready |
-| Operate (L1) | `bench …` and the mise tasks (`mise tasks ls` lists them and their purposes) | Day-to-day workspace operations: commands, checks, formatting, updates |
+| Enter | `./agent-workspace` (first run: `mise run setup`) | Start the workspace: Zellij `Agent` layout in the selected agent, pinned tools ready |
+| Operate | `bench …` and the mise tasks (`mise tasks ls` lists them and their purposes) | Day-to-day workspace operations: commands, checks, formatting, updates |
 | Implementation | `scripts/`, `tests/*.sh`, library files | Invoked by path from the layers above or from CI; learn these only when changing them |
 
 ## Commands

@@ -20,7 +20,7 @@ Local credentials, trust state, sessions, and generated package data are exclude
 | Loads when | Always, for sessions using this workspace's Pi setup, whatever directory the session works in | Only for sessions whose working directory is this repo, and only once the project is trusted; untrusted sessions skip it |
 | Tracked vs local | Config is tracked; credentials, trust state, sessions, and installed packages in the same directory are not (see `.gitignore`) | Tracked; it is part of this repo, not of the agent home |
 
-Permission scope follows the same split: `pi/` holds the global policy for this Pi setup and `.pi/` holds only rules that should differ for this repo. The [permissions guide](../docs/guides/pi-permissions.md) owns scope, reload, and disable details.
+For permission scope, reload, and disable options, see the [permissions guide](../docs/guides/pi-permissions.md).
 
 ## Extensions
 

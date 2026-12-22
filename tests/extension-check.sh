@@ -78,7 +78,7 @@ if [ "$full" -eq 1 ]; then
 	printf 'extension-check: full mode (version sync ok: pi %s, typebox %s)\n' "$mise_pi" "$pkg_typebox"
 fi
 
-printf 'extension-check: typechecking pi/extensions\n'
+printf 'extension-check: typechecking root project\n'
 node_modules/.bin/tsrs --noEmit -p tsconfig.json
 
 printf 'extension-check: typechecking tests\n'

@@ -14,6 +14,7 @@ When adding workspace functionality, prefer composable primitives over fixed, si
 
 # Repository guidance
 
+- Canonical workspace entry points are the mise tasks in `mise.toml`: run `mise tasks ls` (and `mise tasks info <task>` for usage) before inventing a command sequence; task descriptions there are the source of truth for what each task does.
 - Avoid needless coupling to specific tools. Prefer standard interfaces and user configuration (for example, use `$EDITOR` rather than hard-coding an editor).
 - Keep tool-specific integrations explicit and localized; add dependencies only when the workflow needs them.
 - Use Conventional Commits; see `CONTRIBUTING.md`.

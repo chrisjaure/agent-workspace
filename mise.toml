@@ -25,6 +25,10 @@ run = ["mise install", "npm ci"]
 description = "Fast, change-aware checks for the iteration loop"
 run = "sh tests/check-report.sh sh tests/check-fast.sh"
 
+[tasks."update:pi"]
+description = "Update the pi pin in sync everywhere: mise.toml, package.json (@earendil-works/pi-coding-agent, plus typebox matched to that build's typebox dependency), package-lock.json, and the installed pi binary. Usage: mise run update:pi [-- --dry-run] [VERSION]. No VERSION resolves via `mise latest pi` (respects minimum_release_age); an explicit VERSION must pass the same gate."
+run = "sh scripts/update-pi.sh"
+
 [tasks."check:full"]
 # Full gate: what CI runs. Preserves every check the individual scripts do.
 description = "Full gate: every static and behavioral check"

@@ -30,7 +30,13 @@ import {
 	TaskState,
 } from "./client.ts";
 import type { AttachmentRef, Client, Task } from "./client.ts";
-import { deadlineSignal, pollUntil, signalOrDeadline, sleep } from "./async.ts";
+import {
+	combineSignals,
+	deadlineSignal,
+	pollUntil,
+	signalOrDeadline,
+	sleep,
+} from "./async.ts";
 import { parseDefinition } from "./definition.ts";
 import {
 	ensureSubagent,
@@ -592,7 +598,11 @@ export async function delegateViaA2a(
 	// The wait deadline is set from the ack below; until then it is
 	// infinite, so card fetch/dispatch are bounded only by caller abort
 	// (loopback refuse/reset surfaces promptly as a transport error).
+	// The card fetch carries the caller signal via the client options;
+	// dispatchController additionally bounds a dispatch fetch that
+	// outlives the ack grace after a caller abort (see catch below).
 	let waitDeadlineAt = Infinity;
+	const dispatchController = new AbortController();
 	const timeoutOutcome = (id: string): DelegateOutcome => ({
 		status: "timeout",
 		contextId,
@@ -607,15 +617,25 @@ export async function delegateViaA2a(
 		client = await createSubagentClient({
 			baseUrl: endpoint,
 			token: info.token,
-			// Card fetch has no per-call signal option, so synthesize a
-			// deadline signal when the SDK passes none. When a per-call
-			// signal exists (dispatch/poll: caller+deadline; cancel: fresh
+			// The card fetch has no per-call signal from the SDK, so the
+			// caller signal rides the client options (see client.ts).
+			signal: callerSignal,
+			// Synthesize a deadline signal when the SDK passes none. When a
+			// per-call signal exists (poll: caller+deadline; cancel: fresh
 			// timeout), pass it through untouched: composing caller/deadline
-			// here would immediately abort the cancel-on-abort request.
+			// here would immediately abort the cancel-on-abort request when
+			// the caller signal has already fired. dispatchController rides
+			// only the no-per-call-signal branch (dispatch, card fetch), so
+			// aborting it on the catch path cannot disturb cancel/poll.
 			fetchImpl: (input, init) =>
 				fetch(input, {
 					...init,
-					signal: signalOrDeadline(init?.signal, waitDeadlineAt),
+					signal:
+						init?.signal ??
+						combineSignals(
+							signalOrDeadline(undefined, waitDeadlineAt),
+							dispatchController.signal,
+						),
 				}),
 		});
 	} catch (error) {
@@ -759,7 +779,17 @@ export async function delegateViaA2a(
 		}
 		throw terminalFailure(task);
 	} catch (error) {
+		// dispatchController is aborted only after any cancel-on-abort
+		// below has run: the SDK transport does not propagate the cancel
+		// call's signal into its fetch, so the cancel fetch rides the
+		// no-per-call-signal branch above and must not see an aborted
+		// controller. A grace-expired dispatch (no taskId yet) still gets
+		// aborted here, forfeiting its late-ack cancel: bounded
+		// resources win over a wedged receiver leaking the request.
 		if (error instanceof DelegateError) {
+			if (callerSignal?.aborted) {
+				dispatchController.abort();
+			}
 			throw error;
 		}
 		if (taskId && callerSignal?.aborted) {
@@ -773,6 +803,9 @@ export async function delegateViaA2a(
 			// deadline signal fired) is a wait expiry, not a transport
 			// failure: return the timeout outcome, still without cancelling.
 			return timeoutOutcome(taskId);
+		}
+		if (callerSignal?.aborted) {
+			dispatchController.abort();
 		}
 		throw classifyDelegateError(error, endpoint, callerSignal);
 	}
@@ -897,6 +930,8 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 					const client = await createSubagentClient({
 						baseUrl: entry.endpoint,
 						token: entry.token,
+						// Abort/shutdown must also bound the card fetch.
+						signal: entry.controller.signal,
 					});
 					if (entry.controller.signal.aborted) {
 						return;
@@ -910,7 +945,12 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						deliverWatcherTask(entry, task);
 						return;
 					}
-					failures = 0;
+					// NOTE: failures is NOT reset on a successful getTask: a
+					// stream that always fails while getTask keeps answering
+					// "working" would otherwise loop forever without ever
+					// reaching failWatcher. Reset only after a stream that
+					// actually produced events (below).
+					let sawEvent = false;
 					for await (const event of client.resubscribeTask(
 						{ id: entry.taskId, tenant: "" },
 						{ signal: entry.controller.signal },
@@ -918,6 +958,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						if (entry.controller.signal.aborted || entry.delivered) {
 							break;
 						}
+						sawEvent = true;
 						const payload = event.payload;
 						if (!payload) {
 							continue;
@@ -937,6 +978,13 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 					if (entry.controller.signal.aborted || entry.delivered) {
 						return;
 					}
+					if (!sawEvent) {
+						// A stream ending without a single event (or a
+						// resubscribe that resolves empty) made no progress:
+						// count it like a failure via the catch below.
+						throw new Error("task stream ended without events");
+					}
+					failures = 0;
 					// Stream ended or hinted terminal: loop to reconcile via
 					// getTask. The pause also prevents a tight loop when the
 					// server closes streams immediately.
@@ -989,15 +1037,32 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	 * Suppress a task's pending watcher delivery and abort its stream.
 	 * Called before awaiting cancellation so a completion racing the
 	 * cancel cannot inject a result for a task the caller just stopped.
+	 * Returns the suppressed entry so a failed stop can restore it via
+	 * resumeWatching instead of silently losing a still-running task.
 	 */
-	function stopWatching(taskId: string): void {
+	function stopWatching(taskId: string): WatcherEntry | undefined {
 		const entry = watchers.get(taskId);
 		if (!entry) {
-			return;
+			return undefined;
 		}
 		entry.delivered = true;
 		entry.controller.abort();
 		watchers.delete(taskId);
+		return entry;
+	}
+
+	/** Re-register a suppressed watcher (fresh entry) after a failed stop. */
+	function resumeWatching(entry: WatcherEntry | undefined): void {
+		if (!entry) {
+			return;
+		}
+		watchTask({
+			name: entry.name,
+			contextId: entry.contextId,
+			taskId: entry.taskId,
+			endpoint: entry.endpoint,
+			token: entry.token,
+		});
 	}
 
 	pi.on?.("session_shutdown", () => {
@@ -1037,7 +1102,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			timeout: Type.Optional(
 				Type.Number({
 					description:
-						'Timeout in seconds (optional, no default timeout): how long to wait for the reply. When it expires the subagent keeps running (nothing is cancelled) and the result is {status:"timeout",taskId,contextId} instead of a reply; its reply is then delivered later as a message in this session. Leave unset to wait until the subagent finishes or pauses for input.',
+						'Timeout in seconds (optional, no default timeout): the wait budget for the reply, starting once the dispatch is acknowledged (pane launch and dispatch are not counted). When it expires the subagent keeps running (nothing is cancelled) and the result is {status:"timeout",taskId,contextId} instead of a reply; its reply is then delivered later as a message in this session. Leave unset to wait until the subagent finishes or pauses for input.',
 				}),
 			),
 			wait: Type.Optional(
@@ -1060,7 +1125,10 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
 			let endpoint: string | undefined;
 			try {
-				const timeoutMs = resolveTimeoutMs(params.timeout);
+				// wait:false ignores timeout entirely (documented): do not
+				// validate a value that cannot affect the call.
+				const timeoutMs =
+					params.wait === false ? undefined : resolveTimeoutMs(params.timeout);
 				const refs = attachmentRefs(params.attachments ?? []);
 				const info = await ensure(
 					params.name,
@@ -1204,25 +1272,42 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				const instance = resolveWithDeps(params.name, params.contextId);
 				// Suppress delivery before awaiting cancellation to narrow
 				// the completion-versus-stop race (advisor checkpoint 3).
-				stopWatching(params.taskId);
+				const suppressed = stopWatching(params.taskId);
+				// One deadline bounds the whole stop end to end (card fetch,
+				// cancel RPC, confirmation): a wedged receiver cannot hold
+				// this tool open past the bound. If stopping fails, the
+				// suppressed watcher is restored so a still-running task's
+				// result is not silently lost.
+				const stopSignal = AbortSignal.timeout(CANCEL_TIMEOUT_MS);
 				let client: Client;
 				try {
 					client = await createSubagentClient({
 						baseUrl: instance.endpoint,
 						token: instance.token,
+						signal: stopSignal,
 					});
 				} catch (error) {
+					resumeWatching(suppressed);
 					throw classifyDelegateError(error, instance.endpoint, undefined);
 				}
-				// Bounded: bestEffortCancel races the cancel RPC at 5s and
-				// swallows its errors, so a wedged receiver cannot hold
-				// this tool open.
-				await bestEffortCancel(client, params.taskId);
+				try {
+					// Strict, unlike the abort paths' bestEffortCancel: an
+					// explicit stop must report failure honestly (unknown
+					// task, unauthorized, wedged receiver) instead of a
+					// hollow cancel_requested.
+					await client.cancelTask(
+						{ id: params.taskId, tenant: "", metadata: {} },
+						{ signal: stopSignal },
+					);
+				} catch (error) {
+					resumeWatching(suppressed);
+					throw classifyDelegateError(error, instance.endpoint, undefined);
+				}
 				let status: StopDetails["status"] = "cancel_requested";
 				try {
 					const task = await client.getTask(
 						{ id: params.taskId, tenant: "" },
-						{ signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) },
+						{ signal: stopSignal },
 					);
 					const state = task.status?.state;
 					if (state === TaskState.TASK_STATE_CANCELED) {

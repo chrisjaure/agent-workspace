@@ -47,6 +47,23 @@ export function signalOrDeadline(
 		: undefined;
 }
 
+/**
+ * Combine two optional signals into one that fires when either does.
+ * Returns whichever is present when only one is, undefined when neither.
+ */
+export function combineSignals(
+	a: AbortSignal | undefined,
+	b: AbortSignal | undefined,
+): AbortSignal | undefined {
+	if (!a) {
+		return b;
+	}
+	if (!b) {
+		return a;
+	}
+	return AbortSignal.any([a, b]);
+}
+
 /** Abortable sleep: resolves early (does not reject) when the signal fires. */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {

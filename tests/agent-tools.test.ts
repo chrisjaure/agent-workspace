@@ -7,6 +7,7 @@
 //
 // Run: sh tests/extension-check.sh, or node --test tests/agent-tools.test.ts
 import assert from "node:assert/strict";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -539,6 +540,181 @@ after(async () => {
 		server.close(() => r());
 	});
 });
+
+/**
+ * Minimal raw JSON-RPC fake A2A server: the SDK stub executor cannot
+ * express per-method failures (cancel errors, stream errors, a hanging
+ * card fetch), which the reviewer-finding regression tests need. Wire
+ * shapes mirror the v1.0 JSONRPC transport (result oneof wrappers,
+ * TASK_STATE_* enum names, {text} parts).
+ */
+interface FakeA2aState {
+	taskState: string;
+	cancelMode: "ok" | "error";
+	streamMode: "error" | "end" | "hang";
+	hangCard: boolean;
+	reply: string;
+}
+
+async function startFakeA2aServer(): Promise<{
+	endpoint: string;
+	state: FakeA2aState;
+	close: () => Promise<void>;
+}> {
+	const state: FakeA2aState = {
+		taskState: "TASK_STATE_WORKING",
+		cancelMode: "ok",
+		streamMode: "error",
+		hangCard: false,
+		reply: "fake reply",
+	};
+	let port = 0;
+	const taskObj = (id: string, contextId: string) => ({
+		id,
+		contextId,
+		status: { state: state.taskState, timestamp: new Date().toISOString() },
+		artifacts:
+			state.taskState === "TASK_STATE_COMPLETED"
+				? [
+						{
+							artifactId: "reply",
+							name: "reply",
+							parts: [{ text: state.reply }],
+						},
+					]
+				: [],
+		history: [],
+		metadata: {},
+	});
+	const server = createHttpServer((req, res) => {
+		const url = req.url ?? "";
+		if (req.method === "GET" && url.includes("/.well-known/")) {
+			if (state.hangCard) {
+				return; // never respond: a wedged card fetch
+			}
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					name: "fake",
+					description: "fake subagent",
+					supportedInterfaces: [
+						{
+							url: `http://127.0.0.1:${port}/`,
+							protocolBinding: "JSONRPC",
+							protocolVersion: "1.0",
+							tenant: "",
+						},
+					],
+					version: "1.0.0",
+					capabilities: {
+						streaming: true,
+						pushNotifications: false,
+						extensions: [],
+					},
+					securitySchemes: {},
+					securityRequirements: [],
+					defaultInputModes: ["text/plain"],
+					defaultOutputModes: ["text/plain"],
+					skills: [],
+					signatures: [],
+				}),
+			);
+			return;
+		}
+		if (req.method !== "POST") {
+			res.writeHead(404);
+			res.end();
+			return;
+		}
+		const chunks: Array<Buffer> = [];
+		req.on("data", (chunk: Buffer) => chunks.push(chunk));
+		req.on("end", () => {
+			const rpc = toJsonObject(
+				JSON.parse(Buffer.concat(chunks).toString("utf8")),
+			);
+			const method = typeof rpc?.method === "string" ? rpc.method : "";
+			const params = toJsonObject(rpc?.params) ?? {};
+			const id = rpc?.id ?? null;
+			const reply = (result: unknown) => {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+			};
+			const replyError = (message: string) => {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						jsonrpc: "2.0",
+						id,
+						error: { code: -32_000, message },
+					}),
+				);
+			};
+			const paramId =
+				typeof params.id === "string"
+					? params.id
+					: typeof params.name === "string"
+						? params.name.replace("tasks/", "")
+						: "fake-task-1";
+			const message = toJsonObject(params.message);
+			const contextId =
+				typeof message?.contextId === "string" && message.contextId
+					? message.contextId
+					: "ctx-fake";
+			// v1.0 wire names are PascalCase; accept legacy slash names too.
+			switch (method) {
+				case "SendMessage":
+				case "message/send":
+					reply({ task: taskObj("fake-task-1", contextId) });
+					break;
+				case "GetTask":
+				case "tasks/get":
+					// GetTask/CancelTask results are the bare Task, unlike
+					// SendMessage's {task} oneof wrapper (probed).
+					reply(taskObj(paramId, "ctx-fake"));
+					break;
+				case "CancelTask":
+				case "tasks/cancel":
+					if (state.cancelMode === "error") {
+						replyError("cancel unavailable");
+					} else {
+						state.taskState = "TASK_STATE_CANCELED";
+						reply(taskObj(paramId, "ctx-fake"));
+					}
+					break;
+				case "ResubscribeTask":
+				case "SubscribeToTask":
+				case "tasks/resubscribe":
+					if (state.streamMode === "error") {
+						replyError("stream unavailable");
+					} else if (state.streamMode === "end") {
+						res.writeHead(200, { "content-type": "text/event-stream" });
+						res.end();
+					}
+					// "hang": stream opens and never emits or ends.
+					break;
+				default:
+					replyError(`unknown method ${method}`);
+			}
+		});
+	});
+	await new Promise<void>((resolve) => {
+		server.listen(0, "127.0.0.1", resolve);
+	});
+	const address = server.address();
+	if (address === null || typeof address === "string") {
+		throw new Error("fake A2A server has no port");
+	}
+	port = address.port;
+	return {
+		endpoint: `http://127.0.0.1:${port}`,
+		state,
+		close: () =>
+			new Promise<void>((resolve) => {
+				server.closeAllConnections();
+				server.close(() => resolve());
+			}),
+	};
+}
 
 describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 	test("registers delegate_agent and stop_agent", () => {
@@ -1183,6 +1359,188 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			expectErrorKind(unreachable, "transport_error", true);
 		} finally {
 			stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+		}
+	});
+
+	test("wait:false ignores timeout validation (timeout: 0 still dispatches)", async () => {
+		resetEnsure();
+		sentMessages.length = 0;
+		try {
+			const res = await tool.execute("t-waitfalse-timeout0", {
+				name: "tester",
+				task: "background ignores timeout",
+				wait: false,
+				timeout: 0,
+			});
+			assert.equal(res.details.status, "working");
+			assert.equal(res.details.error, undefined);
+			// Drain the injected completion so later tests start clean.
+			await waitFor(() => sentMessages.length >= 1);
+		} finally {
+			stubExecutor.mode = "ok";
+		}
+	});
+
+	test("stop_agent errors honestly for an unknown task instead of cancel_requested", async () => {
+		resetEnsure();
+		stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+		try {
+			const res = await stopTool.execute("t-stop-unknown-task", {
+				name: "tester",
+				contextId: "ctx-1",
+				taskId: "task-definitely-unknown",
+			});
+			expectErrorKind(res, "agent_error", false);
+			assert.equal(
+				res.details.status,
+				undefined,
+				"no hollow cancel_requested on a rejected cancel",
+			);
+		} finally {
+			stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+		}
+	});
+
+	test("stop_agent restores watcher delivery when cancellation fails", async () => {
+		const fake = await startFakeA2aServer();
+		fake.state.streamMode = "end";
+		fake.state.cancelMode = "error";
+		resetEnsure();
+		sentMessages.length = 0;
+		ensureBehavior = async (call) =>
+			infoFor({
+				name: call.name,
+				context: call.contextId,
+				endpoint: fake.endpoint,
+				token: "fake-token",
+			});
+		stopResolveBehavior = () => ({
+			endpoint: fake.endpoint,
+			token: "fake-token",
+		});
+		try {
+			const res = await tool.execute("t-stop-rollback-dispatch", {
+				name: "tester",
+				task: "fake job",
+				contextId: "ctx-fake-rollback",
+				wait: false,
+			});
+			assert.equal(res.details.status, "working");
+			assert.equal(res.details.taskId, "fake-task-1");
+			const stopped = await stopTool.execute("t-stop-rollback", {
+				name: "tester",
+				contextId: "ctx-fake-rollback",
+				taskId: "fake-task-1",
+			});
+			assert.ok(stopped.details.error, "failed cancel surfaces as an error");
+			assert.equal(stopped.details.status, undefined);
+			fake.state.taskState = "TASK_STATE_COMPLETED";
+			await waitFor(
+				() =>
+					sentMessages.some((m) => /fake reply/.test(m.message.content ?? "")),
+				10_000,
+			);
+		} finally {
+			resetEnsure();
+			stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+			await fake.close();
+		}
+	});
+
+	test("watcher gives up with watcher_failed when getTask works but resubscribe always fails", async () => {
+		const fake = await startFakeA2aServer();
+		fake.state.streamMode = "error";
+		resetEnsure();
+		sentMessages.length = 0;
+		ensureBehavior = async (call) =>
+			infoFor({
+				name: call.name,
+				context: call.contextId,
+				endpoint: fake.endpoint,
+				token: "fake-token",
+			});
+		try {
+			const res = await tool.execute("t-watcher-streamfail", {
+				name: "tester",
+				task: "fake streamfail job",
+				contextId: "ctx-fake-streamfail",
+				wait: false,
+			});
+			assert.equal(res.details.status, "working");
+			// Backoff to 8 attempts takes ~16s of real timers.
+			await waitFor(
+				() =>
+					sentMessages.some(
+						(m) => m.message.details?.status === "watcher_failed",
+					),
+				30_000,
+			);
+			const failed = sentMessages.find(
+				(m) => m.message.details?.status === "watcher_failed",
+			);
+			assert.match(failed!.message.content ?? "", /Lost track of subagent/);
+		} finally {
+			resetEnsure();
+			await fake.close();
+		}
+	});
+
+	test("delegateViaA2a aborts promptly on a hanging card fetch", async () => {
+		const fake = await startFakeA2aServer();
+		fake.state.hangCard = true;
+		const controller = new AbortController();
+		try {
+			const pending = delegateViaA2a(
+				infoFor({ endpoint: fake.endpoint, token: "fake-token" }),
+				"hang card job",
+				"ctx-hang",
+				controller.signal,
+			);
+			pending.catch(() => {});
+			await new Promise((r) => {
+				setTimeout(r, 250);
+			});
+			controller.abort();
+			const err = await errorKindOf(
+				Promise.race([
+					pending,
+					new Promise((_, reject) => {
+						setTimeout(
+							() => reject(new Error("card fetch did not abort promptly")),
+							4000,
+						);
+					}),
+				]),
+			);
+			assert.equal(err.kind, "aborted");
+		} finally {
+			await fake.close();
+		}
+	});
+
+	test("stop_agent bounds a hanging card fetch end to end", async () => {
+		const fake = await startFakeA2aServer();
+		fake.state.hangCard = true;
+		stopResolveBehavior = () => ({
+			endpoint: fake.endpoint,
+			token: "fake-token",
+		});
+		try {
+			const startedAt = Date.now();
+			const res = await stopTool.execute("t-stop-hangcard", {
+				name: "tester",
+				contextId: "ctx-hang",
+				taskId: "fake-task-1",
+			});
+			assert.ok(
+				Date.now() - startedAt < 9000,
+				"stop returned near its 5s bound despite the wedged card fetch",
+			);
+			assert.ok(res.details.error, "wedged card fetch surfaces as an error");
+			assert.equal(res.details.status, undefined);
+		} finally {
+			stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+			await fake.close();
 		}
 	});
 

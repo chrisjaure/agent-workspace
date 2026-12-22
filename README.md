@@ -43,18 +43,13 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Entry points
 
-The human surface, by layer. Everything else (`scripts/`, `tests/*.sh`, library files) is implementation invoked by path from these entry points or from CI, not a surface to memorize.
+Two human layers; everything else is implementation invoked by path from them or from CI, not a surface to memorize.
 
 | Layer | Invoke | Purpose |
 | --- | --- | --- |
-| Launch | `./agent-workspace` | Start the workspace (Zellij `Agent` layout in the selected agent) |
-| Setup | `mise run setup` | Pinned tools, then Node dependencies |
-| Check | `mise run check` / `mise run check:full` | Fast change-aware checks / full CI gate |
-| Format | `mise run format` / `mise run format:check` | Format the tree / verify formatting without writing |
-| Commands | `bench …` | Workspace commands (`bench --help` lists them; see below) |
-| Update | `mise run update:pi` | Update the Pi pin everywhere it is recorded |
-
-One exception proves the layering: the pre-commit hook is invoked by Git, not by a human, and formats individual staged blobs rather than the tree, so it resolves oxfmt directly (pinned devDependency, `PATH` fallback). It is implementation, not an entry point.
+| Enter (L0) | `./agent-workspace` (first run: `mise run setup`) | Start the workspace: Zellij `Agent` layout in the selected agent, pinned tools ready |
+| Operate (L1) | `bench …` and the mise tasks (`mise tasks ls` lists them and their purposes) | Day-to-day workspace operations: commands, checks, formatting, updates |
+| Implementation | `scripts/`, `tests/*.sh`, library files | Invoked by path from the layers above or from CI; learn these only when changing them |
 
 ## Commands
 

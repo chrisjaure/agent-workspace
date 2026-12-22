@@ -21,11 +21,11 @@ zellij = "0.46.1"
 run = ["mise install", "npm ci"]
 
 [tasks.format]
-description = "Format the tree with oxfmt (see .oxfmtrc.json). Usage: mise run format"
+description = "Format the tree with oxfmt (see .oxfmtrc.json)"
 run = "./node_modules/.bin/oxfmt"
 
 [tasks."format:check"]
-description = "Verify formatting with oxfmt --check without writing. Usage: mise run format:check"
+description = "Verify formatting with oxfmt --check without writing"
 run = "./node_modules/.bin/oxfmt --check"
 
 [tasks.check]

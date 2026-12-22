@@ -25,7 +25,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
@@ -54,50 +53,18 @@ import {
 } from "./launcher.ts";
 import { agentStateDir, readRegistry, REGISTRY_SUFFIX } from "./registry.ts";
 import type { LaunchInfo } from "./launcher.ts";
+import {
+	DelegateError,
+	abortError,
+	classifyDelegateError,
+	errMessage,
+	retryableFor,
+	terminalFailure,
+} from "./delegate-errors.ts";
+import type { DelegateErrorKind } from "./delegate-errors.ts";
+import { attachmentRefs, MAX_ATTACHMENTS } from "./delegate-attachments.ts";
 
-type DelegateErrorKind =
-	| "aborted"
-	| "budget_exceeded"
-	| "timeout"
-	| "unauthorized"
-	| "empty_reply"
-	| "launcher_error"
-	| "malformed_response"
-	| "transport_error"
-	| "agent_error";
-
-class DelegateError extends Error {
-	kind: DelegateErrorKind;
-	retryableOverride?: boolean;
-	constructor(
-		kind: DelegateErrorKind,
-		message: string,
-		retryableOverride?: boolean,
-	) {
-		super(message);
-		this.name = "DelegateError";
-		this.kind = kind;
-		this.retryableOverride = retryableOverride;
-	}
-}
-
-// Launcher failures arrive typed (LauncherError from the launcher
-// module): permanent validation failures are not retryable, transient
-// launch failures (lock waits, readiness, spawn) stay retryable.
-
-function retryableFor(kind: DelegateErrorKind): boolean {
-	return (
-		kind === "budget_exceeded" ||
-		kind === "timeout" ||
-		kind === "empty_reply" ||
-		kind === "launcher_error" ||
-		kind === "transport_error"
-	);
-}
-
-function errMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
+export { attachmentRefs, MAX_ATTACHMENTS };
 
 /** Result details for stop_agent: a confirmed cancel, a cancel whose
  * confirmation timed out, or a task that had already finished. */
@@ -153,12 +120,6 @@ function listAgents(): string {
 /** Make an id safe to use as a single path segment. */
 function safePathSegment(value: string): string {
 	return value.replaceAll(/[^A-Za-z0-9_-]/g, "_");
-}
-
-function abortError(): Error {
-	const err = new Error("delegate_agent aborted (caller cancelled)");
-	err.name = "AbortError";
-	return err;
 }
 
 export interface DelegateDeps {
@@ -294,43 +255,7 @@ const ACK_GRACE_MS = 2000;
 const MAX_TIMEOUT_SECONDS = 2_147_483.647;
 const MS_PER_SECOND = 1000;
 const ENDPOINT_PREVIEW_CHARS = 200;
-const JSON_RPC_UNAUTHORIZED_CODE = -32_004;
-const HTTP_STATUS_UNAUTHORIZED = 401;
 const CONTEXT_ID_RANDOM_RANGE = 1_000_000;
-
-interface SdkErrorShape {
-	reason?: unknown;
-	envelopeCode?: unknown;
-	status?: unknown;
-	cause?: { code?: unknown; message?: unknown };
-}
-
-function parseSdkErrorShape(err: unknown): SdkErrorShape | null {
-	if (typeof err !== "object" || err === null) {
-		return null;
-	}
-	const shape: SdkErrorShape = {};
-	if ("reason" in err) {
-		shape.reason = err.reason;
-	}
-	if ("envelopeCode" in err) {
-		shape.envelopeCode = err.envelopeCode;
-	}
-	if ("status" in err) {
-		shape.status = err.status;
-	}
-	if ("cause" in err && typeof err.cause === "object" && err.cause !== null) {
-		const cause: { code?: unknown; message?: unknown } = {};
-		if ("code" in err.cause) {
-			cause.code = err.cause.code;
-		}
-		if ("message" in err.cause) {
-			cause.message = err.cause.message;
-		}
-		shape.cause = cause;
-	}
-	return shape;
-}
 
 /**
  * Validate the caller-facing `timeout` (seconds, Pi bash-tool shape) and
@@ -363,55 +288,6 @@ export function resolveTimeoutMs(
 		);
 	}
 	return timeoutSeconds * MS_PER_SECOND;
-}
-
-function classifyDelegateError(
-	err: unknown,
-	endpoint: string,
-	callerSignal: AbortSignal | undefined,
-): DelegateError {
-	const name = err instanceof Error ? err.name : "";
-	if (callerSignal?.aborted) {
-		return new DelegateError("aborted", abortError().message);
-	}
-	if (name === "TimeoutError") {
-		// Reachable only for a fetch signal synthesized outside the poll
-		// loop's deadline handling (which returns a timeout outcome and
-		// never reaches here); keep it a timeout rather than agent_error.
-		return new DelegateError("timeout", "delegate request timed out");
-	}
-	if (name === "AbortError") {
-		return new DelegateError("aborted", abortError().message);
-	}
-	const msg = errMessage(err);
-	const rec = parseSdkErrorShape(err);
-	const causeText = `${msg} ${String(rec?.cause?.code ?? "")} ${String(rec?.cause?.message ?? "")}`;
-	if (
-		rec?.envelopeCode === JSON_RPC_UNAUTHORIZED_CODE ||
-		rec?.status === HTTP_STATUS_UNAUTHORIZED ||
-		/unauthorized/i.test(msg)
-	) {
-		return new DelegateError(
-			"unauthorized",
-			`agent '${endpoint}' returned unauthorized: ${msg}`,
-		);
-	}
-	if (rec?.reason === "TASK_NOT_FOUND" || /task not found/i.test(msg)) {
-		return new DelegateError(
-			"agent_error",
-			`subagent task not found (receiver may have restarted): ${msg}`,
-		);
-	}
-	if (
-		rec?.cause?.code === "ECONNREFUSED" ||
-		/ECONNREFUSED|connection refused/i.test(causeText)
-	) {
-		return new DelegateError(
-			"transport_error",
-			`connection refused (endpoint unreachable; retry re-ensures the instance): ${msg}`,
-		);
-	}
-	return new DelegateError("agent_error", msg);
 }
 
 async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
@@ -492,89 +368,6 @@ function dispatchWithAbortGrace<T>(
 				reject(error);
 			},
 		);
-	});
-}
-
-function terminalFailure(task: Task): DelegateError {
-	const state = task.status?.state;
-	const failure = taskFailure(task);
-	const detail = failure.detail ?? "agent task failed";
-	if (
-		state === TaskState.TASK_STATE_CANCELED ||
-		failure.errorKind === "cancelled"
-	) {
-		return new DelegateError("aborted", `subagent task cancelled: ${detail}`);
-	}
-	if (state === TaskState.TASK_STATE_FAILED) {
-		switch (failure.errorKind) {
-			case "timeout":
-				return new DelegateError("timeout", detail);
-			case "budget_exceeded":
-				return new DelegateError("budget_exceeded", detail);
-			case "empty_reply":
-				return new DelegateError("empty_reply", detail);
-			case "unauthorized":
-				return new DelegateError("unauthorized", detail);
-			default:
-				return new DelegateError("agent_error", detail);
-		}
-	}
-	return new DelegateError(
-		"agent_error",
-		`subagent task ended in state ${String(state)}: ${detail}`,
-	);
-}
-
-const ATTACHMENT_MIME_BY_EXT: Record<string, string> = {
-	".txt": "text/plain",
-	".md": "text/plain",
-	".patch": "text/plain",
-	".diff": "text/plain",
-	".log": "text/plain",
-	".json": "application/json",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-};
-
-export const MAX_ATTACHMENTS = 8;
-
-/**
- * Resolve caller-specified attachment paths to `file://` refs. Content is
- * never read here: the receiver reads and policy-checks each path, so the
- * caller's LLM context never carries the bytes. Throws DelegateError
- * (agent_error) on missing/non-file paths before any pane is ensured.
- */
-export function attachmentRefs(paths: Array<string>): Array<AttachmentRef> {
-	if (paths.length > MAX_ATTACHMENTS) {
-		throw new DelegateError(
-			"agent_error",
-			`too many attachments (${paths.length} > ${MAX_ATTACHMENTS})`,
-		);
-	}
-	return paths.map((p) => {
-		const abs = path.resolve(p);
-		let st;
-		try {
-			st = statSync(abs);
-		} catch {
-			throw new DelegateError("agent_error", `attachment not found: ${abs}`);
-		}
-		if (!st.isFile()) {
-			throw new DelegateError(
-				"agent_error",
-				`attachment is not a file: ${abs}`,
-			);
-		}
-		return {
-			url: pathToFileURL(abs).href,
-			filename: path.basename(abs),
-			mediaType:
-				ATTACHMENT_MIME_BY_EXT[path.extname(abs).toLowerCase()] ??
-				"application/octet-stream",
-		};
 	});
 }
 

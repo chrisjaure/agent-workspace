@@ -10,7 +10,7 @@ The seven malleable software principles are canonical in [`docs/architecture.md`
 Process rules live with their owning document; this file only names the trigger that sends you there:
 
 - Commits, pull requests, and ADRs: follow [`CONTRIBUTING.md`](./CONTRIBUTING.md) ([commit messages](./CONTRIBUTING.md#commit-messages), [pull request descriptions](./CONTRIBUTING.md#pull-request-descriptions), [architecture decision records](./CONTRIBUTING.md#architecture-decision-records)). In particular, when the user signals intent to merge a PR embodying a significant trade-off, draft its ADR in the PR branch before merging (the trigger and timing are defined there).
-- Checks: canonical entry points are the mise tasks in `mise.toml` (`mise tasks ls`, `mise tasks info <task>`); see [`CONTRIBUTING.md`](./CONTRIBUTING.md#tests) for what the gates cover.
+- Checks: canonical entry points are the mise tasks in `mise.toml` (`mise tasks ls`, `mise tasks info <task>`). Run only `mise run check` locally; CI runs `check:full`. See [`CONTRIBUTING.md`](./CONTRIBUTING.md#tests) for what the gates cover.
 
 # Code comments
 

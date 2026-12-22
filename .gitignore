@@ -8,6 +8,7 @@
 
 /pi/pi-blackhole/*-pending.json
 /pi/pi-blackhole/*-pending.stale.json
+/pi/pi-blackhole/pi-blackhole-cooldown.json
 
 # Locally installed Pi helpers and packages
 /pi/**/bin/

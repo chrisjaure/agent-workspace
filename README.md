@@ -31,7 +31,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Node dependencies with `npm ci` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from the root `node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Formatting uses oxfmt, installed as a devDependency by `npm ci` (see [`.oxfmtrc.json`](./.oxfmtrc.json)): Markdown prose is kept unwrapped (`proseWrap: "never"`), JSON and HTML written by other tools are ignored, and you format or verify the tree with `./node_modules/.bin/oxfmt` or `./node_modules/.bin/oxfmt --check`.
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Node dependencies with `npm ci` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from the root `node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Formatting uses oxfmt, installed as a devDependency by `npm ci` (see [`.oxfmtrc.json`](./.oxfmtrc.json)): Markdown prose is kept unwrapped (`proseWrap: "never"`), JSON and HTML written by other tools are ignored, and you format or verify the tree with `mise run format` or `mise run format:check`.
 
 ## Workspace map
 
@@ -40,6 +40,21 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 - `bin/` — workspace CLI tools; see the command reference below.
 - `scripts/` — standalone helper tools, each documented by its own `--help`.
 - `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
+
+## Entry points
+
+The human surface, by layer. Everything else (`scripts/`, `tests/*.sh`, library files) is implementation invoked by path from these entry points or from CI, not a surface to memorize.
+
+| Layer | Invoke | Purpose |
+| --- | --- | --- |
+| Launch | `./agent-workspace` | Start the workspace (Zellij `Agent` layout in the selected agent) |
+| Setup | `mise run setup` | Pinned tools, then Node dependencies |
+| Check | `mise run check` / `mise run check:full` | Fast change-aware checks / full CI gate |
+| Format | `mise run format` / `mise run format:check` | Format the tree / verify formatting without writing |
+| Commands | `bench …` | Workspace commands (`bench --help` lists them; see below) |
+| Update | `mise run update:pi` | Update the Pi pin everywhere it is recorded |
+
+One exception proves the layering: the pre-commit hook is invoked by Git, not by a human, and formats individual staged blobs rather than the tree, so it resolves oxfmt directly (pinned devDependency, `PATH` fallback). It is implementation, not an entry point.
 
 ## Commands
 

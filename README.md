@@ -35,7 +35,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Workspace map
 
-- [`pi/`](./pi/README.md) — Pi agent directory, instructions, settings, and extensions.
+- [`pi/`](./pi/README.md) — Pi agent directory (instructions, settings, extensions); `.pi/` beside it is the project-local counterpart that loads only in trusted sessions rooted here. See the [two-directory table](./pi/README.md#two-pi-directories).
 - [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
 - `bin/` — workspace CLI tools; see the command reference below.
 - `scripts/` — standalone helper tools, each documented by its own `--help`.

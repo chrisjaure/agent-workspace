@@ -863,6 +863,10 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	const WATCHER_RETRY_MAX_MS = 4000;
 	const WATCHER_BACKOFF_FACTOR = 2;
 	const WATCHER_PERSIST_DIR = "watchers";
+	// Rehydration retries across this many session starts when the
+	// instance cannot be resolved (transient registry unavailability
+	// must not permanently lose a pending result), then drops the entry.
+	const WATCHER_MAX_REHYDRATE_ATTEMPTS = 5;
 	const MS_PER_SECOND = 1000;
 	const SECONDS_PER_MINUTE = 60;
 	const MINUTES_PER_HOUR = 60;
@@ -1200,8 +1204,11 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	 * Re-register watchers persisted by this session before a reload (or
 	 * a previous process run of the same session). Endpoint/token are
 	 * re-resolved from the registry so a respawned pane's current port
-	 * wins and no secret is stored in the watcher file. Entries whose
-	 * instance no longer resolves are undeliverable and dropped.
+	 * wins and no secret is stored in the watcher file. Malformed or
+	 * foreign entries are dropped immediately; entries whose instance
+	 * cannot be resolved yet are kept and retried on later session
+	 * starts (a transient registry failure must not lose the result),
+	 * dropping only after WATCHER_MAX_REHYDRATE_ATTEMPTS failures.
 	 */
 	function rehydrateWatchers(sessionId: string): void {
 		const base = watcherStateDir();
@@ -1258,10 +1265,25 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 					sessionId,
 				});
 			} catch {
+				const attempts =
+					typeof parsed?.attempts === "number" ? parsed.attempts : 0;
 				try {
-					rmSync(full, { force: true });
+					if (attempts + 1 >= WATCHER_MAX_REHYDRATE_ATTEMPTS) {
+						rmSync(full, { force: true });
+					} else {
+						writeFileSync(
+							full,
+							JSON.stringify({
+								name,
+								contextId,
+								taskId,
+								sessionId,
+								attempts: attempts + 1,
+							}),
+						);
+					}
 				} catch {
-					// Best-effort cleanup; pruning covers leftovers.
+					// Best-effort bookkeeping; pruning covers leftovers.
 				}
 			}
 		}

@@ -13,6 +13,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	utimesSync,
 	writeFileSync,
@@ -504,6 +505,10 @@ function registerFakeSession(opts: {
 	stateDir: string;
 	endpoint: string;
 	token: string;
+	resolveInstance?: (
+		name: string,
+		contextId: string,
+	) => { endpoint: string; token: string };
 }) {
 	const handlers = new Map<
 		string,
@@ -530,7 +535,9 @@ function registerFakeSession(opts: {
 		},
 		{
 			ensureSubagent: fakeEnsure,
-			resolveInstance: () => ({ endpoint: opts.endpoint, token: opts.token }),
+			resolveInstance:
+				opts.resolveInstance ??
+				(() => ({ endpoint: opts.endpoint, token: opts.token })),
 			stateDir: opts.stateDir,
 		},
 	);
@@ -1660,6 +1667,137 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 				fakeSessionCtx("session-live"),
 			);
 			assert.ok(!existsSync(staleDir), "stale session dir pruned on start");
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	test("transient rehydration resolution failure keeps the entry and later delivers", async () => {
+		const fake = await startFakeA2aServer();
+		fake.state.streamMode = "end";
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
+		const persistedFile = path.join(
+			stateDir,
+			"watchers",
+			"session-reload-1",
+			"fake-task-1.json",
+		);
+		try {
+			resetEnsure();
+			ensureBehavior = async (call) =>
+				infoFor({
+					name: call.name,
+					context: call.contextId,
+					endpoint: fake.endpoint,
+					token: "fake-token",
+				});
+			const first = registerFakeSession({
+				stateDir,
+				endpoint: fake.endpoint,
+				token: "fake-token",
+			});
+			const res = await first.tools[0].execute(
+				"t-rehydrate-retry-dispatch",
+				{
+					name: "tester",
+					task: "retry job",
+					contextId: "ctx-retry-1",
+					wait: false,
+				},
+				undefined,
+				undefined,
+				fakeSessionCtx("session-reload-1"),
+			);
+			assert.equal(res.details.status, "working");
+			first.fire(
+				"session_shutdown",
+				{ type: "session_shutdown", reason: "reload" },
+				fakeSessionCtx("session-reload-1"),
+			);
+			let failResolve = true;
+			const second = registerFakeSession({
+				stateDir,
+				endpoint: fake.endpoint,
+				token: "fake-token",
+				resolveInstance: () => {
+					if (failResolve) {
+						throw new Error("registry temporarily unavailable");
+					}
+					return { endpoint: fake.endpoint, token: "fake-token" };
+				},
+			});
+			second.fire(
+				"session_start",
+				{ type: "session_start", reason: "reload" },
+				fakeSessionCtx("session-reload-1"),
+			);
+			assert.ok(
+				existsSync(persistedFile),
+				"transient resolution failure must not discard the entry",
+			);
+			const kept = toJsonObject(
+				JSON.parse(readFileSync(persistedFile, "utf8")),
+			);
+			assert.equal(
+				kept?.attempts,
+				1,
+				"failed attempt recorded for the retry bound",
+			);
+			failResolve = false;
+			fake.state.taskState = "TASK_STATE_COMPLETED";
+			second.fire(
+				"session_start",
+				{ type: "session_start", reason: "reload" },
+				fakeSessionCtx("session-reload-1"),
+			);
+			await waitFor(
+				() =>
+					second.sent.some((m) => /fake reply/.test(m.message.content ?? "")),
+				10_000,
+			);
+			assert.ok(!existsSync(persistedFile), "entry cleaned up after delivery");
+		} finally {
+			resetEnsure();
+			rmSync(stateDir, { recursive: true, force: true });
+			await fake.close();
+		}
+	});
+
+	test("rehydration drops an entry after repeated resolution failures", () => {
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
+		try {
+			const dir = path.join(stateDir, "watchers", "session-dead-resolve");
+			mkdirSync(dir, { recursive: true });
+			const file = path.join(dir, "fake-task-9.json");
+			writeFileSync(
+				file,
+				JSON.stringify({
+					name: "tester",
+					contextId: "ctx-9",
+					taskId: "fake-task-9",
+					sessionId: "session-dead-resolve",
+				}),
+			);
+			const session = registerFakeSession({
+				stateDir,
+				endpoint: "http://127.0.0.1:1",
+				token: "x",
+				resolveInstance: () => {
+					throw new Error("no such instance");
+				},
+			});
+			const start = () =>
+				session.fire(
+					"session_start",
+					{ type: "session_start", reason: "reload" },
+					fakeSessionCtx("session-dead-resolve"),
+				);
+			for (let i = 0; i < 4; i++) {
+				start();
+			}
+			assert.ok(existsSync(file), "entry survives the first failed attempts");
+			start();
+			assert.ok(!existsSync(file), "entry dropped at the retry bound");
 		} finally {
 			rmSync(stateDir, { recursive: true, force: true });
 		}

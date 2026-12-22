@@ -48,13 +48,13 @@ Run the workspace checks before opening a pull request:
 mise run check:full
 ```
 
-During iteration, `mise run check` is the faster, change-aware gate: it runs the Pi extension check (typecheck plus the affected TypeScript tests, when TypeScript work is selected) and runs the static gate only when a changed path is outside the Pi-extension domain (shell, docs, or configuration). Both tasks print one line on success; on failure they print an excerpt and the path to the full log.
+During iteration, `mise run check` is the faster, change-aware gate: it runs the Pi extension check (lint and typecheck plus the affected TypeScript tests, when TypeScript work is selected) and runs the static gate only when a changed path is outside the Pi-extension domain (shell, docs, or configuration). Both tasks print one line on success; on failure they print an excerpt and the path to the full log.
 
-The full gate runs both underlying scripts, which are also callable directly. `tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`) and the docs check (`tests/docs-check.sh`: ADR form integrity and research-link hygiene). Run the suite alone while iterating.
+The full gate runs both underlying scripts, which are also callable directly. `tests/check.sh` runs shellcheck over the workspace scripts, then the portability regression suite (`tests/portability.sh`), the commit-stamping and pre-commit hook suites (`tests/commit-provenance.sh`, `tests/precommit-hook.sh`), and the docs check (`tests/docs-check.sh`: ADR form integrity and research-link hygiene). Run the suite alone while iterating.
 
 CI runs the same full gate (`mise run check:full`) on pull requests and pushes to `main`.
 
-`tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (typecheck plus the affected `tests/*.test.ts` files under `node --test`; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs the root `node_modules`, i.e. `npm ci`):
+`tests/check.sh` does not run the TypeScript extension tests. Those run through the change-aware `tests/extension-check.sh` (lint and typecheck, then the affected `tests/*.test.ts` files under `node --test`; formatting is enforced by the pre-commit hook, not here; it only triggers when Pi extension inputs changed relative to `HEAD`, and needs the root `node_modules`, i.e. `npm ci`):
 
 ```sh
 sh tests/extension-check.sh

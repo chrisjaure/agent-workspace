@@ -44,6 +44,7 @@ import { compileDefinition, LauncherError } from "./definition.ts";
 import {
 	agentStateDir,
 	readRegistry,
+	registryPath,
 	writeRegistry,
 	REGISTRY_SUFFIX,
 } from "./registry.ts";
@@ -96,7 +97,6 @@ const SCRUB_VARS = [
 	"AGENT_TOOLS",
 	"AGENT_TOKEN",
 	"AGENT_MAX_TURNS",
-	"AGENT_JOB_TIMEOUT_MS",
 	"PI_SUBAGENT_PARENT_SESSION",
 	"PI_IS_SUBAGENT",
 	"PI_SUBAGENT_CHILD",
@@ -579,10 +579,7 @@ export async function ensureSubagent(
 
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
-	const registryFile = path.join(
-		stateDir,
-		`${name}--${contextId}${REGISTRY_SUFFIX}`,
-	);
+	const registryFile = registryPath(stateDir, name, contextId);
 	const lockDir = path.join(stateDir, `${name}--${contextId}.lock.d`);
 	const allocLockDir = path.join(stateDir, ".alloc.lock.d");
 	const paneLabel = `${name}-${contextId}`;

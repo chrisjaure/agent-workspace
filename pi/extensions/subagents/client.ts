@@ -1,12 +1,14 @@
 // Programmatic A2A client primitives for talking to a subagent receiver:
 // bearer-authenticated SDK client construction, user-message building, and
 // reply/failure extraction from Task/Message results. Delegation policy
-// (deadlines, polling, error-kind mapping) lives with the caller
-// (agent-tools.ts); these helpers stay transport-level and reusable.
+// (deadlines, polling, error-kind mapping) lives with the callers
+// (delegate-client.ts, delegate-errors.ts, and the completion watcher);
+// these helpers stay transport-level and reusable.
 import type { AgentCard, Message, Part, Task } from "@a2a-js/sdk";
 import { Role, TaskState } from "@a2a-js/sdk";
 import {
 	ClientFactory,
+	DefaultAgentCardResolver,
 	JsonRpcTransportFactory,
 	createAuthenticatingFetchWithRetry,
 } from "@a2a-js/sdk/client";
@@ -25,6 +27,13 @@ export interface SubagentClientOptions {
 	/** Launcher-generated per-instance bearer token, when the receiver requires one. */
 	token?: string;
 	fetchImpl?: typeof fetch;
+	/**
+	 * Bounds client construction itself: the Agent Card fetch runs under
+	 * this signal (combined with any per-call signal the SDK supplies),
+	 * so a wedged receiver cannot hang creation past the caller's abort
+	 * or deadline. Without it, creation is unbounded.
+	 */
+	signal?: AbortSignal;
 }
 
 export interface SubagentClientFromCardOptions {
@@ -36,6 +45,7 @@ export interface SubagentClientFromCardOptions {
 function makeFactory(
 	token: string | undefined,
 	fetchImpl: typeof fetch,
+	signal?: AbortSignal,
 ): ClientFactory {
 	const auth: AuthenticationHandler = {
 		headers: async (): Promise<HttpHeaders> =>
@@ -45,8 +55,21 @@ function makeFactory(
 	const authedFetch = token
 		? createAuthenticatingFetchWithRetry(fetchImpl, auth)
 		: fetchImpl;
+	// The card download is the one construction fetch with no per-call
+	// signal from the SDK, so it alone carries the construction signal.
+	// Transport fetches keep the caller's fetchImpl untouched: wrapping
+	// them would compose the construction signal over per-call signals
+	// (and, where the SDK drops the per-call signal, substitute an
+	// already-fired caller signal for e.g. a best-effort cancel).
+	const cardFetch: typeof fetch = signal
+		? (input, init) =>
+				fetchImpl(input, { ...init, signal: init?.signal ?? signal })
+		: fetchImpl;
 	return new ClientFactory({
 		transports: [new JsonRpcTransportFactory({ fetchImpl: authedFetch })],
+		// The card endpoint is unauthenticated on our receivers, so the
+		// resolver uses the plain card fetch (no bearer retry wrapper).
+		cardResolver: new DefaultAgentCardResolver({ fetchImpl: cardFetch }),
 	});
 }
 
@@ -54,7 +77,7 @@ function makeFactory(
 export async function createSubagentClient(
 	opts: SubagentClientOptions,
 ): Promise<Client> {
-	const factory = makeFactory(opts.token, opts.fetchImpl ?? fetch);
+	const factory = makeFactory(opts.token, opts.fetchImpl ?? fetch, opts.signal);
 	return factory.createFromUrl(opts.baseUrl);
 }
 

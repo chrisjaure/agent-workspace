@@ -299,13 +299,6 @@ export class HostSessionExecutor implements AgentExecutor {
 					state: TaskState.TASK_STATE_CANCELED,
 				});
 				return;
-			case "timeout":
-				this.publishFailure(eventBus, taskId, contextId, {
-					kind: "timeout",
-					detail: `timed out waiting for agent (stage: ${outcome.stage})`,
-					data: { stage: outcome.stage },
-				});
-				return;
 			case "budget_exceeded":
 				this.publishFailure(eventBus, taskId, contextId, {
 					kind: "budget_exceeded",

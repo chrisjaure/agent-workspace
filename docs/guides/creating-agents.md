@@ -60,12 +60,12 @@ Callers can pass `attachments` (local file paths) so a context file lands in the
 
 ## Reading `delegate_agent` results
 
-Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input instead returns `{ "status": "input_required", "question", "contextId", "taskId", "endpoint" }` (not an error): answer `question` by delegating again with that `contextId` and `taskId`, which resumes the same paused task; the `contextId` alone would start a new task in the same conversation. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
+Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input instead returns `{ "status": "input_required", "question", "contextId", "taskId", "endpoint" }` (not an error): answer `question` by delegating again with that `contextId` and `taskId`, which resumes the same paused task; the `contextId` alone would start a new task in the same conversation. The optional `timeout` (seconds) bounds only the post-dispatch wait (its clock starts at the dispatch ack; pane launch and dispatch are not counted): on expiry it returns `{ "status": "timeout", "contextId", "taskId", "endpoint" }` (not an error, not retryable) while the subagent keeps running, and its reply is delivered later as a message in the caller's session. `wait: false` returns `{ "status": "working", ... }` right after dispatch with the same later delivery; `stop_agent` (by `name`/`contextId`/`taskId`) cancels such a background task and suppresses its delivery. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
 
 | `kind` | Meaning | Retryable |
 | --- | --- | --- |
 | `budget_exceeded` | Job hit the definition's `max_turns` | Yes: fresh context or a smaller task |
-| `timeout` | Job or request exceeded its deadline | Yes |
+| `timeout` | A delegate request timed out (distinct from the per-call wait `timeout`, which is a status, not this error) | Yes |
 | `empty_reply` | Subagent settled with no reply text | Yes |
 | `launcher_error` | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
 | `transport_error` | Endpoint refused the connection (stale subagent); re-ensuring respawns it | Yes |

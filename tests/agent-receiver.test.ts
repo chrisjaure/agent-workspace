@@ -238,7 +238,6 @@ const ENV_KEYS = [
 	"AGENT_NAME",
 	"AGENT_DESCRIPTION",
 	"AGENT_TOKEN",
-	"AGENT_JOB_TIMEOUT_MS",
 	"AGENT_MAX_TURNS",
 	"AGENT_TOOLS",
 ] as const;
@@ -375,7 +374,6 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 					AGENT_NAME: "asker",
 					AGENT_DESCRIPTION: "test agent",
 					AGENT_TOKEN: TOKEN,
-					AGENT_JOB_TIMEOUT_MS: "5000",
 				},
 				{ replyDelayMs: 10 },
 			);
@@ -559,7 +557,6 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 					AGENT_NAME: "asker",
 					AGENT_DESCRIPTION: "test agent",
 					AGENT_TOKEN: TOKEN,
-					AGENT_JOB_TIMEOUT_MS: "5000",
 				},
 				{ replyDelayMs: 10, requestInputQuestion: "Which color should I use?" },
 			);
@@ -672,7 +669,6 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 				},
 				touchActivity: () => {},
 			},
-			jobTimeoutMs: 5000,
 			maxTurns: 0,
 		});
 		assert.deepEqual(engine.requestInput("too early?"), {
@@ -733,7 +729,6 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 				abort: () => {},
 				touchActivity: () => {},
 			},
-			jobTimeoutMs: 5000,
 			maxTurns: 1,
 		});
 		const first = engine.submit({
@@ -763,7 +758,6 @@ describe("agent-receiver: turn budget", () => {
 				AGENT_A2A_PORT: String(port),
 				AGENT_NAME: "budgeted",
 				AGENT_TOKEN: TOKEN,
-				AGENT_JOB_TIMEOUT_MS: "5000",
 				AGENT_MAX_TURNS: "1",
 			},
 			{ replyDelayMs: 20, turnEnds: 2 },
@@ -786,40 +780,28 @@ describe("agent-receiver: turn budget", () => {
 	});
 });
 
-describe("agent-receiver: timeout", () => {
-	test("silent host times out (stage run), aborts, and a late settle cannot steal the next job", async () => {
+describe("agent-receiver: no job deadline", () => {
+	test("a slow job completes with its reply and is never aborted by a timer", async () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
 				AGENT_A2A_PORT: String(port),
 				AGENT_NAME: "slow",
 				AGENT_TOKEN: TOKEN,
-				AGENT_JOB_TIMEOUT_MS: "300",
 			},
-			// Silent until aborted; the abort wind-down settles the turn
-			// (the engine waits for that real settle after aborting).
-			{ silent: true, abortSettleDelayMs: 50, abortReply: "never answers" },
+			// Slower than the former 300ms test deadline: with no job
+			// deadline the job simply runs to completion.
+			{ replyDelayMs: 400 },
 		);
 		try {
 			const client = await makeClient(h.base, TOKEN);
-			const ack = await dispatchAsync(client, "never answers");
-			const timedOut = await pollTask(client, ack.id);
-			assert.equal(timedOut.status?.state, TaskState.TASK_STATE_FAILED);
-			const failure = taskFailure(timedOut);
-			assert.equal(failure.errorKind, "timeout");
-			assert.equal(failure.data?.stage, "run");
-			assert.ok(h.host.aborts >= 1, "timeout abort reached the host context");
-			// A stray late settle arriving while the next job is in flight
-			// must not steal it: the next job still gets its own reply.
-			Object.assign(h.host.behavior, {
-				silent: false,
-				replyDelayMs: 200,
-				abortSettleDelayMs: undefined,
-			});
-			const next = sendBlocking(client, "answers now");
-			await waitFor(() => h.host.sent.includes("answers now"));
-			h.host.lateSettle();
-			assert.equal(replyText(await next), "reply:answers now");
+			const task = await pollTask(
+				client,
+				(await dispatchAsync(client, "slow but finishes")).id,
+			);
+			assert.equal(task.status?.state, TaskState.TASK_STATE_COMPLETED);
+			assert.equal(replyText(task), "reply:slow but finishes");
+			assert.equal(h.host.aborts, 0, "no abort reached the host context");
 		} finally {
 			await h.stop();
 		}
@@ -834,7 +816,6 @@ describe("agent-receiver: settle-after-abort race", () => {
 				AGENT_A2A_PORT: String(port),
 				AGENT_NAME: "racey",
 				AGENT_TOKEN: TOKEN,
-				AGENT_JOB_TIMEOUT_MS: "5000",
 				AGENT_MAX_TURNS: "2",
 			},
 			{ silent: true },
@@ -901,7 +882,6 @@ describe("agent-receiver: settle-after-abort race", () => {
 				AGENT_A2A_PORT: String(port),
 				AGENT_NAME: "racey3",
 				AGENT_TOKEN: TOKEN,
-				AGENT_JOB_TIMEOUT_MS: "5000",
 				AGENT_MAX_TURNS: "2",
 			},
 			{
@@ -946,51 +926,35 @@ describe("agent-receiver: settle-after-abort race", () => {
 		}
 	});
 
-	test("timeout-aborted job settles before a later job dispatches", async () => {
+	test("queued job waits for the slow running job, then gets its own reply", async () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
 				AGENT_A2A_PORT: String(port),
 				AGENT_NAME: "racey2",
 				AGENT_TOKEN: TOKEN,
-				AGENT_JOB_TIMEOUT_MS: "300",
 			},
-			{
-				silent: true,
-				abortSettleDelayMs: 400,
-				turnEndsOnAbort: 1,
-				abortReply: "aborted partial",
-			},
+			{ replyDelayMs: 400 },
 		);
 		try {
 			const client = await makeClient(h.base, TOKEN);
-			const first = await dispatchAsync(client, "timed out task");
-			await waitFor(() => h.host.aborts >= 1);
+			const first = await dispatchAsync(client, "slow first task");
+			await waitFor(() => h.host.sent.includes("slow first task"));
 			const second = await dispatchAsync(client, "late second task");
 			await new Promise((r) => {
 				setTimeout(r, 100);
 			});
 			assert.ok(
 				!h.host.sent.includes("late second task"),
-				"second job dispatched while the timed-out turn was still winding down",
+				"second job dispatched while the first job was still running",
 			);
 			const firstTask = await pollTask(client, first.id);
-			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_FAILED);
-			assert.equal(taskFailure(firstTask).errorKind, "timeout");
-			// The second job's own 300ms deadline (queue time counts) passes
-			// while it waits for the settle, so it times out undispatched.
+			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_COMPLETED);
+			assert.equal(replyText(firstTask), "reply:slow first task");
 			const secondTask = await pollTask(client, second.id);
-			assert.equal(secondTask.status?.state, TaskState.TASK_STATE_FAILED);
-			const failure = taskFailure(secondTask);
-			assert.equal(failure.errorKind, "timeout");
-			assert.equal(failure.data?.stage, "queue");
-			await new Promise((r) => {
-				setTimeout(r, 150);
-			});
-			assert.ok(
-				!h.host.sent.includes("late second task"),
-				"second job never dispatched",
-			);
+			assert.equal(secondTask.status?.state, TaskState.TASK_STATE_COMPLETED);
+			assert.equal(replyText(secondTask), "reply:late second task");
+			assert.equal(h.host.aborts, 0, "no abort reached the host context");
 		} finally {
 			await h.stop();
 		}

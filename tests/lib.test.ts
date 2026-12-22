@@ -65,7 +65,7 @@ describe("signalOrDeadline", () => {
 	test("synthesizes a deadline signal when none was supplied", async () => {
 		const signal = signalOrDeadline(undefined, performance.now() - 1);
 		await tick(10);
-		assert.equal(signal.aborted, true);
+		assert.equal(signal?.aborted, true);
 	});
 });
 

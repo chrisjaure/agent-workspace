@@ -61,12 +61,13 @@ workspace_export_env() {
     ws_root=$1
     AGENT_WORKSPACE_DIR=$ws_root
     PI_CODING_AGENT_DIR=$ws_root/pi
+    PI_SKIP_VERSION_CHECK=1
     ZELLIJ_CONFIG_DIR=$ws_root/zellij
     case ":$PATH:" in
         *:"$ws_root/bin":*) ;;
         *) PATH=$ws_root/bin:$PATH ;;
     esac
-    export AGENT_WORKSPACE_DIR PI_CODING_AGENT_DIR ZELLIJ_CONFIG_DIR PATH
+    export AGENT_WORKSPACE_DIR PI_CODING_AGENT_DIR PI_SKIP_VERSION_CHECK ZELLIJ_CONFIG_DIR PATH
 }
 
 # Fail (127) when any named command is not resolvable.

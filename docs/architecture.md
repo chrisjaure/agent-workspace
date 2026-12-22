@@ -45,7 +45,7 @@ Accepted current constraints of the shipped delegation mechanism. An item leaves
 
 ## How a session starts
 
-1. Optionally run `mise trust` and `mise install` to use the pinned tool versions, or use tools already on `PATH` via `WORKSPACE_PROVIDER=path`; provider behavior is in the [tool resolution guide](guides/tool-resolution.md).
+1. Optionally run `mise trust` and `mise install` to use the pinned tool versions, or use tools already on `PATH` via `WORKSPACE_PROVIDER=path`; provider behavior is in the [tool resolution guide](guides/tool-resolution.md). Either way, run `npm ci` once before first launch: the subagent A2A extensions import from the root `node_modules`, so launching without it leaves them failing to load (see [Get started](../README.md#get-started)).
 2. The launcher adds `bin/` to `PATH`, points Zellij to `zellij/` for configuration, and (under the mise provider) re-execs itself through `mise exec` so panes resolve the pinned tools.
 3. The home layout opens the selected agent pane (next to a shell pane) in the workspace root; new project tabs open it in a selected project directory. With the default `AGENT=pi`, Pi uses the shared `pi/` agent home. Layout start behavior and session options are in [`zellij/README.md`](../zellij/README.md).
 

@@ -1,6 +1,6 @@
 # 0012. Deliberate updates for Pi and its extensions
 
-Status: proposed Date: 2026-12-22 (pending merge)
+Status: accepted Date: 2026-12-22 (pending merge)
 
 Provenance: 01a29fa5-c387-7416-9976-497f057f0b06
 

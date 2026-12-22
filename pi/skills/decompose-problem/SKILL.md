@@ -30,9 +30,9 @@ Prevent hand-rolling custom procedural code for solved problems. Decompose novel
 
 Strip all business and domain jargon from the requirement to uncover the underlying S-type problem.
 
-- *"Find high-value clients who haven't ordered in 6 months"* → **Set difference + date interval filtering**
-- *"Keep calling a flaky API with longer waits between tries"* → **Bounded retry with exponential backoff + jitter**
-- *"Batch incoming sensor events every 5 minutes or 100 entries"* → **Tumbling window / bounded chunking**
+- _"Find high-value clients who haven't ordered in 6 months"_ → **Set difference + date interval filtering**
+- _"Keep calling a flaky API with longer waits between tries"_ → **Bounded retry with exponential backoff + jitter**
+- _"Batch incoming sensor events every 5 minutes or 100 entries"_ → **Tumbling window / bounded chunking**
 
 ### Step 2: Check What Is Already Available Locally
 
@@ -52,7 +52,7 @@ Vet candidate libraries using these criteria before proposing or adding one:
 - **Stability & Scope:** Focused API surface, minimal transitive dependencies, and a compatible license.
 - **Security:** No known unpatched advisories or suspicious ownership changes.
 
-*(If adding a new dependency is restricted in the current environment, surface the top vetted candidate to the user and explain the trade-off before hand-rolling.)*
+_(If adding a new dependency is restricted in the current environment, surface the top vetted candidate to the user and explain the trade-off before hand-rolling.)_
 
 ### Step 4: Separate the Rule (E-type) from the Mechanism (S-type)
 
@@ -72,11 +72,11 @@ Before finalizing your code or review:
 
 ## 3. Illustrative Examples (Anti-Pattern vs. Stable-First)
 
-*Note: Examples are shown in Python solely to illustrate the separation of E-type rules from S-type mechanisms. Translate the **pattern**—never the exact library names—to the target language.*
+_Note: Examples are shown in Python solely to illustrate the separation of E-type rules from S-type mechanisms. Translate the **pattern**—never the exact library names—to the target language._
 
 ### Example A: Extracting Top-N Items by Custom Score
 
-*Requirement: "Get the top 3 urgent support tickets."*
+_Requirement: "Get the top 3 urgent support tickets."_
 
 - **❌ Anti-Pattern (Hand-rolled E-type):** Writing a custom insertion loop that computes the urgency score inline and slices the result.
 - **✅ Stable-First:**
@@ -85,7 +85,7 @@ Before finalizing your code or review:
 
 ### Example B: Retries with Exponential Backoff
 
-*Requirement: "Call a flaky third-party API up to 3 times with increasing delays."*
+_Requirement: "Call a flaky third-party API up to 3 times with increasing delays."_
 
 - **❌ Anti-Pattern (Hand-rolled E-type):** Writing a `while` loop with `attempts`, manual `delay *= 2` math, `try/except`, and `sleep()`.
 - **✅ Stable-First:**
@@ -95,7 +95,7 @@ Before finalizing your code or review:
 
 ### Example C: Grouping & Windowing Events
 
-*Requirement: "Group transactions by calendar week."*
+_Requirement: "Group transactions by calendar week."_
 
 - **❌ Anti-Pattern (Hand-rolled E-type):** Manually initializing dictionaries, tracking indices, and hand-calculating calendar boundaries in a nested loop.
 - **✅ Stable-First:**

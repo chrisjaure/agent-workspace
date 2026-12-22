@@ -23,15 +23,21 @@ import { readFileSync, realpathSync, statSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Server } from "node:http";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { REQUEST_INPUT_TOOL } from "./definition.ts";
-import { HostSessionJobEngine } from './job-engine.ts';
-import type { HostSession, JobContentPart } from './job-engine.ts';
-import { HostSessionExecutor } from './executor.ts';
-import type { AttachmentRef } from './executor.ts';
-import { createSubagentApp, DEFAULT_MAX_BODY_BYTES, listenSubagentServer } from "./server.ts";
-
+import { HostSessionJobEngine } from "./job-engine.ts";
+import type { HostSession, JobContentPart } from "./job-engine.ts";
+import { HostSessionExecutor } from "./executor.ts";
+import type { AttachmentRef } from "./executor.ts";
+import {
+	createSubagentApp,
+	DEFAULT_MAX_BODY_BYTES,
+	listenSubagentServer,
+} from "./server.ts";
 
 function asString(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
@@ -55,7 +61,9 @@ function errorMessage(err: unknown): string {
 //   undeclared tool      -> deny fast with a teaching reason
 // Root sessions (no launcher env) always defer.
 function toolPatternMatches(pattern: string, toolName: string): boolean {
-	if (!pattern.includes("*")) {return pattern === toolName;}
+	if (!pattern.includes("*")) {
+		return pattern === toolName;
+	}
 	const source = pattern
 		.split("*")
 		.map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`))
@@ -64,7 +72,9 @@ function toolPatternMatches(pattern: string, toolName: string): boolean {
 }
 
 function isPathFamilySurface(surface: string | undefined): boolean {
-	if (!surface) {return true;}
+	if (!surface) {
+		return true;
+	}
 	return (
 		surface === "path" ||
 		surface.startsWith("path_") ||
@@ -84,8 +94,12 @@ type AuthorizerDecision =
 	| { kind: "defer" }
 	| { kind: "deny"; reason: string };
 
-async function agentDefinitionAuthorize(details: AuthorizerDetails): Promise<AuthorizerDecision> {
-	if (!process.env.AGENT_A2A_PORT) {return { kind: "defer" };}
+async function agentDefinitionAuthorize(
+	details: AuthorizerDetails,
+): Promise<AuthorizerDecision> {
+	if (!process.env.AGENT_A2A_PORT) {
+		return { kind: "defer" };
+	}
 	const toolName: string = asString(details?.toolName) ?? "";
 	const surface: string | undefined =
 		asString(details?.accessIntent?.surface) ?? asString(details?.surface);
@@ -155,13 +169,17 @@ interface PermissionServiceLike {
 	) => { state?: unknown } | undefined;
 }
 
-function isSessionGetter(value: unknown): value is (id: string) => PermissionServiceLike | undefined {
+function isSessionGetter(
+	value: unknown,
+): value is (id: string) => PermissionServiceLike | undefined {
 	return typeof value === "function";
 }
 
 function isPermissionService(value: unknown): value is PermissionServiceLike {
 	return (
-		typeof value === "object" && value !== null && "registerAuthorizer" in value &&
+		typeof value === "object" &&
+		value !== null &&
+		"registerAuthorizer" in value &&
 		typeof value.registerAuthorizer === "function"
 	);
 }
@@ -169,19 +187,28 @@ function isPermissionService(value: unknown): value is PermissionServiceLike {
 function registerAgentDefinitionLink(pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => clearAuthorizerRegistration());
 	pi.events.on("permissions:ready", (data: unknown) => {
-		permissionsReadyChain = permissionsReadyChain.catch(() => undefined).then(() => onPermissionsReady(data));
+		permissionsReadyChain = permissionsReadyChain
+			.catch(() => undefined)
+			.then(() => onPermissionsReady(data));
 	});
 }
 
 async function onPermissionsReady(data: unknown): Promise<void> {
 	const sessionId =
-		typeof data === "object" && data !== null && "sessionId" in data && typeof data.sessionId === "string"
+		typeof data === "object" &&
+		data !== null &&
+		"sessionId" in data &&
+		typeof data.sessionId === "string"
 			? data.sessionId
 			: undefined;
-	if (!sessionId || registeredSessionId === sessionId) {return;}
+	if (!sessionId || registeredSessionId === sessionId) {
+		return;
+	}
 	// A stale registration from an earlier generation of this process:
 	// its registry is gone, so release it before registering anew.
-	if (registeredSessionId !== null) {clearAuthorizerRegistration();}
+	if (registeredSessionId !== null) {
+		clearAuthorizerRegistration();
+	}
 	let service: PermissionServiceLike | undefined;
 	try {
 		// Non-literal specifier: the package lives in the npm extensions
@@ -190,11 +217,15 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 		const specifier: string = "@gotgenes/pi-permission-system";
 		const mod: unknown = await import(specifier);
 		if (
-			typeof mod === "object" && mod !== null && "getPermissionsService" in mod &&
+			typeof mod === "object" &&
+			mod !== null &&
+			"getPermissionsService" in mod &&
 			isSessionGetter(mod.getPermissionsService)
 		) {
 			const candidate = mod.getPermissionsService(sessionId);
-			if (isPermissionService(candidate)) {service = candidate;}
+			if (isPermissionService(candidate)) {
+				service = candidate;
+			}
 		}
 	} catch {
 		// fall through to the session-services registry below
@@ -202,22 +233,39 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 	if (!service) {
 		try {
 			const key = Symbol.for("@gotgenes/pi-permission-system:session-services");
-			const registry: unknown = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
+			const registry: unknown = Object.getOwnPropertyDescriptor(
+				globalThis,
+				key,
+			)?.value;
 			let candidate: unknown;
-			if (typeof registry === "object" && registry !== null && "get" in registry && isSessionGetter(registry.get)) {
+			if (
+				typeof registry === "object" &&
+				registry !== null &&
+				"get" in registry &&
+				isSessionGetter(registry.get)
+			) {
 				candidate = registry.get.call(registry, sessionId);
 			} else if (typeof registry === "object" && registry !== null) {
-				candidate = Object.entries(registry).find(([k]) => k === sessionId)?.[1];
+				candidate = Object.entries(registry).find(
+					([k]) => k === sessionId,
+				)?.[1];
 			}
-			if (isPermissionService(candidate)) {service = candidate;}
+			if (isPermissionService(candidate)) {
+				service = candidate;
+			}
 		} catch {
 			// leave service undefined; registration below is skipped
 		}
 	}
-	if (!service) {return;}
+	if (!service) {
+		return;
+	}
 	permissionService = service;
 	try {
-		const dispose = service.registerAuthorizer("agent-definition", agentDefinitionAuthorize);
+		const dispose = service.registerAuthorizer(
+			"agent-definition",
+			agentDefinitionAuthorize,
+		);
 		// Registration can land after a generation switch raced this
 		// handler; only claim the session if we are still current.
 		if (registeredSessionId === null) {
@@ -236,10 +284,11 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 		// Duplicate name in this node's registry (ready fires twice per
 		// docs, and concurrent emissions can race the check above); the
 		// existing link keeps serving this session.
-		if (registeredSessionId === null) {registeredSessionId = sessionId;}
+		if (registeredSessionId === null) {
+			registeredSessionId = sessionId;
+		}
 	}
 }
-
 
 // --- attachment materialization (receiver-reads-by-path) ---
 //
@@ -258,7 +307,12 @@ export const MAX_ATTACHMENT_BYTES = 524_288;
 export const MAX_ATTACHMENTS_TOTAL_BYTES = 1_048_576;
 const DEFAULT_JOB_TIMEOUT_MS = 240_000;
 
-const ATTACHMENT_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const ATTACHMENT_IMAGE_MIME = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/gif",
+	"image/webp",
+]);
 
 export interface AttachmentPolicy {
 	cwd: string;
@@ -270,9 +324,14 @@ export interface AttachmentPolicy {
 	) => { state?: unknown } | undefined;
 }
 
-export function materializeAttachments(files: Array<AttachmentRef>, policy: AttachmentPolicy): Array<JobContentPart> {
+export function materializeAttachments(
+	files: Array<AttachmentRef>,
+	policy: AttachmentPolicy,
+): Array<JobContentPart> {
 	if (files.length > MAX_ATTACHMENT_COUNT) {
-		throw new Error(`too many attachments (${files.length} > ${MAX_ATTACHMENT_COUNT})`);
+		throw new Error(
+			`too many attachments (${files.length} > ${MAX_ATTACHMENT_COUNT})`,
+		);
 	}
 	let cwdReal = policy.cwd;
 	try {
@@ -295,9 +354,14 @@ export function materializeAttachments(files: Array<AttachmentRef>, policy: Atta
 		} catch {
 			throw new Error(`attachment not found: ${lexical}`);
 		}
-		const inside = resolved === cwdReal || resolved.startsWith(cwdReal + path.sep);
+		const inside =
+			resolved === cwdReal || resolved.startsWith(cwdReal + path.sep);
 		const surface = inside ? "path_read" : "external_directory_read";
-		const state = policy.checkPermission?.(surface, resolved, policy.agentName)?.state;
+		const state = policy.checkPermission?.(
+			surface,
+			resolved,
+			policy.agentName,
+		)?.state;
 		if (state !== "allow") {
 			throw new Error(
 				`attachment denied by permission policy (${surface}=${typeof state === "string" ? state : "unavailable"}): ${resolved}`,
@@ -305,25 +369,38 @@ export function materializeAttachments(files: Array<AttachmentRef>, policy: Atta
 		}
 		const size = statSync(resolved).size;
 		if (size > MAX_ATTACHMENT_BYTES) {
-			throw new Error(`attachment too large (${size} > ${MAX_ATTACHMENT_BYTES} bytes): ${resolved}`);
+			throw new Error(
+				`attachment too large (${size} > ${MAX_ATTACHMENT_BYTES} bytes): ${resolved}`,
+			);
 		}
 		total += size;
 		if (total > MAX_ATTACHMENTS_TOTAL_BYTES) {
-			throw new Error(`attachments exceed total size cap (${MAX_ATTACHMENTS_TOTAL_BYTES} bytes)`);
+			throw new Error(
+				`attachments exceed total size cap (${MAX_ATTACHMENTS_TOTAL_BYTES} bytes)`,
+			);
 		}
 		const bytes = readFileSync(resolved);
 		if (ATTACHMENT_IMAGE_MIME.has(f.mediaType)) {
-			parts.push({ type: "image", data: bytes.toString("base64"), mimeType: f.mediaType });
+			parts.push({
+				type: "image",
+				data: bytes.toString("base64"),
+				mimeType: f.mediaType,
+			});
 			continue;
 		}
-		if (bytes.includes(0)) {throw new Error(`attachment is binary, not text or image: ${resolved}`);}
+		if (bytes.includes(0)) {
+			throw new Error(`attachment is binary, not text or image: ${resolved}`);
+		}
 		let text: string;
 		try {
 			text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 		} catch {
 			throw new Error(`attachment is not valid UTF-8 text: ${resolved}`);
 		}
-		parts.push({ type: "text", text: `<file name="${resolved}">\n${text}\n</file>` });
+		parts.push({
+			type: "text",
+			text: `<file name="${resolved}">\n${text}\n</file>`,
+		});
 	}
 	return parts;
 }
@@ -336,11 +413,15 @@ function requestInputReply(text: string) {
 export default function (pi: ExtensionAPI) {
 	registerAgentDefinitionLink(pi);
 	const port = Number(process.env.AGENT_A2A_PORT || 0);
-	if (!port) {return;}
+	if (!port) {
+		return;
+	}
 	const name = process.env.AGENT_NAME || "agent";
 	const description = process.env.AGENT_DESCRIPTION || "";
 	const authToken = process.env.AGENT_TOKEN || "";
-	const jobTimeoutMs = Number(process.env.AGENT_JOB_TIMEOUT_MS || DEFAULT_JOB_TIMEOUT_MS);
+	const jobTimeoutMs = Number(
+		process.env.AGENT_JOB_TIMEOUT_MS || DEFAULT_JOB_TIMEOUT_MS,
+	);
 	const maxTurns = Number(process.env.AGENT_MAX_TURNS || 0); // 0 = unlimited
 	// Launcher registry file for ephemeral instances: touched on each task
 	// (and heartbeat while a task runs) so the launcher's lazy reap only
@@ -368,7 +449,9 @@ export default function (pi: ExtensionAPI) {
 			}
 		},
 		touchActivity: () => {
-			if (!lastSeenFile) {return;}
+			if (!lastSeenFile) {
+				return;
+			}
 			try {
 				utimesSync(lastSeenFile, new Date(), new Date());
 			} catch {
@@ -391,26 +474,38 @@ export default function (pi: ExtensionAPI) {
 			"Ask the calling agent a question you cannot proceed without. Records the question, pauses this task (input-required), and waits for the caller's answer as a follow-up. Call it at most once per task, then end your turn without further work on the task.",
 		parameters: Type.Object({
 			question: Type.String({
-				description: "The single question for the caller, with any context needed to answer it",
+				description:
+					"The single question for the caller, with any context needed to answer it",
 				maxLength: MAX_QUESTION_CHARS,
 			}),
 		}),
 		async execute(_id: string, params: { question: string }) {
-			const question = typeof params?.question === "string" ? params.question.trim() : "";
+			const question =
+				typeof params?.question === "string" ? params.question.trim() : "";
 			if (!question) {
-				return requestInputReply("request_input needs a non-empty question. Ask one specific question, or continue without it.");
+				return requestInputReply(
+					"request_input needs a non-empty question. Ask one specific question, or continue without it.",
+				);
 			}
 			if (question.length > MAX_QUESTION_CHARS) {
-				return requestInputReply(`question is too long (${question.length} chars, max ${MAX_QUESTION_CHARS}); shorten it to the essentials.`);
+				return requestInputReply(
+					`question is too long (${question.length} chars, max ${MAX_QUESTION_CHARS}); shorten it to the essentials.`,
+				);
 			}
 			const { recorded, alreadyPending } = engine.requestInput(question);
 			if (alreadyPending) {
-				return requestInputReply("A question is already pending for this task. End your turn now; the caller will answer it.");
+				return requestInputReply(
+					"A question is already pending for this task. End your turn now; the caller will answer it.",
+				);
 			}
 			if (!recorded) {
-				return requestInputReply("No caller is waiting on a task right now, so there is nobody to answer this. Continue working, or finish with your best answer.");
+				return requestInputReply(
+					"No caller is waiting on a task right now, so there is nobody to answer this. Continue working, or finish with your best answer.",
+				);
 			}
-			return requestInputReply("Question recorded; it will be delivered to the caller when this turn ends and the task pauses for their answer. End your turn now with a brief note that you are waiting; do not do further work on this task.");
+			return requestInputReply(
+				"Question recorded; it will be delivered to the caller when this turn ends and the task pauses for their answer. End your turn now with a brief note that you are waiting; do not do further work on this task.",
+			);
 		},
 	});
 
@@ -454,13 +549,20 @@ export default function (pi: ExtensionAPI) {
 				`${name}: receiver failed to listen on 127.0.0.1:${port}: ${errorMessage(error)}`,
 				"error",
 			);
-			process.stderr.write(`${name}: receiver listen failed on :${port}: ${errorMessage(error)}\n`);
+			process.stderr.write(
+				`${name}: receiver listen failed on :${port}: ${errorMessage(error)}\n`,
+			);
 			return;
 		}
 		server.on("error", (err: Error) => {
-			process.stderr.write(`${name}: receiver error: ${err.stack ?? err.message}\n`);
+			process.stderr.write(
+				`${name}: receiver error: ${err.stack ?? err.message}\n`,
+			);
 		});
-		ctx.ui.notify(`${name}: agent receiver listening on 127.0.0.1:${port}`, "info");
+		ctx.ui.notify(
+			`${name}: agent receiver listening on 127.0.0.1:${port}`,
+			"info",
+		);
 	});
 
 	pi.on("session_shutdown", async () => {

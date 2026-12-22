@@ -31,7 +31,7 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Get started
 
-[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Node dependencies with `npm ci` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from the root `node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Markdown is kept unwrapped by dprint (see [`dprint.json`](./dprint.json)); dprint is a lazy tool, so install it with `mise install --include-lazy`, then format with `mise exec -- dprint fmt` or verify with `mise exec -- dprint check`.
+[`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Node dependencies with `npm ci` (required before launch, since the subagent A2A extensions import `@a2a-js/sdk` and `express` from the root `node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Formatting uses oxfmt, installed as a devDependency by `npm ci` (see [`.oxfmtrc.json`](./.oxfmtrc.json)): Markdown prose is kept unwrapped (`proseWrap: "never"`), and you format with `./node_modules/.bin/oxfmt <files>` or verify with `./node_modules/.bin/oxfmt --check <files>`.
 
 ## Workspace map
 
@@ -43,14 +43,14 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 ## Commands
 
-| Command                  | Description                                                                               |
-| ------------------------ | ----------------------------------------------------------------------------------------- |
-| `bench`                  | Pick a command interactively, or list commands when no interactive terminal is available. |
-| `bench --help`           | List commands and their descriptions.                                                     |
-| `bench edit [file]`      | Open a file in a floating pane, or pick one with `fzf` when no file is given.             |
-| `bench diff`             | Review a Git diff in a floating pane using your configured pager.                         |
-| `bench doctor [command]` | Report tool resolution and per-command requirements.                                      |
-| `bench agents [--json]`  | List launched subagent instances (observation only).                                      |
+| Command | Description |
+| --- | --- |
+| `bench` | Pick a command interactively, or list commands when no interactive terminal is available. |
+| `bench --help` | List commands and their descriptions. |
+| `bench edit [file]` | Open a file in a floating pane, or pick one with `fzf` when no file is given. |
+| `bench diff` | Review a Git diff in a floating pane using your configured pager. |
+| `bench doctor [command]` | Report tool resolution and per-command requirements. |
+| `bench agents [--json]` | List launched subagent instances (observation only). |
 
 Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/). Add an executable file there to add a command; names start with a letter or digit and use only letters, numbers, `_`, or `-`. Put a one-line description comment on the second line (after the shebang) so the picker and help output can explain the command; see the [bench commands guide](./docs/guides/bench-commands.md) for the per-language comment syntax. The dispatcher passes arguments, standard streams, and exit status through.
 

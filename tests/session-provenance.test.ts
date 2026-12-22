@@ -16,7 +16,9 @@ type Handler = (_event: unknown, ctx: { cwd: string }) => Promise<void>;
 const savedEnv = { ...process.env };
 after(() => {
 	for (const key of Object.keys(process.env)) {
-		if (!(key in savedEnv)) {delete process.env[key];}
+		if (!(key in savedEnv)) {
+			delete process.env[key];
+		}
 	}
 	Object.assign(process.env, savedEnv);
 });
@@ -28,8 +30,10 @@ function captureHandler(): Handler {
 			handler = fn;
 		},
 	};
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake pi implements only the used surface
-	sessionProvenanceExtension(fakePi as Parameters<typeof sessionProvenanceExtension>[0]);
+	sessionProvenanceExtension(
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake pi implements only the used surface
+		fakePi as Parameters<typeof sessionProvenanceExtension>[0],
+	);
 	assert.ok(handler, "extension registered no session_start handler");
 	return handler;
 }
@@ -39,14 +43,19 @@ function gitRepo(withHooks: boolean): string {
 	execFileSync("git", ["init", "-q", dir]);
 	if (withHooks) {
 		mkdirSync(path.join(dir, ".githooks"));
-		writeFileSync(path.join(dir, ".githooks", "prepare-commit-msg"), "#!/bin/sh\n");
+		writeFileSync(
+			path.join(dir, ".githooks", "prepare-commit-msg"),
+			"#!/bin/sh\n",
+		);
 	}
 	return dir;
 }
 
 function clearGitConfigEnv() {
 	for (const key of Object.keys(process.env)) {
-		if (key.startsWith("GIT_CONFIG_")) {delete process.env[key];}
+		if (key.startsWith("GIT_CONFIG_")) {
+			delete process.env[key];
+		}
 	}
 }
 
@@ -58,7 +67,10 @@ describe("session-provenance extension", () => {
 			await captureHandler()(null, { cwd: repo });
 			assert.equal(process.env.GIT_CONFIG_COUNT, "1");
 			assert.equal(process.env.GIT_CONFIG_KEY_0, "core.hooksPath");
-			assert.equal(process.env.GIT_CONFIG_VALUE_0, path.join(repo, ".githooks"));
+			assert.equal(
+				process.env.GIT_CONFIG_VALUE_0,
+				path.join(repo, ".githooks"),
+			);
 		} finally {
 			rmSync(repo, { recursive: true, force: true });
 		}
@@ -74,7 +86,10 @@ describe("session-provenance extension", () => {
 			await captureHandler()(null, { cwd: repo });
 			assert.equal(process.env.GIT_CONFIG_COUNT, "2");
 			assert.equal(process.env.GIT_CONFIG_KEY_1, "core.hooksPath");
-			assert.equal(process.env.GIT_CONFIG_VALUE_1, path.join(repo, ".githooks"));
+			assert.equal(
+				process.env.GIT_CONFIG_VALUE_1,
+				path.join(repo, ".githooks"),
+			);
 		} finally {
 			rmSync(repo, { recursive: true, force: true });
 		}

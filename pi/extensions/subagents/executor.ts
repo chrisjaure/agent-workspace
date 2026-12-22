@@ -3,12 +3,20 @@
 // events. This is the host-session dispatch seam: the SDK owns the
 // protocol (Agent Card, JSON-RPC, task store, cancel routing); the engine
 // owns driving the visible TUI session.
-import { Role, TaskState } from '@a2a-js/sdk';
-import type { Message, Part } from '@a2a-js/sdk';
-import { AgentEvent } from '@a2a-js/sdk/server';
-import type { AgentExecutor, ExecutionEventBus, RequestContext } from '@a2a-js/sdk/server';
+import { Role, TaskState } from "@a2a-js/sdk";
+import type { Message, Part } from "@a2a-js/sdk";
+import { AgentEvent } from "@a2a-js/sdk/server";
+import type {
+	AgentExecutor,
+	ExecutionEventBus,
+	RequestContext,
+} from "@a2a-js/sdk/server";
 import type { AttachmentRef, JsonObject } from "./client.ts";
-import type { HostSessionJobEngine, JobContentPart, JobOutcome } from "./job-engine.ts";
+import type {
+	HostSessionJobEngine,
+	JobContentPart,
+	JobOutcome,
+} from "./job-engine.ts";
 
 export type { AttachmentRef };
 
@@ -20,7 +28,9 @@ export interface HostSessionExecutorOptions {
 	 * receiver owns reading and policy-checking the referenced files; this
 	 * adapter never reads bytes itself. Throws with a task-failing detail.
 	 */
-	materializeAttachments?: (files: Array<AttachmentRef>) => Promise<Array<JobContentPart>>;
+	materializeAttachments?: (
+		files: Array<AttachmentRef>,
+	) => Promise<Array<JobContentPart>>;
 }
 
 function textPart(value: string): Part {
@@ -41,7 +51,11 @@ function dataPart(value: JsonObject): Part {
 	};
 }
 
-function agentMessage(taskId: string, contextId: string, parts: Array<Part>): Message {
+function agentMessage(
+	taskId: string,
+	contextId: string,
+	parts: Array<Part>,
+): Message {
 	return {
 		messageId: crypto.randomUUID(),
 		contextId,
@@ -54,15 +68,27 @@ function agentMessage(taskId: string, contextId: string, parts: Array<Part>): Me
 	};
 }
 
-function messageFiles(message: Message): { files: Array<AttachmentRef>; unsupported?: string } {
+function messageFiles(message: Message): {
+	files: Array<AttachmentRef>;
+	unsupported?: string;
+} {
 	const files: Array<AttachmentRef> = [];
 	for (const p of message.parts) {
 		const c = p.content;
-		if (!c || c.$case === "text") {continue;}
+		if (!c || c.$case === "text") {
+			continue;
+		}
 		if (c.$case === "url") {
-			files.push({ url: c.value, filename: p.filename, mediaType: p.mediaType });
+			files.push({
+				url: c.value,
+				filename: p.filename,
+				mediaType: p.mediaType,
+			});
 		} else {
-			return { files, unsupported: `unsupported part kind "${c.$case}" (attachments must be file:// url parts)` };
+			return {
+				files,
+				unsupported: `unsupported part kind "${c.$case}" (attachments must be file:// url parts)`,
+			};
 		}
 	}
 	return { files };
@@ -82,12 +108,18 @@ export class HostSessionExecutor implements AgentExecutor {
 	/** Paused (input-required) tasks: taskId -> contextId, for cancel. */
 	private readonly pausedTaskContexts = new Map<string, string>();
 
-	constructor(engine: HostSessionJobEngine, opts: HostSessionExecutorOptions = {}) {
+	constructor(
+		engine: HostSessionJobEngine,
+		opts: HostSessionExecutorOptions = {},
+	) {
 		this.engine = engine;
 		this.opts = opts;
 	}
 
-	async execute(requestContext: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
+	async execute(
+		requestContext: RequestContext,
+		eventBus: ExecutionEventBus,
+	): Promise<void> {
 		const { taskId, contextId } = requestContext;
 		if (requestContext.task) {
 			this.pausedTaskContexts.delete(taskId);
@@ -134,7 +166,10 @@ export class HostSessionExecutor implements AgentExecutor {
 		}
 		const { files, unsupported } = messageFiles(requestContext.userMessage);
 		if (unsupported) {
-			this.publishFailure(eventBus, taskId, contextId, { kind: "agent_error", detail: unsupported });
+			this.publishFailure(eventBus, taskId, contextId, {
+				kind: "agent_error",
+				detail: unsupported,
+			});
 			return;
 		}
 		let content: Array<JobContentPart> | undefined;
@@ -168,14 +203,18 @@ export class HostSessionExecutor implements AgentExecutor {
 		// in-flight execute() once the engine outcome resolves
 		// (immediately for queued jobs, after the aborted turn settles
 		// for running ones).
-		if (this.engine.cancel(taskId)) {return;}
+		if (this.engine.cancel(taskId)) {
+			return;
+		}
 		// No live job: the task is paused in input-required (its execute()
 		// already returned, but the SDK keeps its bus alive). Publish the
 		// terminal canceled status here or the cancel RPC hangs waiting
 		// for an event that never comes. The SDK handler rejects cancels
 		// for unknown/terminal tasks before they reach the executor.
 		const contextId = this.pausedTaskContexts.get(taskId);
-		if (contextId === undefined) {return;}
+		if (contextId === undefined) {
+			return;
+		}
 		this.pausedTaskContexts.delete(taskId);
 		eventBus.publish(
 			AgentEvent.statusUpdate({

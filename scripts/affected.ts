@@ -17,7 +17,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { init, parse } from "es-module-lexer";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	"..",
+);
 const testsDir = path.join(repoRoot, "tests");
 
 // Inputs whose change invalidates every selection.
@@ -32,7 +35,9 @@ const FULL_INPUTS = new Set<string>([
 	"tests/extension-check.sh",
 ]);
 
-export type Selection = { full: true; reason: string } | { full: false; tests: Array<string> };
+export type Selection =
+	| { full: true; reason: string }
+	| { full: false; tests: Array<string> };
 
 export interface ImportScan {
 	specifiers: Array<string>;
@@ -78,7 +83,10 @@ export function importSpecifiers(source: string): ImportScan {
 }
 
 /** Absolute path for a relative specifier (query removed), or undefined for packages and builtins. */
-export function resolveSpecifier(fromFile: string, specifier: string): string | undefined {
+export function resolveSpecifier(
+	fromFile: string,
+	specifier: string,
+): string | undefined {
 	const bare = specifier.split("?")[0];
 	if (!bare.startsWith(".")) {
 		return undefined;
@@ -133,7 +141,9 @@ export async function buildGraph(
 					continue;
 				}
 				if (!existsSync(target)) {
-					unresolved.push(`${path.relative(repoRoot, file)} imports missing ${specifier}`);
+					unresolved.push(
+						`${path.relative(repoRoot, file)} imports missing ${specifier}`,
+					);
 					continue;
 				}
 				if (!seen.has(target)) {
@@ -208,7 +218,9 @@ if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
 	}
 	const built = await buildGraph(listTestFiles());
 	if (built.unresolved.length > 0) {
-		console.error(`affected: full run, incomplete graph:\n  ${built.unresolved.join("\n  ")}`);
+		console.error(
+			`affected: full run, incomplete graph:\n  ${built.unresolved.join("\n  ")}`,
+		);
 		console.log("FULL");
 	} else {
 		const result = select(changed, built.graph, { opaque: built.opaque });
@@ -216,7 +228,9 @@ if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
 			console.error(`affected: full run (${result.reason})`);
 			console.log("FULL");
 		} else {
-			console.log(result.tests.map((file) => path.relative(repoRoot, file)).join(" "));
+			console.log(
+				result.tests.map((file) => path.relative(repoRoot, file)).join(" "),
+			);
 		}
 	}
 }

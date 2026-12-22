@@ -81,7 +81,10 @@ describe("sleep", () => {
 		setTimeout(() => caller.abort(), 10);
 		const started = performance.now();
 		await sleep(5000, caller.signal);
-		assert.ok(performance.now() - started < 1000, "sleep should wake on abort, not after 5s");
+		assert.ok(
+			performance.now() - started < 1000,
+			"sleep should wake on abort, not after 5s",
+		);
 	});
 });
 

@@ -9,7 +9,8 @@
 #                          FULL for configuration inputs, unresolved imports, or
 #                          TypeScript no test reaches; else the affected tests
 #
-# Triggered runs typecheck (tsrs) and lint (oxlint) before the tests. The
+# Triggered runs typecheck (tsrs), lint (oxlint), and format-check
+# (oxfmt) before the tests. The
 # selector is conservative: unknown inputs escalate to a full run rather
 # than silently skipping. --all forces full mode regardless of changes.
 #
@@ -85,6 +86,9 @@ printf 'extension-check: linting pi/extensions\n'
 
 printf 'extension-check: linting tests\n'
 ./node_modules/.bin/oxlint "$repo_root/tests"
+
+printf 'extension-check: checking formatting\n'
+./node_modules/.bin/oxfmt --check 'pi/extensions/**/*.ts' 'tests/**/*.ts' 'scripts/**/*.ts' '.pi/extensions/*.ts' 'oxlint.config.ts'
 
 if [ "$full" -eq 1 ]; then
 	for t in tests/*.test.ts; do

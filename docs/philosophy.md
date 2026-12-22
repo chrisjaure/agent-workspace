@@ -10,7 +10,7 @@ Finally, I also realize it's impossible to adopt large systems without understan
 
 ---
 
-With that said, this workspace *is* my own personal way of working and may contain Pi extensions or Zellij layouts that don't work for you. This is fine! Consider it more of a template that you can copy if you like. The tools in this workspace are flexible.
+With that said, this workspace _is_ my own personal way of working and may contain Pi extensions or Zellij layouts that don't work for you. This is fine! Consider it more of a template that you can copy if you like. The tools in this workspace are flexible.
 
 My task now is to remove unreasonable assumptions (like needless coupling to a specific tool) that add friction to the malleable nature of the workspace.
 
@@ -32,11 +32,11 @@ It's still worth exploring a GUI, but right now, a TUI may be enough at least to
 
 ### Why local agents and not remote agents?
 
-While remote agents aren't *unsupported*, the focus of this workspace is local agents. I think the friction and constraints of using local agents is a good kind of friction because, as humans, we pay a big price for context switching.
+While remote agents aren't _unsupported_, the focus of this workspace is local agents. I think the friction and constraints of using local agents is a good kind of friction because, as humans, we pay a big price for context switching.
 
-In my experience, I found less fulfillment in my work as a software engineer when I managed more than 2-3 agents simultaneously. I lost intellectual control, opportunities for deep work, and chances to enter the flow state. It is not my goal to design a system where humans have to *actively* steer **more** agents untethered from a computer (e.g. remote session sharing on a phone).
+In my experience, I found less fulfillment in my work as a software engineer when I managed more than 2-3 agents simultaneously. I lost intellectual control, opportunities for deep work, and chances to enter the flow state. It is not my goal to design a system where humans have to _actively_ steer **more** agents untethered from a computer (e.g. remote session sharing on a phone).
 
-However, there is more to explore in the area of *passive* steering. If that can be done well, I will add it to this workspace.
+However, there is more to explore in the area of _passive_ steering. If that can be done well, I will add it to this workspace.
 
 ### Self-contained & disposable
 

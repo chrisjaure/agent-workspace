@@ -5,7 +5,10 @@ export default defineConfig({
 	env: cloudflare.env,
 	ignorePatterns: cloudflare.ignorePatterns,
 	rules: {
-		"no-magic-numbers": ["error", { ignore: [-1, 0, 1], enforceConst: true, detectObjects: false }],
+		"no-magic-numbers": [
+			"error",
+			{ ignore: [-1, 0, 1], enforceConst: true, detectObjects: false },
+		],
 	},
 	overrides: [
 		{

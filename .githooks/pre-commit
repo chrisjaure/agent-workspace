@@ -20,16 +20,18 @@ hook_common=$(git -C "$hook_root" rev-parse --path-format=absolute --git-common-
 repo_root=$(git rev-parse --show-toplevel) || exit 127
 cd "$repo_root" || exit 127
 
-# --- resolve how to invoke dprint: decide first, invoke check once below ---
-if [ -f mise.toml ] && command -v mise >/dev/null 2>&1; then
-    dprint_cmd=(mise exec -- dprint)
-elif command -v dprint >/dev/null 2>&1; then
-    dprint_cmd=(dprint)
-elif command -v mise >/dev/null 2>&1; then
-    dprint_cmd=(mise exec -- dprint)
+# Nothing staged for the formatter: do not require oxfmt at all.
+[ -z "$(git diff --cached --name-only --diff-filter=ACMR -- '*.md')" ] && exit 0
+
+# --- resolve how to invoke oxfmt: decide first, invoke check once below ---
+# Prefer the pinned devDependency; fall back to an oxfmt on PATH.
+if [ -x ./node_modules/.bin/oxfmt ]; then
+    oxfmt_cmd=(./node_modules/.bin/oxfmt)
+elif command -v oxfmt >/dev/null 2>&1; then
+    oxfmt_cmd=(oxfmt)
 else
-    printf 'pre-commit: dprint not found. Install it with: mise install --include-lazy\n' >&2
-    printf 'pre-commit: or put a dprint binary on PATH.\n' >&2
+    printf 'pre-commit: oxfmt not found. Run: npm ci\n' >&2
+    printf 'pre-commit: or put an oxfmt binary on PATH.\n' >&2
     exit 127
 fi
 
@@ -72,7 +74,7 @@ while IFS= read -r -d '' file; do
 
     git show ":$file" > "$staged_file" || { blocked_fatal="$blocked_fatal\n  $file (could not read staged blob)"; continue; }
 
-    if ! "${dprint_cmd[@]}" fmt --stdin "$file" < "$staged_file" > "$formatted_file" 2> "$fmt_err"; then
+    if ! "${oxfmt_cmd[@]}" --stdin-filepath "$file" < "$staged_file" > "$formatted_file" 2> "$fmt_err"; then
         blocked_fatal="$blocked_fatal\n  $file (could not format: $(head -n 1 "$fmt_err"))"
         continue
     fi
@@ -101,7 +103,7 @@ done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.md')
 blocked_exit=0
 if [ -n "$blocked_partial" ]; then
     printf 'pre-commit: refusing to format staged files with unstaged changes:%b\n' "$blocked_partial" >&2
-    printf 'pre-commit: stage the whole file (git add <file>) or run: mise exec -- dprint fmt <file>, then re-stage.\n' >&2
+    printf 'pre-commit: stage the whole file (git add <file>) or run: ./node_modules/.bin/oxfmt <file>, then re-stage.\n' >&2
     blocked_exit=1
 fi
 if [ -n "$blocked_fatal" ]; then

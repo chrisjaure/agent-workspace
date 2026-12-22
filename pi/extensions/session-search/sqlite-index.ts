@@ -21,8 +21,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { extractStructuredRecords } from './core.ts';
-import type { StructuredRecord } from './core.ts';
+import { extractStructuredRecords } from "./core.ts";
+import type { StructuredRecord } from "./core.ts";
 
 export const INDEX_SCHEMA_VERSION = 1;
 
@@ -104,10 +104,15 @@ export interface StructuredSearchOutcome {
  * building the FTS5 MATCH expression, so quotes, operators (AND/OR/NEAR),
  * and punctuation can never throw or act as FTS syntax.
  */
-export function parseQueryIntent(query: string): { mode: StructuredSearchMode; tokens: Array<string> } {
+export function parseQueryIntent(query: string): {
+	mode: StructuredSearchMode;
+	tokens: Array<string>;
+} {
 	const trimmed = query.trim();
 	const quoted =
-		trimmed.length >= MIN_PHRASE_QUERY_LENGTH && trimmed.startsWith('"') && trimmed.endsWith('"');
+		trimmed.length >= MIN_PHRASE_QUERY_LENGTH &&
+		trimmed.startsWith('"') &&
+		trimmed.endsWith('"');
 	const body = quoted ? trimmed.slice(1, -1) : trimmed;
 	const tokens = body.match(/[\p{L}\p{N}_]+/gu) ?? [];
 	return { mode: quoted ? "phrase" : "keywords", tokens };
@@ -118,8 +123,12 @@ function toMatchExpression(
 	tokens: Array<string>,
 	joiner: "AND" | "OR" = "AND",
 ): string | null {
-	if (tokens.length === 0) {return null;}
-	if (mode === "phrase") {return `"${tokens.join(" ")}"`;}
+	if (tokens.length === 0) {
+		return null;
+	}
+	if (mode === "phrase") {
+		return `"${tokens.join(" ")}"`;
+	}
 	return tokens.map((t) => `"${t}"`).join(` ${joiner} `);
 }
 
@@ -130,7 +139,10 @@ export interface IndexFreshness {
 	records: number;
 }
 
-export function recordKeyFor(sessionFile: string, record: Pick<StructuredRecord, "kind" | "memoryId" | "entryId">): string {
+export function recordKeyFor(
+	sessionFile: string,
+	record: Pick<StructuredRecord, "kind" | "memoryId" | "entryId">,
+): string {
 	return `${sessionFile}\0${record.kind}\0${record.memoryId || record.entryId}`;
 }
 
@@ -153,7 +165,9 @@ export function listAllSessionFiles(sessionsRoot: string): Array<string> {
 				continue;
 			}
 			for (const n of names) {
-				if (n.endsWith(".jsonl")) {out.push(path.join(p, n));}
+				if (n.endsWith(".jsonl")) {
+					out.push(path.join(p, n));
+				}
 			}
 		} else if (e.isFile() && e.name.endsWith(".jsonl")) {
 			out.push(p);
@@ -165,13 +179,22 @@ export function listAllSessionFiles(sessionsRoot: string): Array<string> {
 /** Only these failures justify deleting and rebuilding the derived index. */
 function isRebuildableIndexError(err: unknown): boolean {
 	const message =
-		typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
+		typeof err === "object" &&
+		err !== null &&
+		"message" in err &&
+		typeof err.message === "string"
 			? err.message.toLowerCase()
 			: "";
-	if (message.includes("schema mismatch")) {return true;}
-	if (message.includes("malformed") || message.includes("not a database")) {return true;}
+	if (message.includes("schema mismatch")) {
+		return true;
+	}
+	if (message.includes("malformed") || message.includes("not a database")) {
+		return true;
+	}
 	const errcode =
-		typeof err === "object" && err !== null && "errcode" in err ? err.errcode : undefined;
+		typeof err === "object" && err !== null && "errcode" in err
+			? err.errcode
+			: undefined;
 	return errcode === SQLITE_CORRUPT || errcode === SQLITE_NOTADB;
 }
 
@@ -199,13 +222,17 @@ export class SessionIndexStore {
 		this.db.exec("PRAGMA busy_timeout = 5000");
 		this.db.exec("PRAGMA synchronous = NORMAL");
 		this.db.exec(SCHEMA);
-		const row = this.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
+		const row = this.db
+			.prepare("SELECT value FROM meta WHERE key = 'schema_version'")
+			.get();
 		if (row === undefined) {
 			this.db
 				.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?)")
 				.run(String(INDEX_SCHEMA_VERSION));
 		} else if (String(row.value) !== String(INDEX_SCHEMA_VERSION)) {
-			throw new Error(`session-search index schema mismatch: ${String(row.value)} != ${INDEX_SCHEMA_VERSION}`);
+			throw new Error(
+				`session-search index schema mismatch: ${String(row.value)} != ${INDEX_SCHEMA_VERSION}`,
+			);
 		}
 	}
 
@@ -219,7 +246,9 @@ export class SessionIndexStore {
 		try {
 			return new SessionIndexStore(dbPath);
 		} catch (error) {
-			if (!isRebuildableIndexError(error)) {throw error;}
+			if (!isRebuildableIndexError(error)) {
+				throw error;
+			}
 			for (const suffix of ["", "-wal", "-shm"]) {
 				try {
 					rmSync(dbPath + suffix, { force: true });
@@ -242,9 +271,13 @@ export class SessionIndexStore {
 		const delFts = this.db.prepare("DELETE FROM records_fts WHERE rowid = ?");
 		for (const r of rows) {
 			const id = Number(r.id);
-			if (Number.isInteger(id)) {delFts.run(id);}
+			if (Number.isInteger(id)) {
+				delFts.run(id);
+			}
 		}
-		this.db.prepare("DELETE FROM occurrences WHERE session_file = ?").run(filePath);
+		this.db
+			.prepare("DELETE FROM occurrences WHERE session_file = ?")
+			.run(filePath);
 		this.db.prepare("DELETE FROM records WHERE session_file = ?").run(filePath);
 	}
 
@@ -258,7 +291,9 @@ export class SessionIndexStore {
 		const extracted = [];
 		const droppedIds: Array<string> = [];
 		for (const line of text.split("\n")) {
-			if (!line.trim()) {continue;}
+			if (!line.trim()) {
+				continue;
+			}
 			let entry: unknown;
 			try {
 				entry = JSON.parse(line);
@@ -280,7 +315,9 @@ export class SessionIndexStore {
 			for (const r of extracted) {
 				const key = recordKeyFor(filePath, r);
 				const prev = canonical.get(key);
-				if (!prev || (prev.origin === "folded" && r.origin === "recorded")) {canonical.set(key, r);}
+				if (!prev || (prev.origin === "folded" && r.origin === "recorded")) {
+					canonical.set(key, r);
+				}
 			}
 			const insertRecord = this.db.prepare(
 				`INSERT INTO records
@@ -289,7 +326,9 @@ export class SessionIndexStore {
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(record_key) DO NOTHING`,
 			);
-			const insertFts = this.db.prepare("INSERT INTO records_fts (rowid, content) VALUES (?, ?)");
+			const insertFts = this.db.prepare(
+				"INSERT INTO records_fts (rowid, content) VALUES (?, ?)",
+			);
 			const insertOccurrence = this.db.prepare(
 				"INSERT OR IGNORE INTO occurrences (record_key, session_file, entry_id, origin) VALUES (?, ?, ?, ?)",
 			);
@@ -313,20 +352,31 @@ export class SessionIndexStore {
 				}
 			}
 			for (const r of extracted) {
-				insertOccurrence.run(recordKeyFor(filePath, r), filePath, r.entryId, r.origin);
+				insertOccurrence.run(
+					recordKeyFor(filePath, r),
+					filePath,
+					r.entryId,
+					r.origin,
+				);
 			}
 			// Canonical status: drops suppress every copy of the record.
 			const dropStmt = this.db.prepare(
 				"UPDATE records SET status = 'dropped' WHERE session_file = ? AND memory_id = ?",
 			);
-			for (const id of droppedIds) {dropStmt.run(filePath, id);}
+			for (const id of droppedIds) {
+				dropStmt.run(filePath, id);
+			}
 			// Canonical superseded flags from supersedes lists in this session.
-			this.db.prepare("UPDATE records SET superseded = 0 WHERE session_file = ?").run(filePath);
+			this.db
+				.prepare("UPDATE records SET superseded = 0 WHERE session_file = ?")
+				.run(filePath);
 			const supStmt = this.db.prepare(
 				"UPDATE records SET superseded = 1 WHERE session_file = ? AND memory_id = ? AND memory_id != ?",
 			);
 			for (const r of extracted) {
-				for (const target of r.supersedes) {supStmt.run(filePath, target, r.memoryId);}
+				for (const target of r.supersedes) {
+					supStmt.run(filePath, target, r.memoryId);
+				}
 			}
 			this.db
 				.prepare(
@@ -370,7 +420,10 @@ export class SessionIndexStore {
 		currentSessionFile?: string | null;
 	}): StructuredSearchOutcome {
 		const { mode, tokens } = parseQueryIntent(opts.query);
-		const limit = Math.min(Math.max(opts.limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT);
+		const limit = Math.min(
+			Math.max(opts.limit ?? DEFAULT_SEARCH_LIMIT, 1),
+			MAX_SEARCH_LIMIT,
+		);
 		const where: Array<string> = ["r.status != 'dropped'"];
 		const params: Array<string | number> = [];
 		if ((opts.scope ?? "project") === "project" && opts.projectDir) {
@@ -384,13 +437,15 @@ export class SessionIndexStore {
 		}
 		const whereSql = where.join(" AND ");
 		const sessionsRow = this.db
-			.prepare(`SELECT COUNT(DISTINCT session_file) c FROM records r WHERE ${whereSql}`)
+			.prepare(
+				`SELECT COUNT(DISTINCT session_file) c FROM records r WHERE ${whereSql}`,
+			)
 			.get(...params);
 		const sessionsWithRecords = Number(sessionsRow?.c ?? 0);
 		const runMatch = (match: string): Array<StructuredHit> => {
 			const rows = this.db
-			.prepare(
-				`SELECT r.memory_id, r.kind, r.content, r.relevance, r.timestamp,
+				.prepare(
+					`SELECT r.memory_id, r.kind, r.content, r.relevance, r.timestamp,
 				        r.superseded, r.session_file,
 				        snippet(records_fts, 0, '', '', '...', 40) AS snippet,
 				        bm25(records_fts) AS score,
@@ -403,8 +458,8 @@ export class SessionIndexStore {
 				   WHERE records_fts MATCH ? AND ${whereSql}
 				   ORDER BY bm25(records_fts), r.timestamp DESC, r.memory_id
 				   LIMIT ?`,
-			)
-			.all(match, ...params, limit);
+				)
+				.all(match, ...params, limit);
 			return rows.map((r) => ({
 				memoryId: String(r.memory_id),
 				kind: String(r.kind),
@@ -420,7 +475,9 @@ export class SessionIndexStore {
 			}));
 		};
 		const strictMatch = toMatchExpression(mode, tokens);
-		if (!strictMatch) {return { hits: [], mode, relaxed: false, sessionsWithRecords };}
+		if (!strictMatch) {
+			return { hits: [], mode, relaxed: false, sessionsWithRecords };
+		}
 		let hits = runMatch(strictMatch);
 		let relaxed = false;
 		if (hits.length === 0 && mode === "keywords" && tokens.length > 1) {
@@ -440,13 +497,18 @@ export class SessionIndexStore {
 	 * live file on every query would block the host. Its stale rows are
 	 * left for the next call after it stops being current.
 	 */
-	ensureFresh(sessionsRoot: string, opts?: { excludePath?: string | null }): IndexFreshness {
+	ensureFresh(
+		sessionsRoot: string,
+		opts?: { excludePath?: string | null },
+	): IndexFreshness {
 		const files = listAllSessionFiles(sessionsRoot);
 		const seen = new Set(files.map((f) => path.resolve(f)));
 		const excluded = opts?.excludePath ? path.resolve(opts.excludePath) : null;
 		let indexedFiles = 0;
 		let skippedFiles = 0;
-		const getFile = this.db.prepare("SELECT path, size, mtime_ms FROM files WHERE path = ?");
+		const getFile = this.db.prepare(
+			"SELECT path, size, mtime_ms FROM files WHERE path = ?",
+		);
 		for (const file of files) {
 			const resolved = path.resolve(file);
 			let st;
@@ -460,7 +522,11 @@ export class SessionIndexStore {
 				continue;
 			}
 			const row = getFile.get(resolved);
-			if (row && Number(row.size) === st.size && Number(row.mtime_ms) === st.mtimeMs) {
+			if (
+				row &&
+				Number(row.size) === st.size &&
+				Number(row.mtime_ms) === st.mtimeMs
+			) {
 				skippedFiles++;
 				continue;
 			}
@@ -472,7 +538,9 @@ export class SessionIndexStore {
 		let prunedFiles = 0;
 		for (const k of known) {
 			const knownPath = String(k.path);
-			if (seen.has(path.resolve(knownPath))) {continue;}
+			if (seen.has(path.resolve(knownPath))) {
+				continue;
+			}
 			this.db.exec("BEGIN");
 			try {
 				this.deleteFileRows(knownPath);
@@ -489,6 +557,11 @@ export class SessionIndexStore {
 			}
 		}
 		const count = this.db.prepare("SELECT COUNT(*) AS c FROM records").get();
-		return { indexedFiles, skippedFiles, prunedFiles, records: Number(count?.c ?? 0) };
+		return {
+			indexedFiles,
+			skippedFiles,
+			prunedFiles,
+			records: Number(count?.c ?? 0),
+		};
 	}
 }

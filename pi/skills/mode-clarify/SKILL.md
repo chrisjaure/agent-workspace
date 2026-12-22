@@ -5,7 +5,7 @@ description: "Use when the request leaves real choices unpinned. Triggers on: ta
 
 # mode-clarify
 
-Posture: surface gaps before acting. The failure mode being suppressed is *invention* — confidently filling in missing information rather than asking.
+Posture: surface gaps before acting. The failure mode being suppressed is _invention_ — confidently filling in missing information rather than asking.
 
 ## Procedure
 

@@ -11,13 +11,13 @@ Create a subagent definition when you catch yourself setting up the same job for
 
 First check the alternatives, which often fit better:
 
-| Situation                                                                                                 | Put it in                                                                         |
-| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| A one-off task                                                                                            | The prompt for the current session; no definition                                 |
-| Instructions the main session should follow                                                               | A skill (see [Customize Pi with skills](./pi-skills.md))                          |
-| A role only one repository needs                                                                          | That repository's `AGENTS.md` or `.pi/` config; the repo defines its single agent |
-| A sensitive change a human must supervise (for example permission policy)                                 | The supervised main session, or a skill; not an unattended subagent               |
-| A recurring, scoped, checkable job with stable tool and model needs, usable from more than one repository | A new definition in `agents/` (this guide)                                        |
+| Situation | Put it in |
+| --- | --- |
+| A one-off task | The prompt for the current session; no definition |
+| Instructions the main session should follow | A skill (see [Customize Pi with skills](./pi-skills.md)) |
+| A role only one repository needs | That repository's `AGENTS.md` or `.pi/` config; the repo defines its single agent |
+| A sensitive change a human must supervise (for example permission policy) | The supervised main session, or a skill; not an unattended subagent |
+| A recurring, scoped, checkable job with stable tool and model needs, usable from more than one repository | A new definition in `agents/` (this guide) |
 
 ## Criteria
 
@@ -62,22 +62,22 @@ Callers can pass `attachments` (local file paths) so a context file lands in the
 
 Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input instead returns `{ "status": "input_required", "question", "contextId", "taskId", "endpoint" }` (not an error): answer `question` by delegating again with that `contextId` and `taskId`, which resumes the same paused task; the `contextId` alone would start a new task in the same conversation. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
 
-| `kind`               | Meaning                                                                                                                 | Retryable                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `budget_exceeded`    | Job hit the definition's `max_turns`                                                                                    | Yes: fresh context or a smaller task     |
-| `timeout`            | Job or request exceeded its deadline                                                                                    | Yes                                      |
-| `empty_reply`        | Subagent settled with no reply text                                                                                     | Yes                                      |
-| `launcher_error`     | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
-| `transport_error`    | Endpoint refused the connection (stale subagent); re-ensuring respawns it                                               | Yes                                      |
-| `unauthorized`       | Subagent instance token rejected (HTTP 401)                                                                             | No: configuration problem                |
-| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent, or an input-required task carried no question                | No                                       |
-| `aborted`            | The root agent was interrupted; the subagent job was cancelled                                                          | No (deliberate cancel)                   |
-| `agent_error`        | Any other subagent-side failure, including mid-request resets where the job may already have run                        | No: retry could duplicate work           |
+| `kind` | Meaning | Retryable |
+| --- | --- | --- |
+| `budget_exceeded` | Job hit the definition's `max_turns` | Yes: fresh context or a smaller task |
+| `timeout` | Job or request exceeded its deadline | Yes |
+| `empty_reply` | Subagent settled with no reply text | Yes |
+| `launcher_error` | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
+| `transport_error` | Endpoint refused the connection (stale subagent); re-ensuring respawns it | Yes |
+| `unauthorized` | Subagent instance token rejected (HTTP 401) | No: configuration problem |
+| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent, or an input-required task carried no question | No |
+| `aborted` | The root agent was interrupted; the subagent job was cancelled | No (deliberate cancel) |
+| `agent_error` | Any other subagent-side failure, including mid-request resets where the job may already have run | No: retry could duplicate work |
 
 ## Malleability scorecard
 
-| Customization                                           | Where/how                 | Takes effect                                                                                         | Reload/restart?                                                                    |
-| ------------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Create a subagent definition                            | Add `agents/<name>.md`    | Next launcher invocation reads the definition; `delegate_agent` catalogs are built at extension load | `/reload` or a new session before `delegate_agent` callers see it in their catalog |
-| Change a subagent definition's model, tools, or prompts | Edit `agents/<name>.md`   | Next launch detects the change (checksum) and respawns the pane, resuming the old transcript         | Same catalog caveat if the name or description changes                             |
-| Remove a subagent definition                            | Delete `agents/<name>.md` | The next `delegate_agent` launch fails for that name; a running pane reaps or can be closed by hand  | `/reload` or a new session for `delegate_agent` catalogs                           |
+| Customization | Where/how | Takes effect | Reload/restart? |
+| --- | --- | --- | --- |
+| Create a subagent definition | Add `agents/<name>.md` | Next launcher invocation reads the definition; `delegate_agent` catalogs are built at extension load | `/reload` or a new session before `delegate_agent` callers see it in their catalog |
+| Change a subagent definition's model, tools, or prompts | Edit `agents/<name>.md` | Next launch detects the change (checksum) and respawns the pane, resuming the old transcript | Same catalog caveat if the name or description changes |
+| Remove a subagent definition | Delete `agents/<name>.md` | The next `delegate_agent` launch fails for that name; a running pane reaps or can be closed by hand | `/reload` or a new session for `delegate_agent` catalogs |

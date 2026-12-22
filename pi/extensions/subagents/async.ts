@@ -13,12 +13,18 @@
 //   immediately when the caller signal has already fired.
 
 /** Integer milliseconds left until an absolute monotonic deadline, >= 0. */
-export function remainingMs(deadlineAt: number, now: number = performance.now()): number {
+export function remainingMs(
+	deadlineAt: number,
+	now: number = performance.now(),
+): number {
 	return Math.max(0, Math.ceil(deadlineAt - now));
 }
 
 /** Signal that fires on caller abort or at the deadline, whichever first. */
-export function deadlineSignal(callerSignal: AbortSignal | undefined, deadlineAt: number): AbortSignal {
+export function deadlineSignal(
+	callerSignal: AbortSignal | undefined,
+	deadlineAt: number,
+): AbortSignal {
 	const timeout = AbortSignal.timeout(remainingMs(deadlineAt));
 	return callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
 }
@@ -77,14 +83,22 @@ export interface PollOptions<T> {
  * both have fired. No fetch happens after abort or deadline; errors from
  * fetchState propagate to the caller unchanged.
  */
-export async function pollUntil<T>(options: PollOptions<T>): Promise<PollOutcome<T>> {
+export async function pollUntil<T>(
+	options: PollOptions<T>,
+): Promise<PollOutcome<T>> {
 	const now = options.now ?? (() => performance.now());
 	let state = options.initial;
 	while (!options.isDone(state)) {
-		if (options.signal?.aborted) {return { kind: "aborted", state };}
-		if (now() >= options.deadlineAt) {return { kind: "deadline", state };}
+		if (options.signal?.aborted) {
+			return { kind: "aborted", state };
+		}
+		if (now() >= options.deadlineAt) {
+			return { kind: "deadline", state };
+		}
 		await sleep(options.intervalMs, options.signal);
-		if (options.signal?.aborted || now() >= options.deadlineAt) {continue;}
+		if (options.signal?.aborted || now() >= options.deadlineAt) {
+			continue;
+		}
 		state = await options.fetchState();
 	}
 	return { kind: "done", state };

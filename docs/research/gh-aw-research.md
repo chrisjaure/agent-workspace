@@ -20,13 +20,13 @@ Feasible with the Pi engine. Pi is a built-in gh aw engine (`engine: pi`), not a
 
 Model prefix determines the credential ([Pi reference](https://github.github.com/gh-aw/reference/engines/pi/), [Pi setup](https://github.github.com/gh-aw/engines/pi/)):
 
-| `model:` prefix                        | Credential                                                                                                                                                |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `copilot/` or none                     | `copilot-requests: write` permission, or `COPILOT_GITHUB_TOKEN` secret (personal subscription billing)                                                    |
-| `anthropic/<model>`                    | `ANTHROPIC_API_KEY`                                                                                                                                       |
-| `openai/<model>` or `codex/<model>`    | `OPENAI_API_KEY` or `CODEX_API_KEY`                                                                                                                       |
-| `google/<model>`                       | `GEMINI_API_KEY`                                                                                                                                          |
-| OpenRouter (documented recipe)         | `engine.model-provider: openai`, `OPENAI_BASE_URL: https://openrouter.ai/api/v1`, `OPENAI_API_KEY` mapped from an OpenRouter secret, sandboxed            |
+| `model:` prefix | Credential |
+| --- | --- |
+| `copilot/` or none | `copilot-requests: write` permission, or `COPILOT_GITHUB_TOKEN` secret (personal subscription billing) |
+| `anthropic/<model>` | `ANTHROPIC_API_KEY` |
+| `openai/<model>` or `codex/<model>` | `OPENAI_API_KEY` or `CODEX_API_KEY` |
+| `google/<model>` | `GEMINI_API_KEY` |
+| OpenRouter (documented recipe) | `engine.model-provider: openai`, `OPENAI_BASE_URL: https://openrouter.ai/api/v1`, `OPENAI_API_KEY` mapped from an OpenRouter secret, sandboxed |
 | anything else (e.g. `opencode-go/...`) | No credential-isolated route. Compile fails unless a compatible custom API target is configured, or the agent sandbox is disabled (docs: not recommended) |
 
 Version note: the workspace pins Pi 1.10.0 (`mise.toml`, synced with `pi/package.json`). The gh aw compiler resolves its own Pi version for the workflow (1.6.1 in the spike; the reference docs say the default is 1.3.0). The workflow agent is therefore not the workspace's Pi build, and workspace extensions (subagents, advisor) are absent unless installed as workflow packages.

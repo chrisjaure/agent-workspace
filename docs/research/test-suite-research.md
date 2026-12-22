@@ -8,14 +8,14 @@ Stay on Node's built-in `node:test` and spend the effort on configuration, not a
 
 ## Measured baseline
 
-| Step                                               | Wall time                        |
-| -------------------------------------------------- | -------------------------------- |
-| Full TS suite (135 tests, 5 files, parallel files) | 9.6s to 13s                      |
-| Slowest file (`agent-launcher.test.ts`)            | 8.9s, two tests at 2.5s and 4.6s |
-| `tsc --noEmit` on TypeScript 5.9.3                 | 14s to 22s                       |
-| `tsc --noEmit` on TypeScript 7.1.2                 | 4.6s                             |
-| `tests/check.sh` (shellcheck + shell suite)        | 3.6s                             |
-| `tests/portability.sh` alone                       | 3.8s                             |
+| Step | Wall time |
+| --- | --- |
+| Full TS suite (135 tests, 5 files, parallel files) | 9.6s to 13s |
+| Slowest file (`agent-launcher.test.ts`) | 8.9s, two tests at 2.5s and 4.6s |
+| `tsc --noEmit` on TypeScript 5.9.3 | 14s to 22s |
+| `tsc --noEmit` on TypeScript 7.1.2 | 4.6s |
+| `tests/check.sh` (shellcheck + shell suite) | 3.6s |
+| `tests/portability.sh` alone | 3.8s |
 
 ## Why it was slow
 
@@ -33,14 +33,14 @@ A fourth problem was test hygiene, not timing: `tests/agent-tools.test.ts` share
 
 ## Runner options considered
 
-| Option           | Fit                                                                            | Verdict                                             |
-| ---------------- | ------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `node:test`      | Zero dependencies, same TS pipeline as production, integration tests unchanged | Chosen                                              |
-| Vitest           | Watch UI, snapshots, module mocking, `related` selection                       | Not now; revisit if those features are wanted       |
-| Bun test         | Fast, TS-native                                                                | Rejected: different runtime than the pinned Node 24 |
-| AVA / tape / uvu | Alternative APIs                                                               | Rejected: migration for features Node already has   |
-| Jest             | Mature                                                                         | Rejected: heaviest ESM+TS setup, no benefit here    |
-| tsx / ts-node    | TS execution                                                                   | Redundant on Node 24, which strips types natively   |
+| Option | Fit | Verdict |
+| --- | --- | --- |
+| `node:test` | Zero dependencies, same TS pipeline as production, integration tests unchanged | Chosen |
+| Vitest | Watch UI, snapshots, module mocking, `related` selection | Not now; revisit if those features are wanted |
+| Bun test | Fast, TS-native | Rejected: different runtime than the pinned Node 24 |
+| AVA / tape / uvu | Alternative APIs | Rejected: migration for features Node already has |
+| Jest | Mature | Rejected: heaviest ESM+TS setup, no benefit here |
+| tsx / ts-node | TS execution | Redundant on Node 24, which strips types natively |
 
 ## Selection: stable versus evolving parts
 

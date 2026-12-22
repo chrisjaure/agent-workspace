@@ -9,8 +9,12 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createMatcher, resolveSessionDirs, searchSessions } from './session-search/core.ts';
-import type { Matcher, SessionDirs } from './session-search/core.ts';
+import {
+	createMatcher,
+	resolveSessionDirs,
+	searchSessions,
+} from "./session-search/core.ts";
+import type { Matcher, SessionDirs } from "./session-search/core.ts";
 
 const INDEX_FILENAME = "session-search.sqlite";
 
@@ -27,15 +31,21 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 			}),
 			scope: Type.Optional(
 				Type.Union([Type.Literal("project"), Type.Literal("all")], {
-					description: "project (default): current project's sessions. all: every project.",
+					description:
+						"project (default): current project's sessions. all: every project.",
 				}),
 			),
-			limit: Type.Optional(Type.Number({ description: "Max hits. Default 20, max 50." })),
+			limit: Type.Optional(
+				Type.Number({ description: "Max hits. Default 20, max 50." }),
+			),
 		}),
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const query = params.query.trim();
 			if (!query) {
-				return textResult("Provide a search query (words, or a \"quoted phrase\").", {});
+				return textResult(
+					'Provide a search query (words, or a "quoted phrase").',
+					{},
+				);
 			}
 			const cwd = ctx.cwd ?? process.cwd();
 			const dirs = resolveSessionDirs({
@@ -44,7 +54,10 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 				cwd,
 			});
 			if (!existsSync(dirs.sessionsRoot)) {
-				return textResult(`No sessions directory found at ${dirs.sessionsRoot}`, {});
+				return textResult(
+					`No sessions directory found at ${dirs.sessionsRoot}`,
+					{},
+				);
 			}
 			let fallbackReason: string | undefined;
 			const scope = params.scope ?? "project";
@@ -55,11 +68,18 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 			// index unopenable/unwritable) falls through to raw search below;
 			// zero hits is a valid structured answer and never falls through.
 			try {
-				const { SessionIndexStore } = await import("./session-search/sqlite-index.ts");
-				const store = SessionIndexStore.open(path.join(dirs.sessionsRoot, INDEX_FILENAME));
+				const { SessionIndexStore } =
+					await import("./session-search/sqlite-index.ts");
+				const store = SessionIndexStore.open(
+					path.join(dirs.sessionsRoot, INDEX_FILENAME),
+				);
 				try {
-					if (signal?.aborted) {throw new Error("aborted");}
-					store.ensureFresh(dirs.sessionsRoot, { excludePath: currentSessionFile });
+					if (signal?.aborted) {
+						throw new Error("aborted");
+					}
+					store.ensureFresh(dirs.sessionsRoot, {
+						excludePath: currentSessionFile,
+					});
 					const outcome = store.searchStructured({
 						query,
 						scope,
@@ -70,7 +90,13 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 					if (outcome.hits.length === 0) {
 						return textResult(
 							`No matches in distilled memory for ${JSON.stringify(query)} (${outcome.sessionsWithRecords} session(s) with structured records, scope: ${scopeLabel(scope)}).`,
-							{ hits: 0, sessionsWithRecords: outcome.sessionsWithRecords, mode: outcome.mode, relaxed: outcome.relaxed, source: "structured" },
+							{
+								hits: 0,
+								sessionsWithRecords: outcome.sessionsWithRecords,
+								mode: outcome.mode,
+								relaxed: outcome.relaxed,
+								source: "structured",
+							},
 						);
 					}
 					const lines = outcome.hits.map(
@@ -102,7 +128,10 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 			try {
 				matcher = createMatcher("literal", unquote(query));
 			} catch {
-				return textResult("Provide a search query (words, or a \"quoted phrase\").", {});
+				return textResult(
+					'Provide a search query (words, or a "quoted phrase").',
+					{},
+				);
 			}
 			const outcome = await searchSessions(
 				{
@@ -117,15 +146,22 @@ export default function sessionSearchExtension(pi: ExtensionAPI) {
 				},
 				dirs satisfies SessionDirs,
 			);
-			const note = "Structured index unavailable; showing unranked raw-text matches.";
+			const note =
+				"Structured index unavailable; showing unranked raw-text matches.";
 			if (outcome.hits.length === 0) {
 				return textResult(
 					`${note} None for ${JSON.stringify(query)} (${outcome.filesSearched} session files searched).`,
-					{ hits: 0, filesSearched: outcome.filesSearched, source: "raw-fallback", fallbackReason },
+					{
+						hits: 0,
+						filesSearched: outcome.filesSearched,
+						source: "raw-fallback",
+						fallbackReason,
+					},
 				);
 			}
 			const lines = outcome.hits.map(
-				(h) => `[${h.timestamp}] ${h.role} · entry ${h.entryId}\n  file: ${h.sessionFile}\n  "${h.snippet}"`,
+				(h) =>
+					`[${h.timestamp}] ${h.role} · entry ${h.entryId}\n  file: ${h.sessionFile}\n  "${h.snippet}"`,
 			);
 			const header = `${outcome.hits.length} match${outcome.hits.length === 1 ? "" : "es"} in ${outcome.filesSearched} session files (scope: ${scopeLabel(scope)})${outcome.truncated ? " [truncated: limit reached]" : ""}`;
 			return textResult(`${note}\n${header}\n\n${lines.join("\n\n")}`, {
@@ -152,7 +188,11 @@ function scopeLabel(scope?: string): string {
 /** Raw fallback semantics: exact substring of the query, quotes stripped if quoted. */
 function unquote(query: string): string {
 	const trimmed = query.trim();
-	if (trimmed.length >= MIN_PHRASE_QUERY_LENGTH && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+	if (
+		trimmed.length >= MIN_PHRASE_QUERY_LENGTH &&
+		trimmed.startsWith('"') &&
+		trimmed.endsWith('"')
+	) {
 		return trimmed.slice(1, -1);
 	}
 	return trimmed || query;

@@ -11,9 +11,16 @@
 		"allowImportingTsExtensions": true,
 		"forceConsistentCasingInFileNames": true,
 		"paths": {
-			"@earendil-works/pi-coding-agent": ["./node_modules/@earendil-works/pi-coding-agent"]
+			"@earendil-works/pi-coding-agent": [
+				"./node_modules/@earendil-works/pi-coding-agent"
+			]
 		}
 	},
-	"include": ["pi/extensions/**/*.ts", "scripts/**/*.ts", ".pi/extensions/**/*.ts"],
+	"include": [
+		"pi/extensions/**/*.ts",
+		"scripts/**/*.ts",
+		".pi/extensions/**/*.ts",
+		"oxlint.config.ts"
+	],
 	"exclude": ["pi/extensions/node_modules", "node_modules"]
 }

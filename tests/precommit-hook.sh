@@ -1,6 +1,7 @@
 #!/bin/sh
-# Hermetic checks for .githooks/pre-commit: staged Markdown is formatted
-# into the index; a staged file that also has unstaged changes blocks.
+# Hermetic checks for .githooks/pre-commit: staged Markdown and
+# in-scope TypeScript are formatted into the index; a staged file that
+# also has unstaged changes blocks.
 # A fake oxfmt on PATH (strips trailing whitespace) stands in for the
 # real formatter so the hook logic is tested without tool downloads.
 set -eu
@@ -55,5 +56,21 @@ if git commit -q -m "blocked" 2>/dev/null; then
     fail "commit with partial staging was not blocked"
 fi
 [ "$(git log --format=%s -1)" = "formatted" ] || fail "blocked commit moved HEAD"
+
+# Unstage the blocked file so later commits are not blocked by it.
+git restore --staged doc2.md
+
+# In-scope TypeScript is formatted into the committed blob too.
+mkdir -p pi/extensions
+printf 'export const x = 1   \n' >pi/extensions/code.ts
+git add pi/extensions/code.ts
+git commit -q -m "formatted ts"
+git show HEAD:pi/extensions/code.ts | grep -q '1 $' && fail "trailing whitespace survived TS commit"
+
+# Out-of-scope TypeScript is left untouched.
+printf 'export const y = 2   \n' >other.ts
+git add other.ts
+git commit -q -m "out of scope ts"
+git show HEAD:other.ts | grep -q '2   $' || fail "out-of-scope TS was formatted"
 
 printf 'ok: precommit hook\n'

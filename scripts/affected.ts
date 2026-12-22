@@ -14,13 +14,11 @@
 //
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { init, parse } from "es-module-lexer";
 
-const repoRoot = path.resolve(
-	path.dirname(fileURLToPath(import.meta.url)),
-	"..",
-);
+const repoRoot = path.resolve(import.meta.dirname, "..");
+
+const EXIT_USAGE = 2;
 const testsDir = path.join(repoRoot, "tests");
 
 // Inputs whose change invalidates every selection.
@@ -114,7 +112,7 @@ export async function buildGraph(
 				return undefined;
 			}
 		});
-	await init;
+	await init();
 	const graph = new Map<string, Set<string>>();
 	const unresolved: Array<string> = [];
 	// Tests whose dependency set is not fully known (opaque dynamic imports).
@@ -123,7 +121,10 @@ export async function buildGraph(
 		const seen = new Set<string>();
 		const queue: Array<string> = [testFile];
 		while (queue.length > 0) {
-			const file = queue.pop() as string;
+			const file = queue.pop();
+			if (file === undefined) {
+				continue;
+			}
 			if (seen.has(file)) {
 				continue;
 			}
@@ -212,26 +213,26 @@ export function select(
 	return { full: false, tests: [...tests].sort() };
 }
 
-if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
-	const changed = process.argv.slice(2);
+if (path.resolve(process.argv[1] ?? "") === import.meta.filename) {
+	const [, , ...changed] = process.argv;
 	if (changed.length === 0) {
-		console.error("usage: node scripts/affected.ts <changed-path...>");
-		process.exit(2);
+		process.stderr.write("usage: node scripts/affected.ts <changed-path...>\n");
+		process.exit(EXIT_USAGE);
 	}
 	const built = await buildGraph(listTestFiles());
 	if (built.unresolved.length > 0) {
-		console.error(
-			`affected: full run, incomplete graph:\n  ${built.unresolved.join("\n  ")}`,
+		process.stderr.write(
+			`affected: full run, incomplete graph:\n  ${built.unresolved.join("\n  ")}\n`,
 		);
-		console.log("FULL");
+		process.stdout.write("FULL\n");
 	} else {
 		const result = select(changed, built.graph, { opaque: built.opaque });
 		if (result.full) {
-			console.error(`affected: full run (${result.reason})`);
-			console.log("FULL");
+			process.stderr.write(`affected: full run (${result.reason})\n`);
+			process.stdout.write("FULL\n");
 		} else {
-			console.log(
-				result.tests.map((file) => path.relative(repoRoot, file)).join(" "),
+			process.stdout.write(
+				`${result.tests.map((file) => path.relative(repoRoot, file)).join(" ")}\n`,
 			);
 		}
 	}

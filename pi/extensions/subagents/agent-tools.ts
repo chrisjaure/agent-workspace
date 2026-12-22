@@ -645,7 +645,7 @@ export async function delegateViaA2a(
 	}
 }
 
-export default function (pi: ExtensionAPI, deps: DelegateDeps = {}) {
+export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	const ensureWithDeps = deps.ensureSubagent ?? ensureSubagent;
 	if (process.env.AGENT_DEPTH === "1") {
 		return;

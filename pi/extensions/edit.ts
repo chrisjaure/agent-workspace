@@ -89,7 +89,7 @@ function openInZellij(file: string, line?: string) {
 	execFileSync("zellij", args, { stdio: "ignore" });
 }
 
-export default function editExtension(pi: ExtensionAPI) {
+export default function editExtension(pi: ExtensionAPI): void {
 	pi.registerCommand("edit", {
 		description:
 			"Open a file path from the last assistant message in a floating zellij pane",

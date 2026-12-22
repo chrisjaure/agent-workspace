@@ -18,7 +18,7 @@ import type { Matcher, SessionDirs } from "./session-search/core.ts";
 
 const INDEX_FILENAME = "session-search.sqlite";
 
-export default function sessionSearchExtension(pi: ExtensionAPI) {
+export default function sessionSearchExtension(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "session_search",
 		label: "Session Search",

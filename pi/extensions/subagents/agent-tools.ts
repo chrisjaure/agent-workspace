@@ -15,30 +15,12 @@
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
-import {
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import {
-	createSubagentClient,
-	inputRequest,
-	isTaskWaitDone,
-	replyText,
-	taskFailure,
-	toJsonObject,
-	TaskState,
-} from "./client.ts";
-import type { Task } from "./client.ts";
-import { sleep } from "./async.ts";
 import { parseDefinition } from "./definition.ts";
+import { createCompletionWatcher } from "./completion-watcher.ts";
 import { ensureSubagent, resolveWorkspaceRoot } from "./launcher.ts";
 import { agentStateDir } from "./registry.ts";
 import { ensure, resolveRegisteredInstance } from "./delegate-instances.ts";
@@ -113,11 +95,6 @@ function listAgents(): string {
 	return "(no agent definitions found)";
 }
 
-/** Make an id safe to use as a single path segment. */
-function safePathSegment(value: string): string {
-	return value.replaceAll(/[^A-Za-z0-9_-]/g, "_");
-}
-
 export interface DelegateDeps {
 	ensureSubagent?: typeof ensureSubagent;
 	/** Resolve a running instance for stop_agent without spawning one. */
@@ -137,50 +114,33 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	}
 	const catalog = listAgents();
 
-	// --- completion watcher for delegated tasks that outlive their call ---
-	// A task dispatched with wait:false, or left running by an expired wait
-	// timeout, finishes after delegate_agent has returned. The watcher
-	// consumes the A2A task stream (resubscribeTask) as a notification
-	// only and reconciles every hint against getTask, so completion
-	// before subscribing, stream drops, and stream replays can neither
-	// lose nor duplicate the result: terminal delivery injects exactly
-	// one message into this session. Pending watchers persist (handles
-	// only, no endpoint/token) under the state dir keyed by root session
-	// id, so a /reload or same-session restart rehydrates them on
-	// session_start; session_shutdown only aborts the in-memory watcher.
-	// A different session never inherits another session's entries.
-	type WatcherEntry = {
-		name: string;
-		contextId: string;
-		taskId: string;
-		endpoint: string;
-		token: string;
-		/** Root session that owns delivery; undefined disables persistence. */
-		sessionId: string | undefined;
-		controller: AbortController;
-		delivered: boolean;
-	};
-	const WATCHER_MAX_ATTEMPTS = 8;
-	const WATCHER_RETRY_BASE_MS = 250;
-	const WATCHER_RETRY_MAX_MS = 4000;
-	const WATCHER_BACKOFF_FACTOR = 2;
-	const WATCHER_PERSIST_DIR = "watchers";
-	// Rehydration retries across this many session starts when the
-	// instance cannot be resolved (transient registry unavailability
-	// must not permanently lose a pending result), then drops the entry.
-	const WATCHER_MAX_REHYDRATE_ATTEMPTS = 5;
-	const MS_PER_SECOND = 1000;
-	const SECONDS_PER_MINUTE = 60;
-	const MINUTES_PER_HOUR = 60;
-	const HOURS_PER_DAY = 24;
-	const WATCHER_STALE_DAYS = 7;
-	const WATCHER_STALE_SESSION_MS =
-		WATCHER_STALE_DAYS *
-		HOURS_PER_DAY *
-		MINUTES_PER_HOUR *
-		SECONDS_PER_MINUTE *
-		MS_PER_SECOND;
-	const watchers = new Map<string, WatcherEntry>();
+	// Completion watcher (completion-watcher.ts): per-instance service for
+	// tasks that outlive their delegate_agent call. Pi delivery is injected
+	// here; session_start/session_shutdown below drive rehydrate/shutdown.
+	const watcher = createCompletionWatcher({
+		getStateDir: watcherStateDir,
+		resolveInstance: resolveWithDeps,
+		deliver: (delivery) => {
+			try {
+				pi.sendMessage?.(
+					{
+						customType: "subagent-result",
+						content: delivery.content,
+						display: true,
+						details: {
+							subagent: delivery.name,
+							taskId: delivery.taskId,
+							contextId: delivery.contextId,
+							status: delivery.status,
+						},
+					},
+					{ deliverAs: "steer", triggerTurn: true },
+				);
+			} catch {
+				// Session already gone: exactly-once delivery means no retry.
+			}
+		},
+	});
 
 	function watcherStateDir(): string | undefined {
 		if (deps.stateDir) {
@@ -190,418 +150,14 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		return root ? agentStateDir(root) : undefined;
 	}
 
-	function persistedWatcherFile(entry: {
-		sessionId: string | undefined;
-		taskId: string;
-	}): string | undefined {
-		const base = watcherStateDir();
-		if (!base || !entry.sessionId) {
-			return undefined;
-		}
-		return path.join(
-			base,
-			WATCHER_PERSIST_DIR,
-			safePathSegment(entry.sessionId),
-			`${safePathSegment(entry.taskId)}.json`,
-		);
-	}
-
-	/** Best-effort: persistence must never break delegation itself. */
-	function persistWatcher(entry: WatcherEntry): void {
-		const file = persistedWatcherFile(entry);
-		if (!file) {
-			return;
-		}
-		try {
-			mkdirSync(path.dirname(file), { recursive: true });
-			writeFileSync(
-				file,
-				JSON.stringify({
-					name: entry.name,
-					contextId: entry.contextId,
-					taskId: entry.taskId,
-					sessionId: entry.sessionId,
-				}),
-			);
-		} catch {
-			// Persistence is best-effort; an in-memory watcher still runs.
-		}
-	}
-
-	function removePersistedWatcher(entry: WatcherEntry): void {
-		const file = persistedWatcherFile(entry);
-		if (!file) {
-			return;
-		}
-		try {
-			rmSync(file, { force: true });
-		} catch {
-			// Best-effort cleanup; stale-file pruning covers leftovers.
-		}
-	}
-
-	function injectWatcherResult(
-		entry: WatcherEntry,
-		content: string,
-		status: string,
-	): void {
-		try {
-			pi.sendMessage?.(
-				{
-					customType: "subagent-result",
-					content,
-					display: true,
-					details: {
-						subagent: entry.name,
-						taskId: entry.taskId,
-						contextId: entry.contextId,
-						status,
-					},
-				},
-				{ deliverAs: "steer", triggerTurn: true },
-			);
-		} catch {
-			// Session already gone: exactly-once delivery means no retry.
-		}
-	}
-
-	/** Deliver a reconciled terminal task exactly once, then deregister. */
-	function deliverWatcherTask(entry: WatcherEntry, task: Task): void {
-		if (entry.delivered) {
-			return;
-		}
-		entry.delivered = true;
-		if (watchers.get(entry.taskId) === entry) {
-			watchers.delete(entry.taskId);
-		}
-		removePersistedWatcher(entry);
-		const state = task.status?.state;
-		let headline: string;
-		let body: string;
-		if (state === TaskState.TASK_STATE_COMPLETED) {
-			const reply = replyText(task);
-			headline = reply
-				? `Subagent ${entry.name} finished`
-				: `Subagent ${entry.name} finished with an empty reply`;
-			body = reply;
-		} else if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-			const question = inputRequest(task);
-			headline = question
-				? `Subagent ${entry.name} needs your input`
-				: `Subagent ${entry.name} paused without a readable question`;
-			body = question ?? "";
-		} else {
-			const detail =
-				taskFailure(task).detail ?? `task ended in state ${String(state)}`;
-			headline = `Subagent ${entry.name} ended without completing`;
-			body = detail;
-		}
-		let content = `${headline} (task ${entry.taskId}, context ${entry.contextId}):\n\n${body}`;
-		if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-			content +=
-				"\n\nAnswer by calling delegate_agent again with that contextId AND taskId, putting your answer in the task text.";
-		}
-		injectWatcherResult(entry, content, String(state));
-	}
-
-	/** Surface a watcher that could never reconcile, with the handles. */
-	function failWatcher(entry: WatcherEntry, error: unknown): void {
-		if (entry.delivered) {
-			return;
-		}
-		entry.delivered = true;
-		if (watchers.get(entry.taskId) === entry) {
-			watchers.delete(entry.taskId);
-		}
-		removePersistedWatcher(entry);
-		injectWatcherResult(
-			entry,
-			`Lost track of subagent ${entry.name} (task ${entry.taskId}, context ${entry.contextId}): ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
-			"watcher_failed",
-		);
-	}
-
-	async function runWatcher(entry: WatcherEntry): Promise<void> {
-		let failures = 0;
-		try {
-			while (!entry.controller.signal.aborted && !entry.delivered) {
-				try {
-					const client = await createSubagentClient({
-						baseUrl: entry.endpoint,
-						token: entry.token,
-						// Abort/shutdown must also bound the card fetch.
-						signal: entry.controller.signal,
-					});
-					if (entry.controller.signal.aborted) {
-						return;
-					}
-					const task = await client.getTask(
-						{ id: entry.taskId, tenant: "" },
-						{ signal: entry.controller.signal },
-					);
-					const state = task.status?.state;
-					if (state !== undefined && isTaskWaitDone(state)) {
-						deliverWatcherTask(entry, task);
-						return;
-					}
-					// NOTE: failures is NOT reset on a successful getTask: a
-					// stream that always fails while getTask keeps answering
-					// "working" would otherwise loop forever without ever
-					// reaching failWatcher. Reset only after a stream that
-					// actually produced events (below).
-					let sawEvent = false;
-					for await (const event of client.resubscribeTask(
-						{ id: entry.taskId, tenant: "" },
-						{ signal: entry.controller.signal },
-					)) {
-						if (entry.controller.signal.aborted || entry.delivered) {
-							break;
-						}
-						sawEvent = true;
-						const payload = event.payload;
-						if (!payload) {
-							continue;
-						}
-						if (payload.$case === "statusUpdate" || payload.$case === "task") {
-							const s = payload.value.status?.state;
-							if (s !== undefined && isTaskWaitDone(s)) {
-								break;
-							}
-						} else if (
-							payload.$case === "artifactUpdate" &&
-							payload.value.lastChunk
-						) {
-							break;
-						}
-					}
-					if (entry.controller.signal.aborted || entry.delivered) {
-						return;
-					}
-					if (!sawEvent) {
-						// A stream ending without a single event (or a
-						// resubscribe that resolves empty) made no progress:
-						// count it like a failure via the catch below.
-						throw new Error("task stream ended without events");
-					}
-					failures = 0;
-					// Stream ended or hinted terminal: loop to reconcile via
-					// getTask. The pause also prevents a tight loop when the
-					// server closes streams immediately.
-					await sleep(WATCHER_RETRY_BASE_MS, entry.controller.signal);
-				} catch (error) {
-					if (entry.controller.signal.aborted || entry.delivered) {
-						return;
-					}
-					failures++;
-					if (failures >= WATCHER_MAX_ATTEMPTS) {
-						failWatcher(entry, error);
-						return;
-					}
-					await sleep(
-						Math.min(
-							WATCHER_RETRY_BASE_MS * WATCHER_BACKOFF_FACTOR ** (failures - 1),
-							WATCHER_RETRY_MAX_MS,
-						),
-						entry.controller.signal,
-					);
-				}
-			}
-		} finally {
-			if (watchers.get(entry.taskId) === entry) {
-				watchers.delete(entry.taskId);
-			}
-		}
-	}
-
-	function watchTask(args: {
-		name: string;
-		contextId: string;
-		taskId: string;
-		endpoint: string;
-		token: string;
-		sessionId?: string;
-	}): void {
-		if (watchers.has(args.taskId)) {
-			return;
-		}
-		const entry: WatcherEntry = {
-			name: args.name,
-			contextId: args.contextId,
-			taskId: args.taskId,
-			endpoint: args.endpoint,
-			token: args.token,
-			sessionId: args.sessionId,
-			controller: new AbortController(),
-			delivered: false,
-		};
-		watchers.set(args.taskId, entry);
-		persistWatcher(entry);
-		void runWatcher(entry);
-	}
-
-	/**
-	 * Suppress a task's pending watcher delivery and abort its stream.
-	 * Called before awaiting cancellation so a completion racing the
-	 * cancel cannot inject a result for a task the caller just stopped.
-	 * Returns the suppressed entry so a failed stop can restore it via
-	 * resumeWatching instead of silently losing a still-running task.
-	 */
-	function stopWatching(taskId: string): WatcherEntry | undefined {
-		const entry = watchers.get(taskId);
-		if (!entry) {
-			return undefined;
-		}
-		entry.delivered = true;
-		entry.controller.abort();
-		watchers.delete(taskId);
-		removePersistedWatcher(entry);
-		return entry;
-	}
-
-	/** Re-register a suppressed watcher (fresh entry) after a failed stop. */
-	function resumeWatching(entry: WatcherEntry | undefined): void {
-		if (!entry) {
-			return;
-		}
-		watchTask({
-			name: entry.name,
-			contextId: entry.contextId,
-			taskId: entry.taskId,
-			endpoint: entry.endpoint,
-			token: entry.token,
-			sessionId: entry.sessionId,
-		});
-	}
-
-	/** Drop other sessions' persisted entries once they are clearly stale. */
-	function pruneStaleWatcherSessions(currentSessionId: string): void {
-		const base = watcherStateDir();
-		if (!base) {
-			return;
-		}
-		const root = path.join(base, WATCHER_PERSIST_DIR);
-		let names: Array<string>;
-		try {
-			names = readdirSync(root);
-		} catch {
-			return;
-		}
-		const cutoff = Date.now() - WATCHER_STALE_SESSION_MS;
-		for (const name of names) {
-			if (name === safePathSegment(currentSessionId)) {
-				continue;
-			}
-			const dir = path.join(root, name);
-			try {
-				if (statSync(dir).mtimeMs < cutoff) {
-					rmSync(dir, { recursive: true, force: true });
-				}
-			} catch {
-				// Best-effort pruning; a racing session may hold the dir.
-			}
-		}
-	}
-
-	/**
-	 * Re-register watchers persisted by this session before a reload (or
-	 * a previous process run of the same session). Endpoint/token are
-	 * re-resolved from the registry so a respawned pane's current port
-	 * wins and no secret is stored in the watcher file. Malformed or
-	 * foreign entries are dropped immediately; entries whose instance
-	 * cannot be resolved yet are kept and retried on later session
-	 * starts (a transient registry failure must not lose the result),
-	 * dropping only after WATCHER_MAX_REHYDRATE_ATTEMPTS failures.
-	 */
-	function rehydrateWatchers(sessionId: string): void {
-		const base = watcherStateDir();
-		if (!base) {
-			return;
-		}
-		pruneStaleWatcherSessions(sessionId);
-		const dir = path.join(
-			base,
-			WATCHER_PERSIST_DIR,
-			safePathSegment(sessionId),
-		);
-		let files: Array<string>;
-		try {
-			files = readdirSync(dir);
-		} catch {
-			return;
-		}
-		for (const file of files) {
-			if (!file.endsWith(".json")) {
-				continue;
-			}
-			const full = path.join(dir, file);
-			let parsed: ReturnType<typeof toJsonObject>;
-			try {
-				parsed = toJsonObject(JSON.parse(readFileSync(full, "utf8")));
-			} catch {
-				parsed = undefined;
-			}
-			const name = parsed?.name;
-			const contextId = parsed?.contextId;
-			const taskId = parsed?.taskId;
-			if (
-				typeof name !== "string" ||
-				typeof contextId !== "string" ||
-				typeof taskId !== "string" ||
-				parsed?.sessionId !== sessionId
-			) {
-				try {
-					rmSync(full, { force: true });
-				} catch {
-					// Best-effort cleanup of a corrupt/foreign entry.
-				}
-				continue;
-			}
-			try {
-				const instance = resolveWithDeps(name, contextId);
-				watchTask({
-					name,
-					contextId,
-					taskId,
-					endpoint: instance.endpoint,
-					token: instance.token,
-					sessionId,
-				});
-			} catch {
-				const attempts =
-					typeof parsed?.attempts === "number" ? parsed.attempts : 0;
-				try {
-					if (attempts + 1 >= WATCHER_MAX_REHYDRATE_ATTEMPTS) {
-						rmSync(full, { force: true });
-					} else {
-						writeFileSync(
-							full,
-							JSON.stringify({
-								name,
-								contextId,
-								taskId,
-								sessionId,
-								attempts: attempts + 1,
-							}),
-						);
-					}
-				} catch {
-					// Best-effort bookkeeping; pruning covers leftovers.
-				}
-			}
-		}
-	}
-
 	pi.on?.("session_start", (_event, ctx) => {
-		rehydrateWatchers(ctx.sessionManager.getSessionId());
+		watcher.rehydrate(ctx.sessionManager.getSessionId());
 	});
 
 	// Shutdown aborts only the in-memory watchers: persisted entries stay
 	// so a reload (or same-session restart) rehydrates them above.
 	pi.on?.("session_shutdown", () => {
-		for (const entry of watchers.values()) {
-			entry.controller.abort();
-		}
-		watchers.clear();
+		watcher.shutdown();
 	});
 
 	pi.registerTool({
@@ -740,7 +296,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				// returning: the watcher's first getTask reconcile covers a
 				// task that completes before the stream subscribes.
 				if (outcome.status === "working" || outcome.status === "timeout") {
-					watchTask({
+					watcher.watch({
 						name: params.name,
 						contextId: outcome.contextId,
 						taskId: outcome.taskId,
@@ -812,14 +368,14 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				const instance = resolveWithDeps(params.name, params.contextId);
 				// Suppress delivery before awaiting cancellation to narrow
 				// the completion-versus-stop race (advisor checkpoint 3).
-				const suppressed = stopWatching(params.taskId);
+				const suppressed = watcher.stopWatching(params.taskId);
 				let status: StopStatus;
 				try {
 					status = await stopViaA2a(instance, params.taskId);
 				} catch (error) {
 					// Stopping failed: restore the suppressed watcher so a
 					// still-running task's result is not silently lost.
-					resumeWatching(suppressed);
+					watcher.resumeWatching(suppressed);
 					throw error;
 				}
 				const out: StopDetails = { ...base, status };

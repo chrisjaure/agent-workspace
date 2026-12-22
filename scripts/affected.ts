@@ -24,6 +24,7 @@ const testsDir = path.join(repoRoot, "tests");
 // Inputs whose change invalidates every selection.
 const FULL_INPUTS = new Set<string>([
 	".oxfmtrc.json",
+	".github/workflows/check.yml",
 	"mise.toml",
 	"package.json",
 	"package-lock.json",

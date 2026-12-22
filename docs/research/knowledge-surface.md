@@ -1,8 +1,9 @@
 <!--
-Status: living reference, partially filled from a first close-reading pass.
-Gaps are marked "to fill" and are not findings.
+Status: research record (2026-12-12/13), moved to docs/research/ in 2026-12-21.
+The original definition scope (use cases and constraints) is complete; adopting a surface
+into this workspace is tracked in TODO `e8c53b30`. Gaps are marked "to fill" and are not findings.
 Purpose:
-- Ground the TODO 5 question (a malleable surface for persisting and
+- Ground the knowledge-surface question (a malleable surface for persisting and
   exploring knowledge) in prior art, the way docs/malleability-slope.md
   grounds workspace customization in MacLean et al. and Ink & Switch.
 - Keep invented primitives labelled as hypotheses until a source bundle
@@ -13,7 +14,7 @@ Update triggers (when noticed; never a same-commit obligation):
 - A new relevant source is found: add it to its bundle at the next
   related edit, with basis stated.
 - Actual use contradicts a mapping row: flag it in one line where found
-  (TODO 5, commit note, or remark); promote it into the mapping at the
+  (this research, a commit note, or remark); promote it into the mapping at the
   next related edit, marked as a hypothesis until checked.
 Evidence and provenance:
 - Provenance lives in collapsed per-bundle blocks, basis stated per
@@ -28,20 +29,20 @@ Persona scope:
   knowledge worker, low CLI fluency) is where a non-terminal surface
   carries the most weight; the current maintainer persona may not
   need one. Do not assume either verdict in advance.
-Sunset:
-- If TODO 5 resolves into a chosen design or is dropped, fold the
-  surviving source bundles into the deciding document and archive
-  this file as a dated snapshot pointing to it. Never leave both
-  claiming to be current.
+Adoption:
+- If a knowledge surface is adopted into this workspace (TODO
+  `e8c53b30`), fold the surviving source bundles into the adopting
+  document and archive this file as a dated snapshot pointing to it.
+  Never leave both claiming to be current.
 -->
 
 # Malleable knowledge surface: prior art and tentative mapping
 
-TODO 5 asks whether this workspace needs an additional surface for persisting and exploring knowledge, where the current terminal surface is said to have inherent limitations and a high bar. This document answers that question from prior art before designing anything.
+The question is whether this workspace needs an additional surface for persisting and exploring knowledge, where the current terminal surface is said to have inherent limitations and a high bar. This document answers that question from prior art before designing anything.
 
 Open assumption, deliberately not settled here: that a new surface is needed at all. The properties under discussion may or may not be meetable in a terminal. See Tentative mapping.
 
-Terms are defined in the [glossary](glossary.md); target personas are in [personas](personas.md); the customization map that TODO 5 may eventually extend is in the [malleability slope](malleability-slope.md).
+Terms are defined in the [glossary](../glossary.md); target personas are in [personas](../personas.md); the customization map that this research may eventually extend is in the [malleability slope](../malleability-slope.md).
 
 ## Working properties (hypotheses, provenance pending)
 
@@ -52,11 +53,11 @@ Terms are defined in the [glossary](glossary.md); target personas are in [person
 - Aggregate analysis: operations over the whole corpus, not only retrieval of one item.
 - Visualization: aggregate/query results rendered for human grasp.
 - In-context reshaping: human or collaborator can build new views, queries, or conventions within the surface.
-- Human intellectual control over the knowledge and its organizing mechanisms (per [philosophy](philosophy.md)).
+- Human intellectual control over the knowledge and its organizing mechanisms (per [philosophy](../philosophy.md)).
 
 Current support for each is tracked in Tentative mapping.
 
-## Candidate use cases and constraints for TODO 5
+## Candidate use cases and constraints
 
 Maintainer feedback 2026-12-12; confirmed representative by the maintainer 2026-12-13. Scope of the evaluation: cross-project persistence shared with the workspace collaboration agent, not per-project notes. Both personas are in scope: the stretch persona question is whether a non-terminal surface is needed _given_ the agent bridge, not by default (see Decision procedure).
 
@@ -66,7 +67,7 @@ Use cases:
 - Wander connections: following wikilinks between concepts, quotes, and podcast notes.
 - Ask across the corpus: lists and queries over everything (concepts by school, all podcast notes), not one file at a time.
 - Tailor the surface, with an agent: an agent helps add views, queries, or conventions inside the surface.
-- Non-terminal access: browsing, reading, and simple edits without a shell (the stretch-persona bridge in TODO 5's framing).
+- Non-terminal access: browsing, reading, and simple edits without a shell (the stretch-persona bridge in this research's framing).
 
 Struck as standalone use cases: resurfacing to steep (daily picks) and producing knowledge from sources (the podcast pipeline). The maintainer sees both as particular instances of tailoring the surface, so they are evidence for that use case, not separate ones. Wander connections was also dropped (2026-12-13): the maintainer reports no good use case to back it, so it is not tested and carries no verdict claim.
 
@@ -175,7 +176,7 @@ Question: what tailoring mechanisms exist in systems the maintainer already uses
 - marimo. Source: https://docs.marimo.io/
   - Reactive Python notebook: cells form a directed acyclic graph, so running a cell reruns dependents or marks them stale, and deleting a cell scrubs its variables (no hidden state).
   - Stored as git-friendly `.py`, executable as a script or app; interactive sliders, tables, and plots bound to Python; native SQL and dataframe support.
-- Ink & Switch, "Malleable software" and related end-user programming work. Already load-bearing in this repo; see the [malleability slope](malleability-slope.md) source material. Source: https://www.inkandswitch.com/essay/malleable-software/
+- Ink & Switch, "Malleable software" and related end-user programming work. Already load-bearing in this repo; see the [malleability slope](../malleability-slope.md) source material. Source: https://www.inkandswitch.com/essay/malleable-software/
   - Claims not already covered by the slope doc: to fill.
 - IWE. Source: https://iwe.md/ and https://github.com/iwe-org/iwe
   - A folder of Markdown files as a knowledge graph: LSP in the editor for humans, CLI and MCP server for agents, same files and links, no database, cloud, or account (vendor docs, first pass 2026-12-13).
@@ -196,7 +197,7 @@ Question: how should an agent persist and retrieve experience, and does heavy up
   - Reported scaling: gains from a stronger model widen with history size (for example +6.4 points at BEAM-100K versus +13.8 at BEAM-10M), attributed to better SQL writing.
   - Reported negative result for added structure: sleep-time wiki consolidation helps weaker and mid-tier models but its gain collapses to run-to-run noise or negative on the strongest ones. The authors read wikis as scaffolding for weaker models and raw logs as sufficient for stronger ones.
   - Proposed design: a three-tier hierarchy over the immutable log, L0 hot cache of materialised views (zero hops), L1 high-scent index pointers (one hop), L2 the lossless event log. Implementation and performance are left to a future post.
-  - Relevance to TODO 5: the closest prior art so far for persistent knowledge an agent traverses. It supports capture-first, structure- later designs, stable identity through an append-only log, and treating structure as a cache or index over raw events. It does not address human exploration, visualization, or shared human-agent traversal.
+  - Relevance here: the closest prior art so far for persistent knowledge an agent traverses. It supports capture-first, structure- later designs, stable identity through an append-only log, and treating structure as a cache or index over raw events. It does not address human exploration, visualization, or shared human-agent traversal.
 
 <details>
 <summary>Provenance: memory bundle</summary>
@@ -223,21 +224,21 @@ Status key: supported (a bundle backs it), contested (a bundle cuts against or l
 | Links and backlinks | contested as default | Lineage: associative trails and Luhmann's linking; PIM: five structures with trade-offs; Indratmo (full text): unconstrained linking enables wandering but users get lost, overviews are hard, links break on moves; Doto: terminology conflation |
 | Stable addressing surviving moves | contested | Luhmann relies on fixed positions; the Hatchery design uses an immutable event log; no bundle covers renaming in digital file stores |
 | Full-text retrieval | supported | Willett et al.: search of notes; PIM finding/refinding, with a documented preference for browsing |
-| Aggregate analysis over a personal corpus | open (need supported in observed practice, efficacy open) | Hatchery: SQL aggregates useful to an agent. Observed practice: `../notes/index.md` runs aggregate Lua queries (concepts by school, daily picks). Willett: Highlights timelines/histograms over activity, notebook usage, note lengths are proposed visuals, untested; their formative stream-graphs did surface variation over time during elicitation. No study demonstrates human aggregate analysis helps. |
+| Aggregate analysis over a personal corpus | open (need supported in observed practice, efficacy open) | Hatchery: SQL aggregates useful to an agent. Observed practice: `../../notes/index.md` runs aggregate Lua queries (concepts by school, daily picks). Willett: Highlights timelines/histograms over activity, notebook usage, note lengths are proposed visuals, untested; their formative stream-graphs did surface variation over time during elicitation. No study demonstrates human aggregate analysis helps. |
 | Visualization necessity (incl. graphs) | open (design support, no efficacy evidence) | Willett et al. (close-read): visualization can plausibly support recall/reflection, organization, and sharing; sketches are untested, heterogeneity is the main challenge, no graph verdict. Indratmo: recommend multiple visualizations as views over one collection (overview first). DigiTRiP treats graph views as marketing. Maintainer judgment (2026-12-12): a need for all human roles |
 | Reshaping via scripts (Lua/Python) | unsupported here | Existence proofs only (SilverBullet Lua, marimo reactive Python); no evaluation for this workspace |
-| Agent-shared traversal of the same corpus | supported as mechanism, open as value here | Mechanisms exist and are documented as vendor primary sources: SilverBullet native MCP (`read` rendered, `write`, `edit`, `search`, `lua`, `screenshot`); IWE CLI+MCP (`find`/`retrieve` with graph context over the same files). Observed in use: `../notes/AGENTS.md` already directs agents to edit the same Markdown files. No bundle evaluates whether shared traversal beats agent-over-files-here; the bitter-lesson tension (human-owned structure vs model-decided structure) is still open. Maintainer hypothesis: each surface is an opportunity for human/agent interaction, for example leaving notes for each other |
+| Agent-shared traversal of the same corpus | supported as mechanism, open as value here | Mechanisms exist and are documented as vendor primary sources: SilverBullet native MCP (`read` rendered, `write`, `edit`, `search`, `lua`, `screenshot`); IWE CLI+MCP (`find`/`retrieve` with graph context over the same files). Observed in use: `../../notes/AGENTS.md` already directs agents to edit the same Markdown files. No bundle evaluates whether shared traversal beats agent-over-files-here; the bitter-lesson tension (human-owned structure vs model-decided structure) is still open. Maintainer hypothesis: each surface is an opportunity for human/agent interaction, for example leaving notes for each other |
 | Terminal sufficiency | open; narrowed | No bundle tests a terminal baseline directly, so there is no evidence either way about the terminal as such. What the bundles do show: agent traversal over plain files via terminal CLI+MCP is sufficient as a mechanism (IWE, SilverBullet MCP, Hatchery); human browsing/overview in linked corpora has documented failure modes (lost in hypertext, lost in the pile, notes that look alike) that Willett/Indratmo address with visualization, without evaluating terminal TUIs. The remaining question is empirical and belongs to the Checkpoint 3 task runs. |
 
 ## Observed in use (maintainer)
 
-First pass by filesystem inspection of `../notes/` (SilverBullet) and `../notebooks/` (marimo), 2026-12-12. Counts exclude `node_modules`, `_site`, and `.venv`. Both are the maintainer's separate personal projects outside this workspace, recorded here as observed practice by analogy, not as workspace components available to bundle.
+First pass by filesystem inspection of `../../notes/` (SilverBullet) and `../../notebooks/` (marimo), 2026-12-12. Counts exclude `node_modules`, `_site`, and `.venv`. Both are the maintainer's separate personal projects outside this workspace, recorded here as observed practice by analogy, not as workspace components available to bundle.
 
-SilverBullet (`../notes/`): a personal knowledge graph of 132 Markdown pages across Concepts, Daily, Resources, Library, Docs, and Inbox, with 219 wikilinks. Concepts carry frontmatter (`tags: concept`, `school: "[[Stoicism]]"`). Page templates (Concept, Stoic Quote, Hidden Brain) inject frontmatter and structure. `index.md` runs custom Lua queries for deterministic daily picks (one Stoic concept, one Personalist concept, one podcast, one quote, chosen by date) and lists concepts by school. `Library/Config.md` adds custom commands and plugs (KaTeX math, prettify, fonts, Ink theme). An `AGENTS.md` in that space already directs agents to edit the same Markdown files directly and use SilverBullet queries only for rendered output, so human and agent already share this corpus as plain files.
+SilverBullet (`../../notes/`): a personal knowledge graph of 132 Markdown pages across Concepts, Daily, Resources, Library, Docs, and Inbox, with 219 wikilinks. Concepts carry frontmatter (`tags: concept`, `school: "[[Stoicism]]"`). Page templates (Concept, Stoic Quote, Hidden Brain) inject frontmatter and structure. `index.md` runs custom Lua queries for deterministic daily picks (one Stoic concept, one Personalist concept, one podcast, one quote, chosen by date) and lists concepts by school. `Library/Config.md` adds custom commands and plugs (KaTeX math, prettify, fonts, Ink theme). An `AGENTS.md` in that space already directs agents to edit the same Markdown files directly and use SilverBullet queries only for rendered output, so human and agent already share this corpus as plain files.
 
 Maintainer answers (2026-12-12): the daily picks are the part actually opened day to day. They were recently added with an agent's help; before that, the maintainer picked a random item from a list to read. The picks help them steep in knowledge they want to absorb, and are a concrete example of tailoring the surface to a need with an agent's help. Agent support in this space was also only recently added, so what agents should edit freely versus leave alone is not yet discovered. Device split (2026-12-13): quick notes are mostly captured from the maintainer's phone through the SilverBullet GUI, and reading is primarily from the phone; the computer is used for more complex notes and for generating notes with a pipeline. The terminal surface is absent on the phone, so capture-now and non-terminal access for the maintainer are already served by the GUI surface in observed practice, not by any terminal workflow.
 
-marimo (`../notebooks/`): one notebook, `podcast-summary-v2.py`, built to replace Google Opal. It is a multi-step pipeline (transcript to structured summary to concept synthesis and infographic prompt to generated infographic) run as a marimo app, with editable intermediate prompt and summary cells and a save step that writes the resulting note and image into `../notes/` (36 infographics present). The stated reasons are step visibility for debugging, type hints for learning Python, and no AI abstraction. Its outputs become the podcast pages the SilverBullet daily pick surfaces. The maintainer skims intermediates before proceeding rather than editing them. Known friction: the template format is duplicated in the marimo notebook and as a SilverBullet template, and the two copies must be kept in sync by hand.
+marimo (`../../notebooks/`): one notebook, `podcast-summary-v2.py`, built to replace Google Opal. It is a multi-step pipeline (transcript to structured summary to concept synthesis and infographic prompt to generated infographic) run as a marimo app, with editable intermediate prompt and summary cells and a save step that writes the resulting note and image into `../../notes/` (36 infographics present). The stated reasons are step visibility for debugging, type hints for learning Python, and no AI abstraction. Its outputs become the podcast pages the SilverBullet daily pick surfaces. The maintainer skims intermediates before proceeding rather than editing them. Known friction: the template format is duplicated in the marimo notebook and as a SilverBullet template, and the two copies must be kept in sync by hand.
 
 ## Open questions
 
@@ -254,9 +255,9 @@ Still open:
 
 ## Decision procedure
 
-The TODO 5 question is answered per (use case x persona) cell, not as one verdict: for each cell, does the best terminal baseline (editor, search, a script, the agent in the terminal, plus a plausible small TUI fix) meet the constraint at acceptable cost; if not, does a candidate surface pass the same task within the constraints above?
+The question is answered per (use case x persona) cell, not as one verdict: for each cell, does the best terminal baseline (editor, search, a script, the agent in the terminal, plus a plausible small TUI fix) meet the constraint at acceptable cost; if not, does a candidate surface pass the same task within the constraints above?
 
-Test tasks (one per confirmed use case, grounded in the observed `../notes/` corpus; to be confirmed by the maintainer):
+Test tasks (one per confirmed use case, grounded in the observed `../../notes/` corpus; to be confirmed by the maintainer):
 
 - Capture now: save a raw thought from a podcast or reading into Inbox/Daily with no structure beyond a title, then refind it later the same day without remembering its path.
 - Wander connections: DROPPED 2026-12-13 (maintainer: no good use case backs it). Untested; no claim rests on it.
@@ -326,7 +327,7 @@ Pilots under the Decision procedure above replaced the deferred experiment: vari
 | 2026-12-12 | DigiTRiP; Doto | Blog excerpts | Zettelkasten hype versus history; permanent/evergreen terminology conflation |
 | 2026-12-12 | silverbullet.md; docs.marimo.io | Vendor docs excerpts | Mechanisms exist: markdown plus links/backlinks/object graph/Lua; reactive DAG notebook in .py with bound UI |
 | 2026-12-12 | Kumar 2026, "The bitter lesson for agent memory" (Hatchery) | Full text read | Raw event log + agentic SQL/FTS5 reported to match or beat specialized memory across five benchmarks; wiki consolidation helps weaker models only; L0/L1/L2 hierarchy over an immutable log |
-| 2026-12-12 | Maintainer's `../notes/` and `../notebooks/` | Filesystem inspection, first pass | SilverBullet: 132-page linked Markdown graph with templates, frontmatter, Lua daily-pick queries; agents already edit same files. marimo: one podcast-to-infographic pipeline notebook replacing Opal, saving notes/images into the SilverBullet space |
+| 2026-12-12 | Maintainer's `../../notes/` and `../../notebooks/` | Filesystem inspection, first pass | SilverBullet: 132-page linked Markdown graph with templates, frontmatter, Lua daily-pick queries; agents already edit same files. marimo: one podcast-to-infographic pipeline notebook replacing Opal, saving notes/images into the SilverBullet space |
 | 2026-12-13 | Willett, Goffin & Isenberg (2015) | Close reading, full PDF excerpts | Method and population (Evernote metadata + nine interviews); implications for recall/reflection, organization, sharing; sketched designs untested; heterogeneity as main challenge; no graph verdict |
 | 2026-12-13 | Indratmo & Vassileva (2008) | Full text read (19-page PDF) | Network section 2.5: wandering vs lost/overview/broken links; section 3.2: multiple visualizations as views, overview first |
 | 2026-12-13 | IWE; SilverBullet native MCP | Vendor primary docs, first pass | Agent co-reading mechanisms exist over the same plain files: IWE CLI+MCP graph retrieval; SilverBullet `/.mcp` read(rendered)/write/edit/search/lua/screenshot |

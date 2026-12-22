@@ -8,6 +8,7 @@ Resolved research is not kept in the tree. Once its decisions have graduated to 
 
 Still linked from open TODOs; archives when they resolve.
 
+- [Malleable knowledge surface](knowledge-surface.md): prior art, confirmed use cases and constraints, and a bounded verdict that a GUI over plain Markdown files is needed beyond the terminal (SilverBullet as observed candidate in the maintainer's external notes). Adoption into this workspace is not done. Linked from open TODO `e8c53b30`.
 - [gh-aw research outcomes](gh-aw-research.md): whether `gh aw` can drive Pi as a workflows engine for dependency bumps, and the credential-route blocker for this workspace's models. Linked from open TODO `66a9f309`.
 - [gh aw research: process and pitfalls](gh-aw-research-process.md): how that research was conducted, where it nearly went wrong, and the requirements it derives for a future researcher subagent. Linked from open TODO `66a9f309`.
 - [Test suite research](test-suite-research.md): measured baseline, runner options, the root causes of the slow and flaky runs, and the plan for interface, derived selection, AI-shaped output, and CI. Linked from open TODO `f266b685`.

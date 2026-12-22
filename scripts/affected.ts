@@ -25,10 +25,12 @@ const testsDir = path.join(repoRoot, "tests");
 
 // Inputs whose change invalidates every selection.
 const FULL_INPUTS = new Set<string>([
+	".oxfmtrc.json",
 	"mise.toml",
 	"package.json",
 	"package-lock.json",
 	"tsconfig.json",
+	"tests/tsconfig.json",
 	"oxlint.config.ts",
 	"scripts/affected.ts",
 	"tests/check-fast.sh",

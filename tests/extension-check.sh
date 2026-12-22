@@ -81,6 +81,9 @@ fi
 printf 'extension-check: typechecking pi/extensions\n'
 node_modules/.bin/tsrs --noEmit -p tsconfig.json
 
+printf 'extension-check: typechecking tests\n'
+node_modules/.bin/tsrs --noEmit -p tests/tsconfig.json
+
 printf 'extension-check: linting pi/extensions\n'
 ./node_modules/.bin/oxlint pi/extensions
 

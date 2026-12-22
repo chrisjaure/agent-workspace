@@ -65,7 +65,7 @@ Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subag
 | `kind` | Meaning | Retryable |
 | --- | --- | --- |
 | `budget_exceeded` | Job hit the definition's `max_turns` | Yes: fresh context or a smaller task |
-| `timeout` | A server reported the job timed out (distinct from the per-call wait `timeout`, which is a status, not this error) | Yes |
+| `timeout` | A delegate request timed out (distinct from the per-call wait `timeout`, which is a status, not this error) | Yes |
 | `empty_reply` | Subagent settled with no reply text | Yes |
 | `launcher_error` | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
 | `transport_error` | Endpoint refused the connection (stale subagent); re-ensuring respawns it | Yes |

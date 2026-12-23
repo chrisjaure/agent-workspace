@@ -509,6 +509,12 @@ function registerFakeSession(opts: {
 		name: string,
 		contextId: string,
 	) => { endpoint: string; token: string };
+	watcherRetry?: {
+		maxAttempts?: number;
+		retryBaseMs?: number;
+		retryMaxMs?: number;
+		backoffFactor?: number;
+	};
 }) {
 	const handlers = new Map<
 		string,
@@ -539,6 +545,7 @@ function registerFakeSession(opts: {
 				opts.resolveInstance ??
 				(() => ({ endpoint: opts.endpoint, token: opts.token })),
 			stateDir: opts.stateDir,
+			watcherRetry: opts.watcherRetry,
 		},
 	);
 	return {
@@ -625,6 +632,7 @@ interface FakeA2aState {
 	streamMode: "error" | "end" | "hang";
 	hangCard: boolean;
 	reply: string;
+	subscribeAttempts: number;
 }
 
 async function startFakeA2aServer(): Promise<{
@@ -638,6 +646,7 @@ async function startFakeA2aServer(): Promise<{
 		streamMode: "error",
 		hangCard: false,
 		reply: "fake reply",
+		subscribeAttempts: 0,
 	};
 	let port = 0;
 	const taskObj = (id: string, contextId: string) => ({
@@ -755,6 +764,7 @@ async function startFakeA2aServer(): Promise<{
 				case "ResubscribeTask":
 				case "SubscribeToTask":
 				case "tasks/resubscribe":
+					state.subscribeAttempts++;
 					if (state.streamMode === "error") {
 						replyError("stream unavailable");
 					} else if (state.streamMode === "end") {
@@ -1521,37 +1531,51 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	test("watcher gives up with watcher_failed when getTask works but resubscribe always fails", async () => {
 		const fake = await startFakeA2aServer();
 		fake.state.streamMode = "error";
-		resetEnsure();
-		sentMessages.length = 0;
-		ensureBehavior = async (call) =>
-			infoFor({
-				name: call.name,
-				context: call.contextId,
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
+		try {
+			resetEnsure();
+			ensureBehavior = async (call) =>
+				infoFor({
+					name: call.name,
+					context: call.contextId,
+					endpoint: fake.endpoint,
+					token: "fake-token",
+				});
+			// Backoff delays shrink to 1ms so the give-up path runs fast;
+			// maxAttempts stays at the production default (8).
+			const session = registerFakeSession({
+				stateDir,
 				endpoint: fake.endpoint,
 				token: "fake-token",
+				watcherRetry: { retryBaseMs: 1, retryMaxMs: 1 },
 			});
-		try {
-			const res = await tool.execute("t-watcher-streamfail", {
+			const res = await session.tools[0].execute("t-watcher-streamfail", {
 				name: "tester",
 				task: "fake streamfail job",
 				contextId: "ctx-fake-streamfail",
 				wait: false,
 			});
 			assert.equal(res.details.status, "working");
-			// Backoff to 8 attempts takes ~16s of real timers.
 			await waitFor(
 				() =>
-					sentMessages.some(
+					session.sent.some(
 						(m) => m.message.details?.status === "watcher_failed",
 					),
-				30_000,
+				10_000,
 			);
-			const failed = sentMessages.find(
+			const failed = session.sent.filter(
 				(m) => m.message.details?.status === "watcher_failed",
 			);
-			assert.match(failed!.message.content ?? "", /Lost track of subagent/);
+			assert.equal(failed.length, 1, "watcher_failed delivered exactly once");
+			assert.match(failed[0].message.content ?? "", /Lost track of subagent/);
+			assert.equal(
+				fake.state.subscribeAttempts,
+				8,
+				"default maxAttempts resubscribes before giving up",
+			);
 		} finally {
 			resetEnsure();
+			rmSync(stateDir, { recursive: true, force: true });
 			await fake.close();
 		}
 	});

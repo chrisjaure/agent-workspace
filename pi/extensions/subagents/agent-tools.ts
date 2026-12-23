@@ -21,6 +21,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseDefinition } from "./definition.ts";
 import { createCompletionWatcher } from "./completion-watcher.ts";
+import type { CompletionWatcherOptions } from "./completion-watcher.ts";
 import { ensureSubagent, resolveWorkspaceRoot } from "./launcher.ts";
 import { agentStateDir } from "./registry.ts";
 import { ensure, resolveRegisteredInstance } from "./delegate-instances.ts";
@@ -101,6 +102,11 @@ export interface DelegateDeps {
 	resolveInstance?: (name: string, contextId: string) => RegisteredInstance;
 	/** Base dir for persisted watcher entries (tests; default: workspace state dir). */
 	stateDir?: string;
+	/** Watcher retry/backoff overrides (tests shrink real-timer backoff; production defaults when unset). */
+	watcherRetry?: Pick<
+		CompletionWatcherOptions,
+		"maxAttempts" | "retryBaseMs" | "retryMaxMs" | "backoffFactor"
+	>;
 }
 
 /** Random suffix range for generated contextIds. */
@@ -120,6 +126,10 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	const watcher = createCompletionWatcher({
 		getStateDir: watcherStateDir,
 		resolveInstance: resolveWithDeps,
+		maxAttempts: deps.watcherRetry?.maxAttempts,
+		retryBaseMs: deps.watcherRetry?.retryBaseMs,
+		retryMaxMs: deps.watcherRetry?.retryMaxMs,
+		backoffFactor: deps.watcherRetry?.backoffFactor,
 		deliver: (delivery) => {
 			try {
 				pi.sendMessage?.(

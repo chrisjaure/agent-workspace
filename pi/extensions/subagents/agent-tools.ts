@@ -41,8 +41,8 @@ import {
 } from "./delegate-errors.ts";
 import type { DelegateErrorKind } from "./delegate-errors.ts";
 import { attachmentRefs, MAX_ATTACHMENTS } from "./delegate-attachments.ts";
-import { toJsonObject } from "./client.ts";
-import type { JsonObject } from "./client.ts";
+import { toJsonObject } from "./wire.ts";
+import type { JsonObject } from "./wire.ts";
 
 export { attachmentRefs, MAX_ATTACHMENTS };
 export { resolveRegisteredInstance, delegateViaLocalWire, resolveTimeoutMs };

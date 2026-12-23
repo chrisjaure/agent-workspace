@@ -23,7 +23,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { getJob, toJsonObject } from "./client.ts";
+import { getJob } from "./client.ts";
+import { toJsonObject } from "./wire.ts";
 import type { JobSnapshot } from "./client.ts";
 import { sleep } from "./async.ts";
 import type { RegisteredInstance } from "./delegate-instances.ts";

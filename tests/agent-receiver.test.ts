@@ -13,6 +13,8 @@
 // distinct URL evaluates a fresh module instance.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import type { Server as HttpServer, ServerResponse } from "node:http";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -22,8 +24,15 @@ import {
 	cancelJob,
 	getJob,
 	submitJob,
-	toJsonObject,
 } from "../pi/extensions/subagents/client.ts";
+import {
+	LOCAL_WIRE_PROTOCOL,
+	fetchHealth,
+	healthMatchesSnapshot,
+	probeHealth,
+	probeHealthMatches,
+	toJsonObject,
+} from "../pi/extensions/subagents/wire.ts";
 import type { JobSnapshot } from "../pi/extensions/subagents/client.ts";
 import {
 	materializeAttachments,
@@ -1332,5 +1341,113 @@ describe("agent-receiver: attachment materialization", () => {
 		assert.ok("rejection" in deniedResult);
 		assert.match(deniedResult.rejection.detail, /denied by permission policy/);
 		assert.equal(submits, 0, "rejected attachment never reaches the engine");
+	});
+});
+
+async function startHealthServer(
+	handler: (res: ServerResponse) => void,
+): Promise<{ base: string; close: () => Promise<void> }> {
+	const server: HttpServer = createHttpServer((_req, res) => handler(res));
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", resolve);
+	});
+	const address = server.address();
+	assert.ok(address && typeof address === "object");
+	return {
+		base: `http://127.0.0.1:${address.port}`,
+		close: () =>
+			new Promise<void>((resolve) => {
+				server.close(() => resolve());
+			}),
+	};
+}
+
+describe("local-wire health probe (shared wire.ts)", () => {
+	const goodHealth = {
+		name: "asker",
+		protocol: LOCAL_WIRE_PROTOCOL,
+		instanceId: "inst-1",
+	};
+
+	test("matched, responded-but-unmatched, and unreachable stay distinct", async () => {
+		const server = await startHealthServer((res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify(goodHealth));
+		});
+		try {
+			assert.deepEqual(await probeHealth(server.base), {
+				kind: "responded",
+				health: goodHealth,
+			});
+			assert.deepEqual(await fetchHealth(server.base), goodHealth);
+			assert.equal(
+				await probeHealthMatches(server.base, {
+					name: "asker",
+					instanceId: "inst-1",
+				}),
+				true,
+			);
+			assert.equal(
+				await probeHealthMatches(server.base, { name: "asker" }),
+				true,
+				"no expected instance accepts any instance",
+			);
+			assert.equal(
+				await probeHealthMatches(server.base, {
+					name: "asker",
+					instanceId: "other",
+				}),
+				false,
+			);
+			assert.equal(
+				healthMatchesSnapshot(
+					{ ...goodHealth, protocol: "local-wire/999" },
+					{ name: "asker", instanceId: "inst-1" },
+				),
+				false,
+				"a future protocol bump must not match the old constant",
+			);
+			assert.equal(healthMatchesSnapshot(undefined, { name: "asker" }), false);
+		} finally {
+			await server.close();
+		}
+
+		for (const respond of [
+			(res: ServerResponse) => {
+				res.writeHead(500);
+				res.end("boom");
+			},
+			(res: ServerResponse) => {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end("not json");
+			},
+			(res: ServerResponse) => {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ name: "asker" }));
+			},
+		]) {
+			const bad = await startHealthServer(respond);
+			try {
+				assert.deepEqual(await probeHealth(bad.base), {
+					kind: "responded",
+					health: undefined,
+				});
+				assert.equal(await fetchHealth(bad.base), undefined);
+				assert.equal(
+					await probeHealthMatches(bad.base, { name: "asker" }),
+					false,
+				);
+			} finally {
+				await bad.close();
+			}
+		}
+
+		const gone = await startHealthServer((res) => res.end());
+		const goneBase = gone.base;
+		await gone.close();
+		assert.deepEqual(await probeHealth(goneBase), { kind: "unreachable" });
+		assert.equal(await fetchHealth(goneBase), undefined);
+		assert.equal(await probeHealthMatches(goneBase, { name: "asker" }), false);
 	});
 });

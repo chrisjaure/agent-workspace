@@ -40,8 +40,8 @@ import {
 	readRegistry,
 	writeRegistry,
 } from "../pi/extensions/subagents/registry.ts";
-import { toJsonObject } from "../pi/extensions/subagents/client.ts";
-import type { JsonObject } from "../pi/extensions/subagents/client.ts";
+import { toJsonObject } from "../pi/extensions/subagents/wire.ts";
+import type { JsonObject } from "../pi/extensions/subagents/wire.ts";
 
 interface BenchAgentRow {
 	subagent: string;

@@ -6,8 +6,9 @@
 // is idempotent only for an identical payload; the same jobId with a
 // different payload is a 409, never a silent first-write-wins.
 import { createHash } from "node:crypto";
-import { toJsonObject } from "./client.ts";
-import type { AttachmentRef, JobSnapshot, JsonValue } from "./client.ts";
+import { toJsonObject } from "./wire.ts";
+import type { JsonValue } from "./wire.ts";
+import type { AttachmentRef, JobSnapshot } from "./client.ts";
 import type {
 	HostSessionJobEngine,
 	JobContentPart,

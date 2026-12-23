@@ -39,7 +39,11 @@ import { connect as netConnect, createServer } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
 import { sleep } from "./async.ts";
-import { LOCAL_WIRE_PROTOCOL } from "./client.ts";
+import {
+	HEALTH_PROBE_TIMEOUT_MS,
+	healthMatchesSnapshot,
+	probeHealth,
+} from "./wire.ts";
 import { compileDefinition, LauncherError } from "./definition.ts";
 import {
 	agentStateDir,
@@ -112,7 +116,6 @@ const NAME_RE = /^[a-z0-9_-]+$/;
 const CONTEXT_RE = /^[A-Za-z0-9_-]+$/;
 const LOCK_POLL_INTERVAL_MS = 200;
 const READY_POLL_INTERVAL_MS = 500;
-const HEALTH_FETCH_TIMEOUT_MS = 2000;
 const SURFACE_OUTPUT_PREVIEW_CHARS = 200;
 const MS_PER_SECOND = 1000;
 const EXEC_MAX_BUFFER_BYTES = 4_194_304;
@@ -322,7 +325,7 @@ function portOccupied(port: number, signal?: AbortSignal): Promise<boolean> {
 		};
 		const onAbort = () => finish(false);
 		signal?.addEventListener("abort", onAbort, { once: true });
-		socket.setTimeout(HEALTH_FETCH_TIMEOUT_MS, () => finish(true));
+		socket.setTimeout(HEALTH_PROBE_TIMEOUT_MS, () => finish(true));
 		socket.once("connect", () => finish(true));
 		socket.once("error", (err: NodeJS.ErrnoException) =>
 			finish(err.code !== "ECONNREFUSED"),
@@ -343,35 +346,20 @@ async function healthState(
 	expectedInstanceId: string | undefined,
 	signal?: AbortSignal,
 ): Promise<HealthState> {
-	try {
-		const timeoutSignal = AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS);
-		const combined = signal
-			? AbortSignal.any([signal, timeoutSignal])
-			: timeoutSignal;
-		const res = await fetch(`http://127.0.0.1:${port}/health`, {
-			signal: combined,
-		});
-		if (res.ok) {
-			const data: unknown = await res.json().catch(() => undefined);
-			if (
-				typeof data === "object" &&
-				data !== null &&
-				"name" in data &&
-				data.name === agentName &&
-				"protocol" in data &&
-				data.protocol === LOCAL_WIRE_PROTOCOL &&
-				"instanceId" in data &&
-				typeof data.instanceId === "string" &&
-				(expectedInstanceId === undefined ||
-					data.instanceId === expectedInstanceId)
-			) {
-				return "match";
-			}
-		}
-		return "occupied";
-	} catch {
+	const timeoutSignal = AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS);
+	const combined = signal
+		? AbortSignal.any([signal, timeoutSignal])
+		: timeoutSignal;
+	const probe = await probeHealth(`http://127.0.0.1:${port}`, combined);
+	if (probe.kind === "unreachable") {
 		return (await portOccupied(port, signal)) ? "occupied" : "free";
 	}
+	return healthMatchesSnapshot(probe.health, {
+		name: agentName,
+		instanceId: expectedInstanceId,
+	})
+		? "match"
+		: "occupied";
 }
 
 async function healthMatches(

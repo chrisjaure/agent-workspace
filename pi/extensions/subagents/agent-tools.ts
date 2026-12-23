@@ -19,6 +19,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { Box, Text } from "@earendil-works/pi-tui";
 import { parseDefinition } from "./definition.ts";
 import { createCompletionWatcher } from "./completion-watcher.ts";
 import type { CompletionWatcherOptions } from "./completion-watcher.ts";
@@ -40,6 +41,8 @@ import {
 } from "./delegate-errors.ts";
 import type { DelegateErrorKind } from "./delegate-errors.ts";
 import { attachmentRefs, MAX_ATTACHMENTS } from "./delegate-attachments.ts";
+import { toJsonObject } from "./client.ts";
+import type { JsonObject } from "./client.ts";
 
 export { attachmentRefs, MAX_ATTACHMENTS };
 export { resolveRegisteredInstance, delegateViaA2a, resolveTimeoutMs };
@@ -53,6 +56,54 @@ interface StopDetails {
 	contextId: string;
 	taskId: string;
 	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
+}
+
+const TASK_PREVIEW_CHARS = 80;
+const QUESTION_PREVIEW_CHARS = 120;
+const TASK_ID_PREVIEW_CHARS = 13;
+const CHARS_PER_KILO = 1000;
+
+/** Whitespace-collapsed one-line preview, ellipsised past maxChars. */
+function previewOneLine(text: string, maxChars: number): string {
+	const flat = text.replaceAll(/\s+/g, " ").trim();
+	return flat.length <= maxChars
+		? flat
+		: `${flat.slice(0, maxChars - "...".length)}...`;
+}
+
+function formatCharCount(chars: number): string {
+	return chars >= CHARS_PER_KILO
+		? `${(chars / CHARS_PER_KILO).toFixed(1)}k chars`
+		: `${chars} chars`;
+}
+
+// Renderers parse display fields from the JSON content text: execute()
+// returns JSON.stringify(details), while result.details widens to unknown
+// in the inferred tool type.
+function parseResultJson(text: string): JsonObject | undefined {
+	try {
+		return toJsonObject(JSON.parse(text));
+	} catch {
+		return undefined;
+	}
+}
+
+function stringField(
+	details: JsonObject | undefined,
+	key: string,
+): string | undefined {
+	const value = details?.[key];
+	return typeof value === "string" ? value : undefined;
+}
+
+function errorText(details: JsonObject | undefined): string | undefined {
+	const raw = details?.error;
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		return undefined;
+	}
+	const kind = stringField(raw, "kind");
+	const message = stringField(raw, "message");
+	return kind && message ? `Error (${kind}): ${message}` : undefined;
 }
 
 interface DelegateDetails {
@@ -121,6 +172,47 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		return;
 	}
 	const catalog = listAgents();
+
+	// Collapsed-by-default display for watcher deliveries; the message
+	// content the model receives is unchanged (see completion-watcher.ts).
+	pi.registerMessageRenderer?.("subagent-result", (message, options, theme) => {
+		const { expanded, outputPad } = options;
+		if (typeof message.content !== "string") {
+			return undefined;
+		}
+		const content = message.content;
+		const separator = content.indexOf("\n\n");
+		const status = stringField(toJsonObject(message.details), "status");
+		const color = status?.includes("COMPLETED")
+			? "success"
+			: status?.includes("INPUT_REQUIRED")
+				? "warning"
+				: "error";
+		let text: string;
+		if (expanded) {
+			text =
+				separator === -1
+					? theme.fg(color, content)
+					: theme.fg("toolOutput", content);
+		} else if (separator === -1) {
+			text = theme.fg(color, previewOneLine(content, QUESTION_PREVIEW_CHARS));
+			text += theme.fg(
+				"dim",
+				` (${options.keyHint("app.tools.expand", "to expand")})`,
+			);
+		} else {
+			const headline = content.slice(0, separator).replace(/:$/, "");
+			const body = content.slice(separator + "\n\n".length);
+			text = theme.fg(color, headline);
+			text += theme.fg(
+				"dim",
+				` \u00b7 ${formatCharCount(body.length)} (${options.keyHint("app.tools.expand", "to expand")})`,
+			);
+		}
+		const box = new Box(outputPad, 1, (t) => theme.bg("customMessageBg", t));
+		box.addChild(new Text(text, 0, 0));
+		return box;
+	});
 
 	// Completion watcher (completion-watcher.ts): per-instance service for
 	// tasks that outlive their delegate_agent call. Pi delivery is injected
@@ -212,6 +304,80 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				}),
 			),
 		}),
+		renderCall(args, theme) {
+			let text = theme.fg("toolTitle", theme.bold("delegate_agent "));
+			text += theme.fg("accent", args.name);
+			const taskPreview = previewOneLine(args.task ?? "", TASK_PREVIEW_CHARS);
+			if (taskPreview) {
+				text += theme.fg("dim", ` ${taskPreview}`);
+			}
+			if (args.contextId) {
+				text += theme.fg("dim", ` (${args.contextId})`);
+			}
+			return new Text(text, 0, 0);
+		},
+		renderResult(result, { expanded, isPartial }, theme, context) {
+			if (isPartial) {
+				return new Text(theme.fg("warning", "Delegating..."), 0, 0);
+			}
+			const textPart = result.content.find((c) => c.type === "text");
+			const details =
+				textPart?.type === "text" ? parseResultJson(textPart.text) : undefined;
+			const error = errorText(details);
+			if (error) {
+				return new Text(theme.fg("error", error), 0, 0);
+			}
+			const name = context.args.name;
+			const expandHint = expanded
+				? ""
+				: theme.fg(
+						"dim",
+						` (${context.keyHint("app.tools.expand", "to expand")})`,
+					);
+			const status = stringField(details, "status");
+			const contextId = stringField(details, "contextId");
+			if (status === "completed") {
+				const reply = stringField(details, "reply") ?? "";
+				let text = theme.fg("success", "\u2713 completed");
+				text += theme.fg(
+					"dim",
+					` \u00b7 ${name} \u00b7 ${formatCharCount(reply.length)} \u00b7 ${contextId}`,
+				);
+				text += expandHint;
+				if (expanded && reply.trim()) {
+					text += `\n${theme.fg("toolOutput", reply.replace(/^\n+/, ""))}`;
+				}
+				return new Text(text, 0, 0);
+			}
+			if (status === "input_required") {
+				const question = stringField(details, "question") ?? "";
+				let text = theme.fg("warning", "input required");
+				text += theme.fg("dim", ` \u00b7 ${name} \u00b7 ${contextId}`);
+				if (expanded) {
+					text += `\n${theme.fg("toolOutput", question)}`;
+				} else {
+					text += theme.fg(
+						"dim",
+						` \u00b7 ${previewOneLine(question, QUESTION_PREVIEW_CHARS)}`,
+					);
+					text += expandHint;
+				}
+				return new Text(text, 0, 0);
+			}
+			if (status === "timeout" || status === "working") {
+				let text = theme.fg("warning", status);
+				text += theme.fg(
+					"dim",
+					` \u00b7 ${name} \u00b7 task ${stringField(details, "taskId")} \u00b7 ${contextId}`,
+				);
+				return new Text(text, 0, 0);
+			}
+			const fallbackText =
+				textPart?.type === "text"
+					? previewOneLine(textPart.text, QUESTION_PREVIEW_CHARS)
+					: "done";
+			return new Text(theme.fg("muted", fallbackText), 0, 0);
+		},
 		async execute(
 			_id,
 			params,
@@ -364,6 +530,39 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				description: "taskId from the delegate_agent result",
 			}),
 		}),
+		renderCall(args, theme) {
+			let text = theme.fg("toolTitle", theme.bold("stop_agent "));
+			text += theme.fg("accent", args.name);
+			text += theme.fg(
+				"dim",
+				` ${args.taskId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
+			);
+			return new Text(text, 0, 0);
+		},
+		renderResult(result, _options, theme, context) {
+			const textPart = result.content.find((c) => c.type === "text");
+			const details =
+				textPart?.type === "text" ? parseResultJson(textPart.text) : undefined;
+			const error = errorText(details);
+			if (error) {
+				return new Text(theme.fg("error", error), 0, 0);
+			}
+			const status = stringField(details, "status") ?? "already_finished";
+			const color =
+				status === "cancelled"
+					? "success"
+					: status === "cancel_requested"
+						? "warning"
+						: "muted";
+			const glyph = status === "cancelled" ? "\u2713 " : "";
+			const text =
+				theme.fg(color, `${glyph}${status}`) +
+				theme.fg(
+					"dim",
+					` \u00b7 ${context.args.name} \u00b7 ${context.args.taskId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
+				);
+			return new Text(text, 0, 0);
+		},
 		async execute(
 			_id,
 			params,

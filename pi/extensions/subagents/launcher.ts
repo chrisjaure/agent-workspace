@@ -777,6 +777,9 @@ export async function ensureSubagent(
 			AGENT_NAME: name,
 			AGENT_DESCRIPTION: compiled.definition.description,
 			AGENT_DEPTH: "1",
+			// pi-blackhole Tier-1 subagent marker: OM workers skip this pane
+			// (subagentMemory: "off"); deterministic compaction is unaffected.
+			PI_SUBAGENT_CHILD: "1",
 			AGENT_LAST_SEEN_FILE: registryFile,
 			AGENT_TOOLS: compiled.toolsCsv,
 			AGENT_TOKEN: agentToken,

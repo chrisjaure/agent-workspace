@@ -424,9 +424,57 @@ interface ToolDetails {
 	endpoint?: string;
 }
 
+interface FakeTheme {
+	fg: (color: string, text: string) => string;
+	bold: (text: string) => string;
+	bg?: (color: string, text: string) => string;
+}
+interface WatcherRenderer {
+	(
+		message: { content: string; details?: unknown },
+		options: {
+			expanded: boolean;
+			outputPad: number;
+			keyHint: (action: string, fallback: string) => string;
+		},
+		theme: FakeTheme & { bg: (color: string, text: string) => string },
+	): RenderedComponent | undefined;
+}
+interface RenderContext {
+	args: {
+		name?: string;
+		task?: string;
+		contextId?: string;
+		taskId?: string;
+	};
+	keyHint: (action: string, fallback: string) => string;
+}
+interface RenderedComponent {
+	render: (width: number) => ReadonlyArray<string>;
+}
+
 interface ToolDef {
 	name: string;
 	description: string;
+	renderCall?: (
+		args: {
+			name?: string;
+			task?: string;
+			contextId?: string;
+			taskId?: string;
+		},
+		theme: FakeTheme,
+		context: RenderContext,
+	) => RenderedComponent;
+	renderResult?: (
+		result: {
+			content: Array<{ type: string; text: string }>;
+			details: ToolDetails;
+		},
+		options: { expanded: boolean; isPartial: boolean },
+		theme: FakeTheme,
+		context: RenderContext,
+	) => RenderedComponent;
 	execute: (
 		id: string,
 		params: {
@@ -1947,5 +1995,229 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+function renderCtx(args: RenderContext["args"]): RenderContext {
+	return { args, keyHint: (_action, fallback) => fallback };
+}
+function renderedText(component: RenderedComponent): string {
+	return component.render(200).join("\n");
+}
+function resultFor(details: ToolDetails) {
+	return {
+		content: [{ type: "text", text: JSON.stringify(details) }],
+		details,
+	};
+}
+
+describe("delegate_agent/stop_agent TUI rendering", () => {
+	const theme: FakeTheme = {
+		fg: (_color, text) => text,
+		bold: (text) => text,
+	};
+	const ctx = renderCtx;
+	const rendered = renderedText;
+
+	test("collapsed completed hides the reply; expanded shows it", () => {
+		const reply = "short reply\nSECRET-REPLY-BODY";
+		const result = resultFor({
+			status: "completed",
+			reply,
+			contextId: "ctx-1",
+			taskId: "t1",
+		});
+		const collapsed = rendered(
+			tool.renderResult!(
+				result,
+				{ expanded: false, isPartial: false },
+				theme,
+				ctx({ name: "advisor" }),
+			),
+		);
+		assert.ok(!collapsed.includes("SECRET-REPLY-BODY"));
+		assert.match(collapsed, /completed/);
+		assert.match(collapsed, /advisor/);
+		assert.match(collapsed, /ctx-1/);
+		assert.match(collapsed, /to expand/);
+		const expanded = rendered(
+			tool.renderResult!(
+				result,
+				{ expanded: true, isPartial: false },
+				theme,
+				ctx({ name: "advisor" }),
+			),
+		);
+		assert.ok(expanded.includes("SECRET-REPLY-BODY"));
+	});
+
+	test("renderCall shows name and a one-line task preview", () => {
+		const longTask = `${"word ".repeat(40)}TAIL-MARKER`;
+		const text = rendered(
+			tool.renderCall!(
+				{ name: "reviewer", task: longTask, contextId: "ctx-9" },
+				theme,
+				ctx({ name: "reviewer" }),
+			),
+		);
+		assert.match(text, /delegate_agent/);
+		assert.match(text, /reviewer/);
+		assert.match(text, /ctx-9/);
+		assert.ok(!text.includes("TAIL-MARKER"));
+	});
+
+	test("errors stay visible collapsed; input_required previews then expands", () => {
+		const errorText = rendered(
+			tool.renderResult!(
+				resultFor({
+					contextId: "ctx-e",
+					error: {
+						kind: "aborted",
+						message: "caller cancelled",
+						retryable: true,
+					},
+				}),
+				{ expanded: false, isPartial: false },
+				theme,
+				ctx({ name: "advisor" }),
+			),
+		);
+		assert.match(errorText, /Error \(aborted\): caller cancelled/);
+		const longQuestion = `${"why ".repeat(60)}QUESTION-TAIL`;
+		const asked = resultFor({
+			status: "input_required",
+			question: longQuestion,
+			contextId: "ctx-q",
+			taskId: "t-q",
+		});
+		const collapsedAsked = rendered(
+			tool.renderResult!(
+				asked,
+				{ expanded: false, isPartial: false },
+				theme,
+				ctx({ name: "asker" }),
+			),
+		);
+		assert.match(collapsedAsked, /input required/);
+		assert.ok(!collapsedAsked.includes("QUESTION-TAIL"));
+		const expandedAsked = rendered(
+			tool.renderResult!(
+				asked,
+				{ expanded: true, isPartial: false },
+				theme,
+				ctx({ name: "asker" }),
+			),
+		);
+		assert.ok(expandedAsked.includes("QUESTION-TAIL"));
+	});
+
+	test("timeout/working render one line; stop_agent renders status", () => {
+		const timeoutText = rendered(
+			tool.renderResult!(
+				resultFor({ status: "timeout", contextId: "ctx-t", taskId: "task-77" }),
+				{ expanded: false, isPartial: false },
+				theme,
+				ctx({ name: "architect" }),
+			),
+		);
+		assert.match(timeoutText, /timeout/);
+		assert.match(timeoutText, /task-77/);
+		const stopText = rendered(
+			stopTool.renderResult!(
+				resultFor({
+					status: "cancelled",
+					contextId: "ctx-t",
+					taskId: "task-77",
+				}),
+				{ expanded: false, isPartial: false },
+				theme,
+				ctx({ name: "architect", taskId: "task-77" }),
+			),
+		);
+		assert.match(stopText, /cancelled/);
+		assert.match(stopText, /architect/);
+	});
+
+	test("watcher subagent-result messages render collapsed, expanded shows body", () => {
+		let renderer: WatcherRenderer | undefined;
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test registers through a fake pi
+		(mod.default as (pi: unknown, deps: unknown) => void)(
+			{
+				registerTool: () => {},
+				on: () => () => {},
+				sendMessage: () => {},
+				registerMessageRenderer: (customType: string, r: WatcherRenderer) => {
+					if (customType === "subagent-result") {
+						renderer = r;
+					}
+				},
+			},
+			{ ensureSubagent: fakeEnsure },
+		);
+		assert.ok(renderer, "subagent-result renderer registered");
+		const watchRenderer = renderer;
+		const recordingTheme = {
+			fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
+			bold: (text: string) => text,
+			bg: (_color: string, text: string) => text,
+		};
+		const renderMessage = (
+			content: string,
+			status: string,
+			expanded: boolean,
+		): string => {
+			const component = watchRenderer(
+				{
+					content,
+					details: {
+						subagent: "advisor",
+						taskId: "t1",
+						contextId: "ctx-1",
+						status,
+					},
+				},
+				{
+					expanded,
+					outputPad: 0,
+					keyHint: (_action, fallback) => fallback,
+				},
+				recordingTheme,
+			);
+			assert.ok(component, "watcher renderer returned a component");
+			return renderedText(component);
+		};
+		const completed =
+			"Subagent advisor finished (task t1, context ctx-1):\n\nSECRET-BODY";
+		const collapsed = renderMessage(completed, "TASK_STATE_COMPLETED", false);
+		assert.ok(!collapsed.includes("SECRET-BODY"));
+		assert.match(collapsed, /<success>Subagent advisor finished/);
+		assert.match(collapsed, /11 chars/);
+		assert.match(collapsed, /to expand/);
+		assert.ok(
+			renderMessage(completed, "TASK_STATE_COMPLETED", true).includes(
+				"SECRET-BODY",
+			),
+		);
+		const asked =
+			"Subagent asker needs your input (task t1, context ctx-1):\n\nSECRET-QUESTION";
+		const collapsedAsked = renderMessage(
+			asked,
+			"TASK_STATE_INPUT_REQUIRED",
+			false,
+		);
+		assert.match(collapsedAsked, /<warning>Subagent asker needs your input/);
+		assert.ok(!collapsedAsked.includes("SECRET-QUESTION"));
+		const failed =
+			"Subagent reviewer ended without completing (task t1, context ctx-1):\n\nSECRET-ERROR";
+		const collapsedFailed = renderMessage(failed, "TASK_STATE_FAILED", false);
+		assert.match(collapsedFailed, /<error>Subagent reviewer ended/);
+		assert.ok(!collapsedFailed.includes("SECRET-ERROR"));
+		const longLine = `${"word ".repeat(60)}TAIL-MARKER`;
+		assert.ok(
+			!renderMessage(longLine, "watcher_failed", false).includes("TAIL-MARKER"),
+		);
+		assert.ok(
+			renderMessage(longLine, "watcher_failed", true).includes("TAIL-MARKER"),
+		);
 	});
 });

@@ -515,6 +515,7 @@ describe("ensureSubagent lifecycle", () => {
 
 		const pane = ws.surface.panes.get("terminal_1")!;
 		assert.equal(pane.env.AGENT_DEPTH, "1");
+		assert.equal(pane.env.PI_SUBAGENT_CHILD, "1");
 		assert.equal(pane.env.AGENT_TOKEN, info.token);
 		assert.equal(pane.env.AGENT_WORKSPACE_DIR, ws.root);
 		assert.ok(pane.argv.includes("--session-id"));

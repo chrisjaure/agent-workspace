@@ -20,9 +20,8 @@
 # agent-tools.test.ts needs splitting to overlap its long pole: Node
 # runs tests serially within a file, --test-concurrency only widens file
 # parallelism, and --test-shard splits files, not tests. The runner
-# therefore splits that file by --test-name-pattern into the ~17s
-# watcher-backoff test alone (real timers; see the test), the first
-# describe, and the rest. The three shard counts are summed and checked
+# therefore splits that file by --test-name-pattern into the first
+# describe alone and the rest. The shard counts are summed and checked
 # against the file's source-level test count, so a pattern that stops
 # matching fails here instead of silently dropping tests. (Node
 # counts the file itself as one pseudo-test with suites 0 when a name
@@ -170,8 +169,7 @@ if [ -z "$test_files" ]; then
 else
 	: >"$workdir/jobs"
 	if has_test_file tests/agent-tools.test.ts; then
-		add_job watcher-too-long namepat tests/agent-tools.test.ts '^watcher gives up with watcher_failed when getTask works but resubscribe always fails$'
-		add_job agent-tools-rest skippat tests/agent-tools.test.ts 'watcher gives up|delegate_agent tool'
+		add_job agent-tools-rest skippat tests/agent-tools.test.ts 'delegate_agent tool'
 	fi
 	if has_test_file tests/agent-launcher.test.ts; then
 		add_job agent-launcher all tests/agent-launcher.test.ts ''
@@ -216,7 +214,7 @@ else
 		job_rc=0
 		# --test-timeout bounds a hung test (stuck pane spawn, server that
 		# never settles) so the gate fails instead of hanging; 120s is far
-		# above the slowest test (~17s, the isolated watcher-backoff shard).
+		# above the slowest test (~5s).
 		case "$job_kind" in
 		namepat)
 			node --test --test-timeout=120000 --test-name-pattern "$job_pattern" "$job_file" >"$workdir/job-$job_idx.log" 2>&1 || job_rc=$?

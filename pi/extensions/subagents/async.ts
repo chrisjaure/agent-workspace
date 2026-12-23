@@ -1,18 +1,12 @@
-// Generic deadline/signal/poll primitives for async delegation flows. No A2A,
-// Pi, or launcher knowledge lives here: callers pass an absolute monotonic
-// deadline (from performance.now()) and an optional caller signal, and
-// these helpers derive the per-call signals the SDK fetch layer needs.
+// Deadline/signal/poll primitives for async delegation flows; no A2A, Pi,
+// or launcher knowledge lives here. Callers pass an absolute monotonic
+// deadline (from performance.now()) and an optional caller signal.
 //
-// Invariants encoded here (each was a production bug class once):
-// - Remaining time is ceiled to an integer millisecond count before
-//   AbortSignal.timeout: fractional values throw RangeError (Node 24).
-// - A per-call signal supplied by the SDK is passed through untouched;
-//   synthesizing a competing signal for the card fetch only happens when
-//   the SDK supplied none. Composing caller+deadline over a caller's own
-//   fresh timeout signal (e.g. best-effort cancel) would abort it
-//   immediately when the caller signal has already fired.
+// Remaining time is ceiled to an integer millisecond count before
+// AbortSignal.timeout: fractional values throw RangeError (Node 24).
 
 /** Integer milliseconds left until an absolute monotonic deadline, >= 0. */
+
 export function remainingMs(
 	deadlineAt: number,
 	now: number = performance.now(),
@@ -20,7 +14,6 @@ export function remainingMs(
 	return Math.max(0, Math.ceil(deadlineAt - now));
 }
 
-/** Signal that fires on caller abort or at the deadline, whichever first. */
 export function deadlineSignal(
 	callerSignal: AbortSignal | undefined,
 	deadlineAt: number,
@@ -30,10 +23,8 @@ export function deadlineSignal(
 }
 
 /**
- * Per-call fetch signal: the caller's own signal untouched when one
- * exists, otherwise a fresh timeout signal bounded by the deadline.
- * An infinite deadline (no wait budget) yields no signal when the
- * caller supplied none: AbortSignal.timeout(Infinity) is invalid.
+ * An infinite deadline yields no signal: AbortSignal.timeout(Infinity)
+ * is invalid.
  */
 export function signalOrDeadline(
 	initSignal: AbortSignal | null | undefined,
@@ -47,10 +38,6 @@ export function signalOrDeadline(
 		: undefined;
 }
 
-/**
- * Combine two optional signals into one that fires when either does.
- * Returns whichever is present when only one is, undefined when neither.
- */
 export function combineSignals(
 	a: AbortSignal | undefined,
 	b: AbortSignal | undefined,
@@ -89,23 +76,18 @@ export type PollOutcome<T> =
 	| { kind: "deadline"; state: T };
 
 export interface PollOptions<T> {
-	/** State already in hand (e.g. a dispatch acknowledgement); may already be done. */
 	initial: T;
 	fetchState: () => Promise<T>;
 	isDone: (state: T) => boolean;
-	/** Absolute monotonic deadline (performance.now() clock). */
 	deadlineAt: number;
 	signal?: AbortSignal;
 	intervalMs: number;
-	/** Clock for deadline checks; defaults to performance.now (monotonic). */
 	now?: () => number;
 }
 
 /**
- * Sleep-then-fetch polling until isDone, caller abort, or the absolute
- * deadline. Abort is checked before the deadline, so abort wins when
- * both have fired. No fetch happens after abort or deadline; errors from
- * fetchState propagate to the caller unchanged.
+ * Abort is checked before the deadline, so abort wins when both have
+ * fired. Errors from fetchState propagate to the caller unchanged.
  */
 export async function pollUntil<T>(
 	options: PollOptions<T>,

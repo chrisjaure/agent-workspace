@@ -14,8 +14,9 @@ Process rules live with their owning document; this file only names the trigger 
 
 # Code comments
 
-- New files start with a comment saying what the file is for and what lives elsewhere; exported functions and types carry a one-line doc comment stating what they do or guarantee. Keep both to what code cannot say: intent, invariants, and decided trade-offs.
-- Inline comments explain a non-obvious why (cost, race, rule being followed), never what the next line does. If a comment restates the code, delete it or rename/restructure the code until it is unnecessary.
+- New files start with a comment saying what the file is for and what lives elsewhere; exported functions and types carry a one-line doc comment stating a guarantee the signature cannot express (return range, rejection, ordering, sentinel values). If the only honest one-liner restates the name or signature, delete it and narrow the export or rename instead. Keep both to what code cannot say: intent, invariants, and decided trade-offs.
+- Inline comments explain a non-obvious why at a boundary (external dependency, platform, protocol, race, cost, rule being followed), never what the next line does. A why about our own code is reshape debt: keep it short, state the policy once at its canonical boundary (elsewhere, a pointer only), and prefer a rename, extraction, type, test, or lint encoding over longer prose. If a comment restates the code, delete it or rename/restructure the code until it is unnecessary.
+- Lint and type suppressions count as comments: keep one only when the rule is faulty, pedantic, or style-only in context, justified in an adjacent comment. If the rule catches real bugs or protects correctness, remove the suppression and fix the flagged code.
 - Keep functions short and single-purpose (a function much past about 40 lines needs a reason); prefer a named helper over a narrating comment block.
 
 # Instruction map

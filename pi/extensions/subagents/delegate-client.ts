@@ -370,13 +370,15 @@ export type StopStatus = "cancelled" | "cancel_requested" | "already_finished";
  * One deadline bounds the whole stop end to end (card fetch, cancel RPC,
  * confirmation): a wedged receiver cannot hold this open past the bound.
  * Throws a classified DelegateError when client creation or the cancel RPC
- * fails; callers restore any suppressed watcher on throw.
+ * fails; callers restore any suppressed watcher on throw. timeoutMs
+ * overrides the bound (tests shrink it; default is the production bound).
  */
 export async function stopViaA2a(
 	instance: RegisteredInstance,
 	taskId: string,
+	timeoutMs: number = CANCEL_TIMEOUT_MS,
 ): Promise<StopStatus> {
-	const stopSignal = AbortSignal.timeout(CANCEL_TIMEOUT_MS);
+	const stopSignal = AbortSignal.timeout(timeoutMs);
 	let client: Client;
 	try {
 		client = await createSubagentClient({

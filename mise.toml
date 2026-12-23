@@ -28,10 +28,114 @@ run = "./node_modules/.bin/oxfmt"
 description = "Verify formatting with oxfmt --check without writing"
 run = "./node_modules/.bin/oxfmt --check"
 
+# Components, dispatched by declared inputs: `mise run check` selects
+# via --affected the leaf tasks whose sources match the dirty tree
+# (uncommitted + untracked), and mise additionally skips any whose
+# sources are unchanged since their last successful run. A file no
+# leaf claims fails check:audit instead of silently skipping the gate.
+# tests/check.sh stays the static component executor.
+[tasks."check:shellcheck"]
+run = "sh tests/check.sh shellcheck"
+sources = [
+	".githooks/pre-commit",
+	".githooks/prepare-commit-msg",
+	".shellcheckrc",
+	"agent-workspace",
+	"bin/bench",
+	"bin/bench-commands/diff",
+	"bin/bench-commands/doctor",
+	"bin/bench-commands/edit",
+	"bin/lib/*.sh",
+	"bin/workspace-agent",
+	"bin/workspace-open",
+	"mise.toml",
+	"scripts/*.sh",
+	"scripts/pi-session-provenance",
+	"tests/*.sh",
+	"zellij/scripts/*.sh",
+]
+
+[tasks."check:portability"]
+run = "sh tests/check.sh portability"
+sources = [
+	"agent-workspace",
+	"bin/bench",
+	"bin/bench-commands/*",
+	"bin/lib/*.sh",
+	"bin/workspace-agent",
+	"bin/workspace-open",
+	"mise.toml",
+	"tests/portability.sh",
+]
+
+[tasks."check:commit-provenance"]
+run = "sh tests/check.sh commit-provenance"
+sources = [
+	".githooks/prepare-commit-msg",
+	"mise.toml",
+	"scripts/pi-session-provenance",
+	"tests/commit-provenance.sh",
+]
+
+[tasks."check:precommit-hook"]
+run = "sh tests/check.sh precommit-hook"
+sources = [".githooks/pre-commit", "mise.toml", "tests/precommit-hook.sh"]
+
+[tasks."check:docs"]
+run = "sh tests/check.sh docs-check"
+sources = [
+	"**/*.md",
+	"bin/bench",
+	"bin/bench-commands/*",
+	"bin/lib/bench-meta.sh",
+	"mise.toml",
+	"pi/settings.json",
+	"tests/docs-check.sh",
+]
+
+# The extension task keeps its own affected selection (tests/extension-
+# check.sh via scripts/affected.ts); sources here only gate whether it
+# runs at all. The list mirrors FULL_INPUTS in scripts/affected.ts plus
+# the TypeScript trees and tests/**, so affected.ts stays the arbiter
+# for non-TS test inputs (ADR-0010 conservative escalation).
+[tasks."check:extension"]
+run = "sh tests/extension-check.sh"
+sources = [
+	"**/*.ts",
+	".github/workflows/check.yml",
+	".oxfmtrc.json",
+	"mise.toml",
+	"oxlint.config.ts",
+	"package-lock.json",
+	"package.json",
+	"tests/**",
+	"tests/tsconfig.json",
+	"tsconfig.json",
+]
+
+[tasks."check:extension:full"]
+run = "sh tests/extension-check.sh --all"
+
+# No sources: --affected selects this whenever anything is dirty.
+[tasks."check:audit"]
+run = "node scripts/check-audit.ts"
+
+[tasks."check:full:core"]
+depends = [
+	"check:shellcheck",
+	"check:portability",
+	"check:commit-provenance",
+	"check:precommit-hook",
+	"check:docs",
+	"check:extension:full",
+]
+
 [tasks.check]
-# Fast loop: typecheck plus affected tests; static gate only when needed.
+# Leaf tasks are named explicitly so the source-less check:full*
+# aggregators (selected on any change) stay out of the fast gate;
+# source-less check:audit is listed on purpose.
 description = "Fast, change-aware checks for the iteration loop"
-run = "sh tests/check-report.sh sh tests/check-fast.sh"
+run = "sh tests/check-report.sh mise run --continue-on-error --affected --affected-uncommitted --affected-untracked check:shellcheck ::: check:portability ::: check:commit-provenance ::: check:precommit-hook ::: check:docs ::: check:extension ::: check:audit"
 
 [tasks."update:pi"]
 description = "Update the pi pin in sync everywhere: mise.toml, package.json (@earendil-works/pi-coding-agent, plus typebox matched to that build's typebox dependency), package-lock.json, and the installed pi binary. Usage: mise run update:pi [-- --dry-run] [VERSION]. No VERSION resolves via `mise latest pi` (respects minimum_release_age); an explicit VERSION must pass the same gate."
@@ -42,6 +146,8 @@ description = "Update the Pi extension package pins in pi/settings.json (and pi/
 run = "sh scripts/update-extensions.sh"
 
 [tasks."check:full"]
-# Full gate: what CI runs. Preserves every check the individual scripts do.
+# Full gate: what CI runs. --force overrides sources skipping; the
+# extension task is the --all variant, so every check runs regardless
+# of mise's up-to-date state.
 description = "Full gate: every static and behavioral check"
-run = "sh tests/check-report.sh sh tests/check-fast.sh --full"
+run = "sh tests/check-report.sh mise run --force check:full:core"

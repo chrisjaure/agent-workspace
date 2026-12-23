@@ -32,7 +32,6 @@ const FULL_INPUTS = new Set<string>([
 	"tests/tsconfig.json",
 	"oxlint.config.ts",
 	"scripts/affected.ts",
-	"tests/check-fast.sh",
 	"tests/extension-check.sh",
 ]);
 

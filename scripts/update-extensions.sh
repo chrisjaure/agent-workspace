@@ -1,7 +1,7 @@
 #!/bin/sh
 # Update the Pi extension package pins in pi/settings.json to the newest
 # npm release that is at least MIN_RELEASE_AGE_DAYS old, keeping
-# pi/README.md's package list in sync (tests/portability.sh requires the
+# pi/README.md's package list in sync (tests/docs-check.sh requires the
 # README to list each settings.json package spec verbatim). This is the
 # write side for the pins that Pi itself does not check at startup when
 # they are exact versions; the scheduled update-versions workflow runs it.

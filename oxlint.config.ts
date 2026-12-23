@@ -6,8 +6,6 @@ export default defineConfig({
 	ignorePatterns: cloudflare.ignorePatterns,
 	jsPlugins: [{ name: "workspace", specifier: "./scripts/oxlint-plugin.ts" }],
 	rules: {
-		// Grandfathered opaque dynamic imports, pending the refactor that
-		// removes them; new non-literal specifiers fail the gate.
 		"workspace/no-opaque-dynamic-import": [
 			"error",
 			{

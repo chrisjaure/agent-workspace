@@ -102,11 +102,9 @@ run = "node scripts/check-audit.ts"
 depends = ["check:shellcheck", "check:portability", "check:commit-provenance", "check:precommit-hook", "check:docs", "check:extension:full"]
 
 [tasks.check]
-# Fast loop over the dirty tree: --affected picks the leaf tasks whose
-# sources changed; aggregators are named explicitly so the source-less
-# ones (selected on any change) stay out of the selection.
-# --continue-on-error keeps siblings running when one fails, matching
-# the old gate's report-every-failure behavior.
+# Leaf tasks are named explicitly so the source-less check:full*
+# aggregators (selected on any change) stay out of the fast gate;
+# source-less check:audit is listed on purpose.
 description = "Fast, change-aware checks for the iteration loop"
 run = "sh tests/check-report.sh mise run --continue-on-error --affected --affected-uncommitted --affected-untracked check:shellcheck ::: check:portability ::: check:commit-provenance ::: check:precommit-hook ::: check:docs ::: check:extension ::: check:audit"
 

@@ -1,17 +1,14 @@
 #!/usr/bin/env node
-// Fail closed on dirty files no check component claims. Runs as a
-// source-less mise task (selected whenever anything is dirty) and
-// compares the dirty set against paths mise's own --affected
-// selection explains, so the task definitions stay the only source
-// of truth for claims.
+// Fail closed on dirty files no check component claims. Compares
+// the dirty set against paths mise's own --affected selection
+// explains, so the task definitions stay the only source of truth
+// for claims.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-// .gitignore only narrows untracked detection; checked by the full
-// gate in CI, claimed here by definition.
-const IGNORED = new Set([".gitignore"]);
+const NON_COMPONENT_INPUTS = new Set([".gitignore"]);
 
 export interface AffectedSelection {
 	tasks?: Array<{ reasons?: Array<{ path?: string }> }>;
@@ -34,7 +31,9 @@ export function unclaimedPaths(
 	claimed: Array<string>,
 ): Array<string> {
 	const claimedSet = new Set(claimed);
-	return dirty.filter((file) => !claimedSet.has(file) && !IGNORED.has(file));
+	return dirty.filter(
+		(file) => !claimedSet.has(file) && !NON_COMPONENT_INPUTS.has(file),
+	);
 }
 
 function gitLines(args: Array<string>): Array<string> {
@@ -112,7 +111,6 @@ function toJsonObject(
 		: undefined;
 }
 
-/** Parse untrusted --affected-json into the selection shape, or undefined. */
 export function parseAffectedSelection(
 	value: unknown,
 ): AffectedSelection | undefined {
@@ -178,7 +176,7 @@ if (path.resolve(process.argv[1] ?? "") === import.meta.filename) {
 		process.stderr.write(
 			"check-audit: dirty files claimed by no check component:\n" +
 				unclaimed.map((file) => `  ${file}\n`).join("") +
-				"Add each path to a component's sources in mise.toml (or to IGNORED in scripts/check-audit.ts if it needs no check).\n",
+				"Add each path to a component's sources in mise.toml (or to NON_COMPONENT_INPUTS in scripts/check-audit.ts if it needs no check).\n",
 		);
 		process.exit(1);
 	}

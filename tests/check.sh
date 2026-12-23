@@ -7,13 +7,8 @@
 # The TS extension tests run through tests/extension-check.sh instead.
 #
 # Usage: sh tests/check.sh [component...]
-# With no components all five run (what CI runs via check:full). Naming
-# components runs only those (the fast gate's affected selection).
-# CHECK_SHELLCHECK_FILES (space-separated, paths contain no spaces)
-# scopes the shellcheck component to those files instead of the
-# canonical list; unset means the canonical list, which is also the
-# fallback when a gate/configuration input such as .shellcheckrc or
-# mise.toml changed.
+# With no components all five run. Naming components runs only those
+# (the fast gate's affected selection).
 set -eu
 
 components='shellcheck portability commit-provenance precommit-hook docs-check'
@@ -63,7 +58,7 @@ fi
 # bin/bench-commands/agents is a node entry (extensionless JS importing a
 # TS lib); it is covered by tests/agent-launcher.test.ts via
 # tests/extension-check.sh instead of shellcheck.
-shellcheck_files=${CHECK_SHELLCHECK_FILES:-".githooks/pre-commit .githooks/prepare-commit-msg agent-workspace scripts/pi-session-provenance scripts/update-pi.sh scripts/update-extensions.sh bin/bench bin/bench-commands/diff bin/bench-commands/doctor bin/bench-commands/edit bin/workspace-agent bin/workspace-open bin/lib/*.sh tests/*.sh zellij/scripts/pick-cwd.sh"}
+shellcheck_files=".githooks/pre-commit .githooks/prepare-commit-msg agent-workspace scripts/pi-session-provenance scripts/update-pi.sh scripts/update-extensions.sh bin/bench bin/bench-commands/diff bin/bench-commands/doctor bin/bench-commands/edit bin/workspace-agent bin/workspace-open bin/lib/*.sh tests/*.sh zellij/scripts/pick-cwd.sh"
 
 # Word splitting of $shellcheck_cmd and $shellcheck_files is intentional
 # (optional nice prefix; caller-scoped file list).

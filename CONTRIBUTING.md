@@ -42,7 +42,7 @@ git config --local commit.template "$PWD/.gitmessage"
 
 ## Tests
 
-Run the workspace checks before opening a pull request: `mise run check`. The fast gate covers shell scripts (shellcheck) whenever shell or configuration inputs changed, the docs check whenever markdown inputs changed, plus typechecking and the affected extension tests.
+Run the workspace checks before opening a pull request: `mise run check`. The fast gate runs only the checks affected by the changed files (shellcheck on changed shell scripts, the behavioral suite covering a changed script, the docs check for markdown or doc-drift inputs, plus typechecking and the affected extension tests); configuration, gate, and unknown changes run the full static gate.
 
 CI runs the full gate (`mise run check:full`) on pull requests and pushes to `main`.
 

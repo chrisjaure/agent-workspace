@@ -1,21 +1,26 @@
 // Peer-chat experiment tests: two fake attended sessions (stub
 // ExtensionAPI/context, real loopback HTTP through the same extension
-// code) covering load gating, the grant economy, /kick, sessionId-bound
-// identity, and discovery-file posture. No real pi process, no model.
+// code) covering load gating, opt-in config/commands, the grant
+// economy, /kick, sessionId-bound identity, and discovery-file
+// posture. No real pi process, no model.
 //
 // Run: node --test tests/peer-chat.test.ts
 import assert from "node:assert/strict";
 import {
 	chmodSync,
 	existsSync,
+	mkdirSync,
+	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import factory, { DISCOVERY_DIR } from "../experiments/peer-chat/extension.ts";
 import type { PeerEntry } from "../experiments/peer-chat/extension.ts";
 
@@ -23,6 +28,7 @@ type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
 
 interface ToolDef {
 	name: string;
+	defaultActive?: boolean;
 	execute: (
 		id: string,
 		params: { peer: string; text: string },
@@ -50,10 +56,22 @@ class FakeSession {
 	selectResult: string | undefined = undefined;
 	inputResult = "";
 	confirmResult = true;
+	flagDefs = new Map<string, { default?: boolean | string }>();
+	flagValues = new Map<string, boolean | string>();
+	activeTools = new Set<string>();
+	cwdDir = process.cwd();
+	trusted = true;
 	readonly sessionId: string;
 
 	constructor(sessionId: string) {
 		this.sessionId = sessionId;
+		// ctx.cwd was snapshotted at field-init time; keep it live so
+		// loadSession can point a session at a temp project dir.
+		const self = this;
+		Object.defineProperty(this.ctx, "cwd", {
+			enumerable: true,
+			get: () => self.cwdDir,
+		});
 	}
 
 	pi = {
@@ -68,6 +86,16 @@ class FakeSession {
 			def: { handler: (args: string, ctx: unknown) => Promise<void> },
 		) => {
 			this.commands.set(name, def);
+		},
+		registerFlag: (name: string, def: { default?: boolean | string }) => {
+			this.flagDefs.set(name, def);
+		},
+		getFlag: (name: string) => {
+			return this.flagValues.get(name) ?? this.flagDefs.get(name)?.default;
+		},
+		getActiveTools: () => [...this.activeTools],
+		setActiveTools: (names: Array<string>) => {
+			this.activeTools = new Set(names);
 		},
 		sendMessage: (
 			message: {
@@ -87,7 +115,8 @@ class FakeSession {
 
 	ctx = {
 		hasUI: true,
-		cwd: process.cwd(),
+		cwd: this.cwdDir,
+		isProjectTrusted: () => this.trusted,
 		sessionManager: { getSessionId: () => this.sessionId },
 		ui: {
 			notify: (text: string) => {
@@ -183,24 +212,40 @@ afterEach(async () => {
 	}
 });
 
-async function startSession(): Promise<FakeSession> {
+async function loadSession(
+	opts: {
+		cwdDir?: string;
+		trusted?: boolean;
+		flags?: Map<string, string>;
+	} = {},
+): Promise<FakeSession> {
 	const s = new FakeSession(nextId());
-	loadFactory(s);
-	// Unique label per session: the ambient PEER_MVP_NAME (set by real
-	// panes) would otherwise make every fake session share one label
-	// and cross-talk with the real sessions on this machine.
-	const saved = process.env.PEER_MVP_NAME;
-	process.env.PEER_MVP_NAME = `test-${s.sessionId.slice(-6)}`;
-	try {
-		await s.fire("session_start");
-	} finally {
-		if (saved === undefined) {
-			delete process.env.PEER_MVP_NAME;
-		} else {
-			process.env.PEER_MVP_NAME = saved;
-		}
+	if (opts.cwdDir !== undefined) {
+		s.cwdDir = opts.cwdDir;
 	}
+	if (opts.trusted !== undefined) {
+		s.trusted = opts.trusted;
+	}
+	for (const [name, value] of opts.flags ?? []) {
+		s.flagValues.set(name, value);
+	}
+	loadFactory(s);
+	// Unique label per session, held for its lifetime: the ambient
+	// PEER_MVP_NAME (set by real panes) would otherwise label every
+	// fake session "coordinator" (the label is read lazily at first
+	// listen, which commands may trigger long after session_start)
+	// and cross-talk with the real sessions on this machine. The next
+	// loadSession overwrites it; nothing else here reads it.
+	process.env.PEER_MVP_NAME = `test-${s.sessionId.slice(-6)}`;
+	await s.fire("session_start");
 	live.push(s);
+	return s;
+}
+
+// Listening session: opt in via the command, as a human would.
+async function startSession(): Promise<FakeSession> {
+	const s = await loadSession();
+	await s.command("peer-inbox", "replies");
 	return s;
 }
 
@@ -300,6 +345,8 @@ describe("peer-chat load gating", () => {
 			const root = new FakeSession(nextId());
 			loadFactory(root);
 			assert.deepEqual([...root.tools.keys()], ["peer_send"]);
+			assert.equal(root.tools.get("peer_send")?.defaultActive, false);
+			assert.equal(root.activeTools.has("peer_send"), false);
 			assert.deepEqual(
 				new Set(root.commands.keys()),
 				new Set(["peers", "peer-inbox", "kick", "invite"]),
@@ -474,6 +521,7 @@ describe("peer-chat invite prompt and discovery posture", () => {
 		process.env.PEER_MVP_NAME = `test-${s.sessionId.slice(-6)}`;
 		try {
 			await s.fire("session_start");
+			await s.command("peer-inbox", "replies");
 		} finally {
 			if (savedLabel === undefined) {
 				delete process.env.PEER_MVP_NAME;
@@ -513,5 +561,77 @@ describe("peer-chat invite prompt and discovery posture", () => {
 		assert.ok(existsSync(file));
 		await a.fire("session_shutdown");
 		assert.ok(!existsSync(file));
+	});
+});
+
+const discoveryFile = (s: FakeSession): string =>
+	path.join(DISCOVERY_DIR, `${s.sessionId}.json`);
+
+function projectWithConfig(peerInbox: string): string {
+	const dir = mkdtempSync(path.join(tmpdir(), "peer-chat-test-"));
+	mkdirSync(path.join(dir, CONFIG_DIR_NAME));
+	writeFileSync(
+		path.join(dir, CONFIG_DIR_NAME, "peer-chat.json"),
+		JSON.stringify({ peerInbox }),
+	);
+	return dir;
+}
+
+describe("peer-chat opt-in", () => {
+	test("inert by default; /peer-inbox enables, off disables", async () => {
+		const s = await loadSession();
+		assert.ok(!existsSync(discoveryFile(s)));
+		assert.ok(!s.activeTools.has("peer_send"));
+		await s.command("peer-inbox", "replies");
+		assert.ok(existsSync(discoveryFile(s)));
+		assert.ok(s.activeTools.has("peer_send"));
+		await s.command("peer-inbox", "off");
+		assert.ok(!existsSync(discoveryFile(s)));
+		assert.ok(!s.activeTools.has("peer_send"));
+	});
+
+	test("config replies listens at startup; tool activates on first inbound", async () => {
+		const dir = projectWithConfig("replies");
+		try {
+			const b = await loadSession({ cwdDir: dir });
+			assert.equal(b.entry().inbox, "replies");
+			assert.ok(!b.activeTools.has("peer_send"));
+			const a = await startSession();
+			await a.command("invite", `${b.entry().label} hi`);
+			assert.equal(b.sent.length, 1);
+			assert.ok(b.activeTools.has("peer_send"));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("untrusted config ignored; flag beats config", async () => {
+		const dir = projectWithConfig("open");
+		try {
+			const untrusted = await loadSession({ cwdDir: dir, trusted: false });
+			assert.ok(!existsSync(discoveryFile(untrusted)));
+			const flagged = await loadSession({
+				cwdDir: dir,
+				flags: new Map([["peer-inbox", "replies"]]),
+			});
+			assert.equal(flagged.entry().inbox, "replies");
+			const flagOff = await loadSession({
+				cwdDir: dir,
+				flags: new Map([["peer-inbox", "off"]]),
+			});
+			assert.ok(!existsSync(discoveryFile(flagOff)));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("/invite enables the inviting pane", async () => {
+		const a = await loadSession();
+		const b = await startSession();
+		assert.ok(!existsSync(discoveryFile(a)));
+		await a.command("invite", `${b.entry().label} hello from inert`);
+		assert.equal(b.sent.length, 1);
+		assert.ok(existsSync(discoveryFile(a)));
+		assert.ok(a.activeTools.has("peer_send"));
 	});
 });

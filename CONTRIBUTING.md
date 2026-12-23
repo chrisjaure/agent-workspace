@@ -42,7 +42,7 @@ git config --local commit.template "$PWD/.gitmessage"
 
 ## Tests
 
-Run the workspace checks before opening a pull request: `mise run check`. Each fast-gate component declares its inputs as mise task `sources` and runs only when they changed since its last successful run; the extension tests are further selected from the import graph. `mise run check:full` forces every component.
+Run the workspace checks before opening a pull request: `mise run check`. It selects, via `mise run --affected` on the dirty tree, the components whose declared `sources` in `mise.toml` changed (an audit task fails if a dirty file is claimed by none); the extension tests are further selected from the import graph. `mise run check:full` forces every component.
 
 CI runs the full gate (`mise run check:full`) on pull requests and pushes to `main`.
 

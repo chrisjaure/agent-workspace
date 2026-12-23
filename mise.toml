@@ -28,9 +28,12 @@ run = "./node_modules/.bin/oxfmt"
 description = "Verify formatting with oxfmt --check without writing"
 run = "./node_modules/.bin/oxfmt --check"
 
-# Static components, dispatched by declared inputs: mise runs a task
-# only when its sources changed since its last successful run (failed
-# tasks always retry). tests/check.sh stays the component executor.
+# Components, dispatched by declared inputs: `mise run check` selects
+# via --affected the leaf tasks whose sources match the dirty tree
+# (uncommitted + untracked), and mise additionally skips any whose
+# sources are unchanged since their last successful run. A file no
+# leaf claims fails check:audit instead of silently skipping the gate.
+# tests/check.sh stays the static component executor.
 [tasks."check:shellcheck"]
 run = "sh tests/check.sh shellcheck"
 sources = [
@@ -91,16 +94,21 @@ sources = [
 [tasks."check:extension:full"]
 run = "sh tests/extension-check.sh --all"
 
-[tasks."check:core"]
-depends = ["check:shellcheck", "check:portability", "check:commit-provenance", "check:precommit-hook", "check:docs", "check:extension"]
+# No sources: --affected selects this whenever anything is dirty.
+[tasks."check:audit"]
+run = "node scripts/check-audit.ts"
 
 [tasks."check:full:core"]
 depends = ["check:shellcheck", "check:portability", "check:commit-provenance", "check:precommit-hook", "check:docs", "check:extension:full"]
 
 [tasks.check]
-# Fast loop: each component runs only when its declared inputs changed.
+# Fast loop over the dirty tree: --affected picks the leaf tasks whose
+# sources changed; aggregators are named explicitly so the source-less
+# ones (selected on any change) stay out of the selection.
+# --continue-on-error keeps siblings running when one fails, matching
+# the old gate's report-every-failure behavior.
 description = "Fast, change-aware checks for the iteration loop"
-run = "sh tests/check-report.sh mise run check:core"
+run = "sh tests/check-report.sh mise run --continue-on-error --affected --affected-uncommitted --affected-untracked check:shellcheck ::: check:portability ::: check:commit-provenance ::: check:precommit-hook ::: check:docs ::: check:extension ::: check:audit"
 
 [tasks."update:pi"]
 description = "Update the pi pin in sync everywhere: mise.toml, package.json (@earendil-works/pi-coding-agent, plus typebox matched to that build's typebox dependency), package-lock.json, and the installed pi binary. Usage: mise run update:pi [-- --dry-run] [VERSION]. No VERSION resolves via `mise latest pi` (respects minimum_release_age); an explicit VERSION must pass the same gate."

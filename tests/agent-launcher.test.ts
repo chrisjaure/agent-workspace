@@ -5,7 +5,7 @@
 //
 // Run: sh tests/extension-check.sh, or node --test tests/agent-launcher.test.ts
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	chmodSync,
@@ -541,13 +541,13 @@ describe("ensureSubagent lifecycle", () => {
 			XDG_STATE_HOME: ws.xdg,
 		};
 		delete agentsEnv.SURFACE_BIN;
-		const agentsOut = execFileSync(
+		// Async exec: the in-process fake card server must stay able to
+		// answer the child's card fetch (sync exec would starve it until
+		// the child's 2s fetch timeout, adding ~2s to this test).
+		const { stdout: agentsOut } = await execFileAsync(
 			path.join(repoRoot, "bin", "bench-commands", "agents"),
 			["--json"],
-			{
-				encoding: "utf8",
-				env: agentsEnv,
-			},
+			{ encoding: "utf8", env: agentsEnv },
 		);
 		const parsedRows: unknown = JSON.parse(agentsOut);
 		assert.ok(
@@ -926,7 +926,7 @@ function writeFakeSurface(root: string): string {
 			'if (verb === "close") { const id = process.argv[3]; const pf = path.join(dir, "panes", id + ".json"); try { const rec = JSON.parse(fs.readFileSync(pf, "utf8")); process.kill(rec.pid, "SIGTERM"); } catch {} try { fs.unlinkSync(pf); } catch {} process.exit(0); }',
 			'if (verb === "open-stacked") {',
 			"  const args = process.argv.slice(3); const env = parseEnv(args);",
-			"  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);",
+			"  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SURFACE_DELAY_MS ?? 300));",
 			'  fs.mkdirSync(path.join(dir, "panes"), { recursive: true });',
 			'  const id = "terminal_" + (fs.readdirSync(path.join(dir, "panes")).length + 1);',
 			String.raw`  fs.appendFileSync(path.join(dir, "surface.log"), JSON.stringify({ id, argv: process.argv.slice(2) }) + "\n");`,
@@ -950,7 +950,7 @@ function writeRunner(root: string): string {
 	const runnerPath = path.join(root, "runner.mjs");
 	writeFileSync(
 		runnerPath,
-		`import { ensureSubagent } from ${JSON.stringify(launcherUrl)};\nconst [name, contextId, wsRoot, stateDir] = process.argv.slice(2);\nconst info = await ensureSubagent(name, contextId, { workspaceRoot: wsRoot, stateDir });\nconsole.log(JSON.stringify(info));\n`,
+		`import { ensureSubagent } from ${JSON.stringify(launcherUrl)};\nconst [name, contextId, wsRoot, stateDir] = process.argv.slice(2);\nconst info = await ensureSubagent(name, contextId, { workspaceRoot: wsRoot, stateDir, readyPollMs: process.env.READY_POLL_MS ? Number(process.env.READY_POLL_MS) : undefined });\nconsole.log(JSON.stringify(info));\n`,
 	);
 	return runnerPath;
 }
@@ -986,6 +986,7 @@ async function runEnsureChild(
 	stateDir: string,
 	context: string,
 	surfaceBin: string,
+	opts?: { surfaceDelayMs?: number; readyPollMs?: number },
 ) {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -993,6 +994,12 @@ async function runEnsureChild(
 		AGENT_WORKSPACE_DIR: root,
 	};
 	delete env.AGENT_DEPTH;
+	if (opts?.surfaceDelayMs !== undefined) {
+		env.FAKE_SURFACE_DELAY_MS = String(opts.surfaceDelayMs);
+	}
+	if (opts?.readyPollMs !== undefined) {
+		env.READY_POLL_MS = String(opts.readyPollMs);
+	}
 	const { stdout } = await execFileAsync(
 		process.execPath,
 		[runnerPath, "tester", context, root, stateDir],
@@ -1166,12 +1173,16 @@ describe("ensureSubagent across processes", () => {
 		utimesSync(lockDir, past, past);
 		try {
 			const startedAt = Date.now();
+			// No artificial surface delay or poll quantization here: this
+			// test pins lock takeover, not spawn timing (the race test
+			// keeps the defaults so its contention window stays wide).
 			const info = await runEnsureChild(
 				runnerPath,
 				ws.root,
 				ws.stateDir,
 				"ctx-stale",
 				surfaceBin,
+				{ surfaceDelayMs: 0, readyPollMs: 10 },
 			);
 			assert.ok(Date.now() - startedAt < 15_000, "no 30s lock timeout");
 			assert.equal(info.reused, false);

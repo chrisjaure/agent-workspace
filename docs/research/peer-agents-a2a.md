@@ -99,9 +99,29 @@ Chosen over the experiment's silent 6-turn counter, because Roam provides a refe
 
 Adaptation needed: Roam's broker is one server holding the ledger for both sides. Here the peers are independent processes, and only our side is built: the workspace extension keeps a local per-pair ledger derived from its own observed traffic (an outbound send is a reply when we hold a grant for that peer, otherwise a start; an inbound message spends a grant owed to the sender when one exists, otherwise it is a start minting a reverse grant). No counterpart cooperation or protocol extension is required. The sending tool enforces locally so the refusal is visible to our model; the receiver enforces as backstop, dropping unpermitted messages with a pane notice instead of queueing silently. A foreign peer that ignores the economy is simply refused or dropped by our side. The existing counter survives only as a backstop. Inbox modes ride on top: `replies` (default; only grant-holders may send) and `open` (any roster peer may start). A human `/invite` is the first start and mints the first grant.
 
+Implemented in the experiment (2026-12-23) with a two-instance harness: cold model start to a replies-default peer refused locally; invite-minted reply delivered; second send refused visibly; re-invite re-enables; open mode admits a cold start; a raw foreign start is dropped by the receiver backstop with a pane notice and a refusal ack. The six-turn counter remains only as a wake limiter behind the grants.
+
+Alignment check against Roam's rules (source re-read): the mint/spend skeleton matches, with two recorded deviations. First, admission: Roam's `replies` mode admits only grant-spending replies (a start is never admitted), while the experiment admits starts from already-introduced peers, per the maintainer's decision (2026-12-23) against re-inviting per round; the compensating brake is `/kick <label>`, the symmetric counterpart of `/invite`: it cuts both directions (local refusal plus receiver backstop, even against a spoofed invite), delivers one notice into the kicked pane, and only a fresh `/invite` from the kicking pane restores the chat. Second, authority: Roam's single server store is authoritative and durable with idempotent spends; the experiment keeps two in-memory mirror ledgers derived from observed traffic (only our side is built), so a lost ack can refund a spend and a restart zeroes the ledger. Inbox here is an admission policy per pane (`open`: any live peer may start; `replies`: introduced peers only), not a message store.
+
+## Local wire research (2026-12-23)
+
+Candidates for the private local delegation transport, scored against this workspace's constraints: separate Pi processes in Zellij panes, single user, Linux, ephemeral panes, in-memory tasks today, launcher already allocates loopback ports under a lock and scans the registry, registry files are mode 0600 with a per-instance bearer token, delegation client polls every 200 ms.
+
+| Criterion | Loopback HTTP, private JSON | Unix domain socket | File-based job queue |
+| --- | --- | --- | --- |
+| Reuse of existing lifecycle | Full: port allocation, registry `{port, token}`, bearer auth, readiness poll, and poll/cancel client logic survive; only the A2A SDK handler and task shapes are replaced | Partial: registry and locking survive, but port scan is replaced by socket-path allocation | Partial: registry and atomic-write primitives survive, but dispatch/result correlation is new |
+| Client machinery in Node | Global `fetch`, already used | Global `fetch` cannot use Unix sockets; needs an undici `Agent` dispatcher with `connect.socketPath` (undici is currently only a transitive dependency) or hand-rolled `node:http` with `socketPath` | New inbox watcher in the receiver (poll or `fs.watch`), new result-file convention |
+| Path limits | None | Linux `sun_path` holds 107 usable bytes; the state dir plus `<name>--<uuid>.sock` measures about 132 bytes here, so socket files need hashed short names and still break under longer home or XDG paths | None |
+| Auth | Bearer token in the mode-0600 registry (already built) | Filesystem permissions, plus `SO_PEERCRED` peer credentials; both moot at single-user scope, where every local process is the same uid | Filesystem permissions on the queue directory |
+| Durability | None (same as today: tasks die with the receiver process) | None, plus stale-socket cleanup after crashes | Dispatch survives receiver restart, at the cost of orphan semantics when a caller dies mid-job |
+| Latency | Existing 200 ms poll, unchanged | Same poll unless long-lived connections replace it | Poll-interval bound unless `fs.watch` (unreliable across filesystems) is added |
+
+Decision (confirmed 2026-12-23): loopback HTTP with a private JSON protocol (submit/cancel/result endpoints) as the first private wire. It isolates the transport swap to the server app, client construction, and executor interface, keeps every lifecycle guarantee the launcher already provides, and defers socket or queue machinery until a measured need (port scarcity, cross-user peers, restart durability) appears. The ADR superseding ADR-0002 is drafted at merge intent, per the ADR timing rule in CONTRIBUTING.
+
 ## Resolved decisions (2026-12-23, one-by-one)
 
 - Stories and grant economy confirmed (above).
+- Local wire: private loopback HTTP/JSON (research above). Socket and file-queue machinery are deferred until a measured need appears.
 - Harvesting: bounded, submission-anchored harvesting is the designed path (fixing the current end-of-branch scan); any explicit `reply` tool is scoped to structured results via a schema parameter, not a general replacement. This revisits the architect's option (b).
 - Synchrony: blocking remains the delegation default; `wait: false` is the async opt-in. Roam's async-by-default is not adopted.
 - Clarification: question-as-message, fire-and-continue variant. A subagent sends questions to its caller as ordinary messages and proceeds; the answer arrives as a follow-up message. The persisted `input_required` pause (ADR-0005) is superseded, and harvesting needs no awaiting-input signal under this variant because an intermediate send is a tool call, not harvested prose.
@@ -112,6 +132,6 @@ Adaptation needed: Roam's broker is one server holding the ledger for both sides
 
 ## Remaining open work
 
-1. Peer turn bound implementation in the experiment (decision above): per-pair ledger, sender-side refusal, receiver backstop with pane notification, inbox modes. Test with the two-pane manual harness before promotion.
-2. Local delegation transport choice, deferred pending targeted research comparing Unix socket, loopback HTTP with a private protocol, and file-based job queue for separate pane processes. The choice supersedes ADR-0002 in its own ADR. Roam's in-process carrier pattern does not transfer; its durable exactly-once report commit is the guarantee to reproduce. Harvesting policy and peer chat stay two separable ADRs.
+1. Peer grant ledger implemented in the experiment (above); two-pane manual TUI test still pending before promotion.
+2. Implement the private loopback wire behind the transport-independent job engine, preserving its durable exactly-once report guarantee (Roam's in-process carrier pattern does not transfer to separate pane processes). Draft the superseding ADR at merge intent. Harvesting policy and peer chat stay two separable ADRs.
 3. Peer promotion prerequisites: session-ID-bound roster, load gating off in subagent panes, picker UI test in a real TUI, in-repo tests, token/security posture, plus same-change doc updates (architecture, glossary, creating-agents guide, malleability map).

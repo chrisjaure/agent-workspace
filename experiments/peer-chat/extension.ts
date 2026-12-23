@@ -64,6 +64,8 @@ const MAX_TEXT_CHARS = 8_000;
 const LOOP_CAP = 6;
 const SEND_TIMEOUT_MS = 5_000;
 
+type InboxMode = "open" | "replies";
+
 interface PeerEntry {
 	label: string;
 	sessionId: string;
@@ -72,6 +74,15 @@ interface PeerEntry {
 	token: string;
 	cwd: string;
 	startedAt: number;
+	/** Who may start a conversation with this session. Legacy files: replies. */
+	inbox?: InboxMode;
+}
+
+interface PeerLedger {
+	/** Reply grants this session may spend sending to the peer. */
+	credit: number;
+	/** Reply grants the peer may spend sending to this session. */
+	owed: number;
 }
 
 interface PeerChatMeta {
@@ -79,6 +90,10 @@ interface PeerChatMeta {
 	fromSessionId?: string;
 	contextId?: string;
 	invite?: boolean;
+	as?: "start" | "reply";
+	refused?: string;
+	/** System-style notice (kick): delivered without touching the ledger. */
+	notice?: boolean;
 }
 
 function errorMessage(err: unknown): string {
@@ -167,6 +182,23 @@ export default function (pi: ExtensionAPI) {
 	let discoveryPath: string | null = null;
 	const roster = new Map<string, string>(); // peer label -> contextId
 	let consecutivePeerTurns = 0;
+	// Grant economy, local per-pair ledger derived from observed traffic
+	// (only our side is built; no counterpart cooperation required).
+	const ledgers = new Map<string, PeerLedger>(); // peer sessionId -> ledger
+	const startedBefore = new Set<string>(); // peers we successfully started to
+	const knownStarters = new Set<string>(); // peers whose starts we accepted
+	const kicked = new Set<string>(); // peer sessionIds a human booted from this chat
+	let inboxMode: InboxMode = "replies";
+	let uiRef: { notify: (msg: string, lvl: string) => void } | null = null;
+
+	const ledgerFor = (peerSessionId: string): PeerLedger => {
+		let entry = ledgers.get(peerSessionId);
+		if (!entry) {
+			entry = { credit: 0, owed: 0 };
+			ledgers.set(peerSessionId, entry);
+		}
+		return entry;
+	};
 
 	const contextFor = (peer: PeerEntry): string => {
 		if (!me) return pairContextId(peer.sessionId, peer.sessionId);
@@ -186,7 +218,7 @@ export default function (pi: ExtensionAPI) {
 		text: string,
 		meta: PeerChatMeta,
 		signal?: AbortSignal,
-	): Promise<string> => {
+	): Promise<{ text: string; refused?: string }> => {
 		if (!me) throw new Error("this session is not listening yet");
 		const auth: AuthenticationHandler = {
 			headers: async (): Promise<HttpHeaders> => ({
@@ -225,6 +257,8 @@ export default function (pi: ExtensionAPI) {
 					fromLabel: me.label,
 					fromSessionId: me.sessionId,
 					invite: meta.invite ?? false,
+					notice: meta.notice ?? false,
+					as: meta.as ?? "start",
 				},
 			},
 			extensions: [],
@@ -250,9 +284,60 @@ export default function (pi: ExtensionAPI) {
 				.map((p) => (p.content?.$case === "text" ? p.content.value : ""))
 				.filter(Boolean)
 				.join("\n");
-			return ack || "queued";
+			const refused = ((result.metadata?.peerChat ?? {}) as PeerChatMeta)
+				.refused;
+			return { text: ack || "queued", refused };
 		}
-		return "queued";
+		return { text: "queued" };
+	};
+
+	// Send under the grant economy: a send spending held credit is a reply
+	// (mints nothing); any other send is a start (mints one reply grant
+	// for the peer). A replies-mode peer we never started to cannot be
+	// started by the model: refused locally so the reason is visible.
+	const sendWithGrants = async (
+		peer: PeerEntry,
+		text: string,
+		opts: { invite?: boolean; signal?: AbortSignal },
+	): Promise<{ text: string; refused?: string; as: "start" | "reply" }> => {
+		if (kicked.has(peer.sessionId) && !opts.invite) {
+			return { text: "refused", refused: "kicked", as: "start" };
+		}
+		const ledger = ledgerFor(peer.sessionId);
+		const isReply = ledger.credit > 0;
+		if (!isReply && !opts.invite) {
+			const peerMode = peer.inbox ?? "replies";
+			if (peerMode === "replies" && !startedBefore.has(peer.sessionId)) {
+				return {
+					text: "refused",
+					refused: "replies-only",
+					as: "start",
+				};
+			}
+		}
+		const as = isReply ? "reply" : "start";
+		if (isReply) ledger.credit--;
+		try {
+			const ack = await sendToPeer(
+				peer,
+				text,
+				{ contextId: contextFor(peer), invite: opts.invite ?? false, as },
+				opts.signal,
+			);
+			if (ack.refused) {
+				if (isReply) ledger.credit++;
+				return { text: ack.text, refused: ack.refused, as };
+			}
+			if (as === "start") {
+				ledger.owed++;
+				startedBefore.add(peer.sessionId);
+			}
+			if (opts.invite) kicked.delete(peer.sessionId);
+			return { text: ack.text, as };
+		} catch (err) {
+			if (isReply) ledger.credit++;
+			throw err;
+		}
 	};
 
 	const bearerAuth =
@@ -280,17 +365,19 @@ export default function (pi: ExtensionAPI) {
 		const from = meta.fromLabel ?? "unknown peer";
 		const waking = consecutivePeerTurns < LOOP_CAP;
 		if (waking) consecutivePeerTurns++;
-		const body = meta.invite
-			? `[Peer session "${from}" invited you into a chat (A2A context ${contextId}). ` +
-				`This is from another agent session, not your human.\n\n${text}\n\n` +
-				`Reply or share by calling peer_send("${from}", ...). Your human can interject in this pane at any time.]`
-			: `[Message from peer session "${from}" (not your human), A2A context ${contextId}:\n\n${text}\n\n` +
-				`If this is addressed to you and needs a response, reply with peer_send("${from}", "<reply>"). ` +
-				`Send only substantive replies or questions, never acknowledgements. ` +
-				`If no reply is needed, end your turn without calling peer_send.]` +
-				(waking
-					? ""
-					: "\n[Loop guard: queued without waking you; it joins your next turn.]");
+		const body = meta.notice
+			? `[Notice from peer session "${from}" (not your human): ${text} Your peer_send calls to "${from}" will be refused until a human re-opens the chat with /invite.]`
+			: meta.invite
+				? `[Peer session "${from}" invited you into a chat (A2A context ${contextId}). ` +
+					`This is from another agent session, not your human.\n\n${text}\n\n` +
+					`Reply or share by calling peer_send("${from}", ...). Your human can interject in this pane at any time.]`
+				: `[Message from peer session "${from}" (not your human), A2A context ${contextId}:\n\n${text}\n\n` +
+					`If this is addressed to you and needs a response, reply with peer_send("${from}", "<reply>"). ` +
+					`Send only substantive replies or questions, never acknowledgements. ` +
+					`If no reply is needed, end your turn without calling peer_send.]` +
+					(waking
+						? ""
+						: "\n[Loop guard: queued without waking you; it joins your next turn.]");
 		pi.sendMessage(
 			{
 				customType: "peer-msg",
@@ -309,6 +396,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		uiRef = ctx.ui;
 		if (server) return; // reload re-fires session_start; already listening
 		const sessionId = ctx.sessionManager.getSessionId();
 		const label =
@@ -337,6 +425,87 @@ export default function (pi: ExtensionAPI) {
 				const fromLabel = meta.fromLabel ?? "unknown peer";
 				if (meta.fromLabel && meta.fromSessionId) {
 					roster.set(fromLabel, contextId);
+				}
+				// Receiver backstop: this ledger is authoritative over the
+				// sender's claimed start/reply. Owed grant present => this
+				// is a reply (spend it); otherwise it is a start, allowed
+				// only in open mode, by a known starter, or by /invite.
+				const senderId = meta.fromSessionId ?? fromLabel;
+				if (meta.notice) {
+					deliverInbound(text, meta, contextId);
+					eventBus.publish(
+						AgentEvent.message({
+							messageId: randomUUID(),
+							contextId,
+							taskId: "",
+							role: Role.ROLE_AGENT,
+							parts: [
+								{
+									content: { $case: "text", value: "notice delivered" },
+									metadata: {},
+									filename: "",
+									mediaType: "text/plain",
+								},
+							],
+							metadata: { peerChat: { fromLabel: me?.label ?? label } },
+							extensions: [],
+							referenceTaskIds: msg.taskId ? [msg.taskId] : [],
+						}),
+					);
+					return;
+				}
+				const ledger = ledgerFor(senderId);
+				let refused: string | undefined;
+				if (kicked.has(senderId)) {
+					refused = "kicked";
+				} else if (ledger.owed > 0) {
+					ledger.owed--;
+				} else if (
+					inboxMode === "replies" &&
+					!meta.invite &&
+					!knownStarters.has(senderId)
+				) {
+					refused = "replies-only";
+				} else {
+					ledger.credit++;
+					ledger.owed = 0;
+					knownStarters.add(senderId);
+				}
+				if (refused) {
+					uiRef?.notify(
+						refused === "kicked"
+							? `peer-chat: dropped a message from kicked peer "${fromLabel}"`
+							: `peer-chat: dropped a start from "${fromLabel}" (replies-only; use /invite or /peer-inbox open)`,
+						"warning",
+					);
+					eventBus.publish(
+						AgentEvent.message({
+							messageId: randomUUID(),
+							contextId,
+							taskId: "",
+							role: Role.ROLE_AGENT,
+							parts: [
+								{
+									content: {
+										$case: "text",
+										value:
+											refused === "kicked"
+												? `refused (kicked): a human in ${me?.label ?? label}'s pane removed this chat; stop sending until a human re-opens it`
+												: `refused (${refused}): ${me?.label ?? label} only accepts replies or starts from known peers`,
+									},
+									metadata: {},
+									filename: "",
+									mediaType: "text/plain",
+								},
+							],
+							metadata: {
+								peerChat: { refused, fromLabel: me?.label ?? label },
+							},
+							extensions: [],
+							referenceTaskIds: msg.taskId ? [msg.taskId] : [],
+						}),
+					);
+					return;
 				}
 				deliverInbound(text, meta, contextId);
 				eventBus.publish(
@@ -436,6 +605,7 @@ export default function (pi: ExtensionAPI) {
 			token,
 			cwd: ctx.cwd,
 			startedAt: Date.now(),
+			inbox: inboxMode,
 		};
 		discoveryPath = path.join(DISCOVERY_DIR, `${sessionId}.json`);
 		mkdirSync(DISCOVERY_DIR, { recursive: true });
@@ -462,7 +632,7 @@ export default function (pi: ExtensionAPI) {
 		name: "peer_send",
 		label: "Peer Send",
 		description:
-			"Send a message to another live pi session that loaded the peer-chat experiment. The peer sees it in its own conversation and may reply by calling peer_send back to you. Use /peers labels as the peer argument. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
+			"Send a message to another live pi session that loaded the peer-chat experiment. If you hold a reply grant for them this send is a reply and spends it; otherwise it is a new start, which the peer's inbox may refuse (replies-only peers refuse starts from sessions they do not know; a human opens those with /invite). The peer sees the message in its own conversation. Use /peers labels. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
 		parameters: Type.Object({
 			peer: Type.String({
 				description: "Label of the target session, e.g. from /peers",
@@ -497,13 +667,20 @@ export default function (pi: ExtensionAPI) {
 				);
 			}
 			try {
-				const ack = await sendToPeer(
-					peer,
-					text,
-					{ contextId: contextFor(peer) },
-					signal,
+				const ack = await sendWithGrants(peer, text, { signal });
+				if (ack.refused === "kicked") {
+					return textReply(
+						`peer_send to "${peer.label}" refused (kicked): a human removed this chat. Stop sending until a human re-opens it with /invite ${peer.label}.`,
+					);
+				}
+				if (ack.refused) {
+					return textReply(
+						`peer_send to "${peer.label}" refused (${ack.refused}): their inbox is replies-only and you have not started a conversation with them yet. A human can open one with /invite ${peer.label}.`,
+					);
+				}
+				return textReply(
+					`Queued for "${peer.label}" (as ${ack.as}): ${ack.text}`,
 				);
-				return textReply(`Queued for "${peer.label}": ${ack}`);
 			} catch (err) {
 				const labels =
 					listPeers(me.sessionId)
@@ -529,11 +706,92 @@ export default function (pi: ExtensionAPI) {
 			}
 			const lines = peers.length
 				? peers
-						.map((p) => `  ${p.label}  (port ${p.port}, cwd ${p.cwd})`)
+						.map((p) => {
+							const l = ledgers.get(p.sessionId);
+							const kickMark = kicked.has(p.sessionId) ? ", kicked" : "";
+							const grants = l
+								? `, your reply credit ${l.credit}, their reply credit ${l.owed}`
+								: "";
+							return `  ${p.label}  (port ${p.port}, inbox ${p.inbox ?? "replies"}${grants}${kickMark}, cwd ${p.cwd})`;
+						})
 						.join("\n")
 				: "  (none)";
 			ctx.ui.notify(
 				`peer-chat: you are "${me.label}". Live peers:\n${lines}`,
+				"info",
+			);
+		},
+	});
+
+	pi.registerCommand("peer-inbox", {
+		description:
+			"Show or set who may start a peer conversation with you: /peer-inbox [open|replies] (default replies)",
+		handler: async (args, ctx) => {
+			const arg = args.trim();
+			if (arg === "open" || arg === "replies") {
+				inboxMode = arg;
+				if (me) {
+					me = { ...me, inbox: inboxMode };
+					if (discoveryPath) {
+						writeFileSync(discoveryPath, JSON.stringify(me), {
+							mode: 0o600,
+						});
+						chmodSync(discoveryPath, 0o600);
+					}
+				}
+				ctx.ui.notify(`peer-chat: inbox mode is now "${inboxMode}".`, "info");
+				return;
+			}
+			if (arg) {
+				ctx.ui.notify(
+					`peer-chat: usage /peer-inbox [open|replies]; current mode "${inboxMode}".`,
+					"warning",
+				);
+				return;
+			}
+			ctx.ui.notify(
+				`peer-chat: inbox mode "${inboxMode}" (replies: only known peers and /invite may start; open: any live peer may start).`,
+				"info",
+			);
+		},
+	});
+
+	pi.registerCommand("kick", {
+		description:
+			"Boot a peer out of this chat: /kick <label>. Cuts both directions until a human re-invites them.",
+		handler: async (args, ctx) => {
+			const label = args.trim();
+			const peers = listPeers(me?.sessionId ?? "");
+			const peer = label ? peers.find((p) => p.label === label) : undefined;
+			if (!peer) {
+				const labels = peers.map((p) => p.label).join(", ") || "(none)";
+				ctx.ui.notify(
+					`peer-chat: usage /kick <label>. Live peers: ${labels}`,
+					"warning",
+				);
+				return;
+			}
+			kicked.add(peer.sessionId);
+			ledgers.delete(peer.sessionId);
+			startedBefore.delete(peer.sessionId);
+			knownStarters.delete(peer.sessionId);
+			roster.delete(peer.label);
+			if (me) {
+				try {
+					await sendToPeer(
+						peer,
+						`A human in the "${me.label}" pane removed you from this chat.`,
+						{
+							contextId: pairContextId(me.sessionId, peer.sessionId),
+							notice: true,
+						},
+					);
+				} catch {
+					// Peer may already be gone; the local kick stands regardless.
+				}
+			}
+			ctx.ui.notify(
+				`peer-chat: kicked "${peer.label}". Both directions are cut until you /invite them again.`,
 				"info",
 			);
 		},
@@ -546,13 +804,16 @@ export default function (pi: ExtensionAPI) {
 		const self = me;
 		if (!self) throw new Error("this session is not listening yet");
 		const contextId = contextFor(peer);
-		const ack = await sendToPeer(
+		const ack = await sendWithGrants(
 			peer,
 			message ||
 				`Hi ${peer.label}, ${self.label} opened a chat with you. Share anything relevant you are working on, or ask what you need from them.`,
-			{ contextId, invite: true },
+			{ invite: true },
 		);
-		return `invited "${peer.label}" (context ${contextId}): ${ack}`;
+		if (ack.refused) {
+			return `invite to "${peer.label}" refused (${ack.refused}): ${ack.text}`;
+		}
+		return `invited "${peer.label}" (context ${contextId}, as ${ack.as}): ${ack.text}`;
 	};
 
 	pi.registerCommand("invite", {

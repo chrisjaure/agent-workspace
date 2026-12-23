@@ -1,17 +1,7 @@
 // Caller-side A2A request policy for delegation: dispatch, getTask
 // polling, the per-call wait timeout (which never cancels), cancel-on-abort,
-// and the strict stop transport behind stop_agent. The per-call wait budget
-// (`timeout`, seconds) starts at the dispatch ack: before it, a deadline
-// expiry would strand an accepted task whose id nobody knows. Expiry stops
-// polling and returns a timeout outcome carrying the task handles; it
-// never cancels. That is A2A-native: the task lifecycle is server-side,
-// so a client that stops polling has no effect on the task, whose reply
-// stays retrievable from the task store. Only caller abort (Ctrl+C)
-// issues a best-effort cancelTask, under a fresh short signal: the SDK
-// handler blocks cancelTask until the task is terminal, so it is raced
-// with a timeout and never allowed to hold the result hostage; the
-// receiver stops the subagent turn server-side regardless. Error taxonomy
-// lives in delegate-errors.ts; watcher suppression stays in agent-tools.ts.
+// and the strict stop transport behind stop_agent.
+// Error taxonomy lives in delegate-errors.ts; watcher suppression in agent-tools.ts.
 import {
 	createSubagentClient,
 	inputRequest,
@@ -38,7 +28,10 @@ import {
 
 const POLL_INTERVAL_MS = 200;
 const CANCEL_TIMEOUT_MS = 5000;
+/** How long an abort waits for the dispatch ack so the task id can be cancelled instead of orphaned. */
 const ACK_GRACE_MS = 2000;
+/** Load-bearing omission: passing the caller signal would abort the dispatch fetch and lose the ack. */
+const DISPATCH_WITHOUT_CALLER_SIGNAL = {};
 /** Max wait timeout in seconds: Pi's bash tool cap (int32 milliseconds). */
 const MAX_TIMEOUT_SECONDS = 2_147_483.647;
 const MS_PER_SECOND = 1000;
@@ -85,13 +78,6 @@ async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
 		.catch(() => undefined);
 }
 
-/**
- * Dispatch bounded by a short grace on caller abort only (the wait
- * timeout starts at the ack, deliberately). Aborting the dispatch fetch used to lose the ack, and with
- * it the task id, leaving a task running with no way to cancel it. Now an
- * abort waits ACK_GRACE_MS for the ack; if it arrives later, its task id is
- * handed to onLateTask so the orphan is still canceled.
- */
 function dispatchWithAbortGrace<T>(
 	dispatch: Promise<T>,
 	callerSignal: AbortSignal | undefined,
@@ -165,6 +151,7 @@ export type DelegateOutcome =
 	// stays in the receiver's task store. Not an error and not retryable
 	// (retrying would queue duplicate work behind the still-running task).
 	| { status: "timeout"; contextId: string; taskId: string }
+	// The watcher delivers completion later; wait:false callers do not poll.
 	| { status: "working"; contextId: string; taskId: string };
 
 export async function delegateViaA2a(
@@ -183,7 +170,7 @@ export async function delegateViaA2a(
 	const { attachments, resumeTaskId, timeoutMs } = opts ?? {};
 	const endpoint = info.endpoint;
 	let waitDeadlineAt = Infinity;
-	const dispatchController = new AbortController();
+	const preAckFetchController = new AbortController();
 	const timeoutOutcome = (id: string): DelegateOutcome => ({
 		status: "timeout",
 		contextId,
@@ -199,7 +186,10 @@ export async function delegateViaA2a(
 			baseUrl: endpoint,
 			token: info.token,
 			signal: callerSignal,
-			// Signal policy: see makeFactory in client.ts.
+			// The SDK supplies per-call signals for transport fetches but none
+			// for the card fetch (client.ts makeFactory covers that one). When
+			// no per-call signal arrives, the wait deadline and the pre-ack
+			// teardown controller bound the fetch instead.
 			fetchImpl: (input, init) =>
 				fetch(input, {
 					...init,
@@ -207,7 +197,7 @@ export async function delegateViaA2a(
 						init?.signal ??
 						combineSignals(
 							signalOrDeadline(undefined, waitDeadlineAt),
-							dispatchController.signal,
+							preAckFetchController.signal,
 						),
 				}),
 		});
@@ -241,12 +231,13 @@ export async function delegateViaA2a(
 						taskPushNotificationConfig: undefined,
 					},
 				},
-				{},
+				DISPATCH_WITHOUT_CALLER_SIGNAL,
 			),
 			callerSignal,
 			(a) => ("id" in a ? a.id : undefined),
 			(id) => void bestEffortCancel(client, id),
 		);
+		// A bare Message reply has no id: it completed without task polling.
 		if (!("id" in ack)) {
 			const reply = replyText(ack);
 			if (!reply) {
@@ -348,16 +339,9 @@ export async function delegateViaA2a(
 		}
 		throw terminalFailure(task);
 	} catch (error) {
-		// dispatchController is aborted only after any cancel-on-abort
-		// below has run: the SDK transport does not propagate the cancel
-		// call's signal into its fetch, so the cancel fetch rides the
-		// no-per-call-signal branch above and must not see an aborted
-		// controller. A grace-expired dispatch (no taskId yet) still gets
-		// aborted here, forfeiting its late-ack cancel: bounded
-		// resources win over a wedged receiver leaking the request.
 		if (error instanceof DelegateError) {
 			if (callerSignal?.aborted) {
-				dispatchController.abort();
+				preAckFetchController.abort();
 			}
 			throw error;
 		}
@@ -368,10 +352,12 @@ export async function delegateViaA2a(
 			Number.isFinite(waitDeadlineAt) &&
 			performance.now() >= waitDeadlineAt
 		) {
+			// The poll fetch throws at the deadline instead of returning a
+			// deadline outcome; that expiry never cancels the task.
 			return timeoutOutcome(taskId);
 		}
 		if (callerSignal?.aborted) {
-			dispatchController.abort();
+			preAckFetchController.abort();
 		}
 		throw classifyDelegateError(error, endpoint, callerSignal);
 	}

@@ -748,6 +748,106 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 			question: "color?",
 		});
 	});
+
+	test("engine: a throwing dispatch settles cancelled and does not wedge the queue", async () => {
+		const branch: Array<Entry> = [];
+		let failFirstDispatch = true;
+		const engine = new HostSessionJobEngine({
+			host: {
+				branch: () => branch.slice(),
+				dispatch: (text: string) => {
+					if (failFirstDispatch) {
+						failFirstDispatch = false;
+						throw new Error("host dispatch exploded");
+					}
+					branch.push({
+						type: "message",
+						message: { role: "user", content: text },
+					});
+				},
+				abort: () => {},
+				touchActivity: () => {},
+			},
+			maxTurns: 0,
+		});
+		const first = engine.submit({
+			taskId: "t1",
+			contextId: "c1",
+			text: "boom",
+		});
+		assert.deepEqual(await first.done, { kind: "cancelled" });
+		const second = engine.submit({
+			taskId: "t2",
+			contextId: "c1",
+			text: "again",
+		});
+		await waitFor(() => branch.length === 1);
+		branch.push({
+			type: "message",
+			message: { role: "assistant", content: "done" },
+		});
+		engine.handleTurnEnd();
+		engine.handleAgentSettled();
+		assert.deepEqual(await second.done, { kind: "completed", reply: "done" });
+	});
+
+	test("engine: cancel after a budget abort keeps the budget outcome (first abort wins)", async () => {
+		const branch: Array<Entry> = [];
+		let aborts = 0;
+		const engine = new HostSessionJobEngine({
+			host: {
+				branch: () => branch.slice(),
+				dispatch: (text: string) =>
+					branch.push({
+						type: "message",
+						message: { role: "user", content: text },
+					}),
+				abort: () => {
+					aborts++;
+				},
+				touchActivity: () => {},
+			},
+			maxTurns: 1,
+		});
+		const job = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		await waitFor(() => branch.length === 1);
+		engine.handleTurnEnd(); // trips the budget: first abort reason is budget
+		assert.equal(aborts, 1);
+		assert.equal(engine.cancel("t1"), true);
+		assert.equal(
+			aborts,
+			1,
+			"late cancel does not re-abort or steal the outcome",
+		);
+		engine.handleAgentSettled();
+		assert.deepEqual(await job.done, { kind: "budget_exceeded", turns: 1 });
+	});
+
+	test("engine: cancel racing a pending question finishes cancelled, not input_required", async () => {
+		const branch: Array<Entry> = [];
+		const engine = new HostSessionJobEngine({
+			host: {
+				branch: () => branch.slice(),
+				dispatch: (text: string) =>
+					branch.push({
+						type: "message",
+						message: { role: "user", content: text },
+					}),
+				abort: () => {},
+				touchActivity: () => {},
+			},
+			maxTurns: 0,
+		});
+		const job = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		await waitFor(() => branch.length === 1);
+		assert.deepEqual(engine.requestInput("color?"), {
+			recorded: true,
+			alreadyPending: false,
+		});
+		assert.equal(engine.cancel("t1"), true);
+		engine.handleAgentSettled();
+		assert.deepEqual(await job.done, { kind: "cancelled" });
+	});
 });
 
 describe("agent-receiver: turn budget", () => {

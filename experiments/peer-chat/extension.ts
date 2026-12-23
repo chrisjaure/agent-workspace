@@ -202,6 +202,11 @@ export default function (pi: ExtensionAPI) {
 	const ledgers = new Map<string, PeerLedger>(); // peer sessionId -> ledger
 	const startedBefore = new Set<string>(); // peers we successfully started to
 	const knownStarters = new Set<string>(); // peers whose starts we accepted
+	// Scope: sessionId binding stops label spoofing and ledger splitting,
+	// it is not authentication. A same-uid process can read every
+	// discovery token and claim any sessionId (borrowing knownStarter
+	// status or injecting notices); defending that needs a different
+	// boundary (separate uids or out-of-band per-pair secrets).
 	const kicked = new Set<string>(); // peer sessionIds a human booted from this chat
 	let inboxMode: InboxMode = "replies";
 	let uiRef: { notify: (msg: string, lvl: string) => void } | null = null;
@@ -441,7 +446,10 @@ export default function (pi: ExtensionAPI) {
 				// from that session's discovery record, never from the
 				// sender's self-asserted fromLabel (fallback only when no
 				// live discovery entry resolves).
-				const senderId = meta.fromSessionId;
+				const senderId =
+					typeof meta.fromSessionId === "string" && meta.fromSessionId
+						? meta.fromSessionId
+						: undefined;
 				const senderEntry = senderId
 					? listPeers(me?.sessionId ?? "").find((p) => p.sessionId === senderId)
 					: undefined;
@@ -876,7 +884,7 @@ export default function (pi: ExtensionAPI) {
 			ledgers.delete(peer.sessionId);
 			startedBefore.delete(peer.sessionId);
 			knownStarters.delete(peer.sessionId);
-			roster.delete(peer.label);
+			roster.delete(peer.sessionId);
 			if (me) {
 				try {
 					await sendToPeer(

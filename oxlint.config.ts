@@ -4,7 +4,29 @@ export default defineConfig({
 	extends: [cloudflare],
 	env: cloudflare.env,
 	ignorePatterns: cloudflare.ignorePatterns,
+	jsPlugins: [{ name: "workspace", specifier: "./scripts/oxlint-plugin.ts" }],
 	rules: {
+		// Grandfathered opaque dynamic imports, pending the refactor that
+		// removes them; new non-literal specifiers fail the gate.
+		"workspace/no-opaque-dynamic-import": [
+			"error",
+			{
+				allow: [
+					{
+						file: "pi/extensions/subagents/agent-receiver.ts",
+						sourceText: "specifier",
+					},
+					{
+						file: "tests/agent-receiver.test.ts",
+						sourceText: "specifier",
+					},
+					{
+						file: "tests/agent-tools.test.ts",
+						sourceText: "depthSpecifier",
+					},
+				],
+			},
+		],
 		"no-magic-numbers": [
 			"error",
 			{ ignore: [-1, 0, 1], enforceConst: true, detectObjects: false },

@@ -2,10 +2,13 @@
 # Fast, change-aware gate for the iteration loop.
 #
 # Always runs the Pi extension check (typecheck plus the affected tests).
-# Runs the static gate (tests/check.sh) only when a changed path is outside
-# the Pi-extension domain: shell scripts, docs, configuration, or anything
-# else the static gate or docs check inspects. The rule is deliberately
-# conservative: an unknown path runs the gate instead of skipping it.
+# Markdown changes run only the docs check (tests/docs-check.sh): it is
+# the sole static component a .md edit can affect, so shellcheck and the
+# shell behavioral suites stay out of the markdown iteration loop. Any
+# other changed path outside the Pi-extension domain (shell scripts,
+# configuration, or anything unknown) runs the full static gate
+# (tests/check.sh). The rule is deliberately conservative: an unknown
+# path runs the gate instead of skipping it.
 #
 # --full runs every gate regardless of changes (what CI runs). The static
 # gate and the extension check are independent, so full mode runs them
@@ -52,22 +55,24 @@ fi
 changed=$(changed_paths)
 
 static_gate=0
+docs_gate=0
 if [ -n "$changed" ]; then
 	# Word splitting of $changed is intentional: paths contain no spaces.
 	# shellcheck disable=SC2086
 	for file in $changed; do
 		case "$file" in
+		*.md) docs_gate=1 ;;
 		pi/extensions/* | .pi/extensions/* | tests/*.test.ts) ;;
-		*)
-			static_gate=1
-			break
-			;;
+		*) static_gate=1 ;;
 		esac
 	done
 fi
 
 if [ "$static_gate" -eq 1 ]; then
 	sh tests/check.sh
+elif [ "$docs_gate" -eq 1 ]; then
+	printf 'check-fast: only markdown inputs changed; running the docs check\n'
+	sh tests/docs-check.sh
 else
 	printf 'check-fast: no shell, docs, or configuration inputs changed; skipping the static gate\n'
 fi

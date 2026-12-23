@@ -1,6 +1,6 @@
 # 0014. Bounded harvesting; subagents ask in reply text
 
-Status: accepted Date: 2026-12-23 (drafted at merge intent; stamp the merging PR at merge)
+Status: accepted Date: 2026-12-23 PR #32
 
 Provenance: 01a2a10d-cdca-7694-9841-1e35d9fdafd4
 
@@ -11,7 +11,7 @@ Two defects shared one root: job results and questions were harvested from the w
 ## Decision
 
 - There is no pause state and no ask tool. A subagent that needs caller input asks in its reply text and ends the turn; the job completes with the question as its reply. The caller answers by delegating again in the same conversation, which starts a follow-up job there. Naming the retired tool in a delegation allowlist is a definition error, not a silently dead entry.
-- Reply harvesting is bounded and submission-anchored: a job's result is assistant text produced between its own dispatch entry and the next user entry, never text from later in the branch. When no such text exists the result is empty; the engine would rather report emptiness than borrow the wrong words.
+- Reply harvesting is bounded and submission-anchored: a job's result is assistant text produced between its own dispatch entry and the next user entry, never text from later in the branch. When no such text exists the result is empty, surfaced to the caller as an `empty_reply` failure rather than a completed empty reply; the engine would rather report emptiness than borrow the wrong words.
 - The hierarchy is unchanged: questions travel upward to the caller only. No sideways subagent-to-subagent or downward spawning messages.
 - Deadline, cancel, and budget precedence from [ADR 0011](0011-bound-delegate-waits-never-abort-on-deadline.md) are unchanged; the retired paused outcome no longer participates in that ordering.
 - An explicit structured reply mechanism remains a future, schema-scoped option for fan-out results; it is not part of this decision and nothing here depends on it.

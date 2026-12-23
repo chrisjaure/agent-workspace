@@ -347,7 +347,7 @@ export class HostSessionJobEngine {
 
 	private replyFor(job: InternalJob): string {
 		const idx = this.findOwnUserIndex(job);
-		return this.lastAssistantAfter(idx >= 0 ? idx : job.snapshotIndex);
+		return idx >= 0 ? this.lastAssistantAfter(idx) : "";
 	}
 
 	private settleBelongsTo(job: InternalJob): boolean {

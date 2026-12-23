@@ -522,6 +522,7 @@ interface FakeLocalState {
 	cancelMode: "ok" | "error";
 	getMode: "ok" | "error";
 	hangSubmit: boolean;
+	destroySubmit: boolean;
 	hangCancel: boolean;
 	reply: string;
 	getAttempts: number;
@@ -537,6 +538,7 @@ async function startFakeLocalServer(): Promise<{
 		cancelMode: "ok",
 		getMode: "ok",
 		hangSubmit: false,
+		destroySubmit: false,
 		hangCancel: false,
 		reply: "fake reply",
 		getAttempts: 0,
@@ -584,6 +586,10 @@ async function startFakeLocalServer(): Promise<{
 			const contextId =
 				typeof body.contextId === "string" ? body.contextId : "ctx-fake";
 			if (req.method === "POST" && url === "/jobs") {
+				if (state.destroySubmit) {
+					req.socket.destroy();
+					return;
+				}
 				if (state.hangSubmit) {
 					return;
 				}
@@ -987,6 +993,24 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		);
 		assert.equal(err.kind, "transport_error");
 		assert.match(err.message, /connection refused/);
+	});
+
+	test("submit lost mid-flight returns timeout with jobId and never auto-cancels", async () => {
+		const fake = await startFakeLocalServer();
+		fake.state.destroySubmit = true;
+		try {
+			const out = await delegateViaLocalWire(
+				infoFor({ endpoint: fake.endpoint, token: "fake-token" }),
+				"lost ack job",
+				"ctx-lost-ack",
+			);
+			assert.equal(out.status, "timeout");
+			assert.ok(out.taskId.length > 0);
+			assert.equal(fake.state.taskState, "working");
+		} finally {
+			fake.state.destroySubmit = false;
+			await fake.close();
+		}
 	});
 
 	test("server budget_exceeded failure maps to budget_exceeded", async () => {

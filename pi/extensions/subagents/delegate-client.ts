@@ -20,7 +20,7 @@ const POLL_INTERVAL_MS = 200;
 const CANCEL_TIMEOUT_MS = 5000;
 /** Grace window after abort for the dispatch ack so the job can be cancelled by id. */
 const ACK_GRACE_MS = 2000;
-/** Bounds a wedged submit fetch; the ack grace above still cancels by id if it lands late. */
+/** Bounds a wedged submit fetch. Expiry never auto-cancels (only caller abort may cancel pre-ack); see the catch branch in delegateViaLocalWire. */
 const DISPATCH_TIMEOUT_MS = 30_000;
 const MS_PER_SECOND = 1000;
 /** Max wait timeout in seconds: Pi's bash tool cap (int32 milliseconds). */
@@ -159,6 +159,28 @@ function isTerminal(snapshot: JobSnapshot): boolean {
 	return snapshot.state !== "working";
 }
 
+/**
+ * Whether a pre-ack failure leaves it ambiguous whether the receiver
+ * accepted the submit: the dispatch timeout fired, or the connection
+ * was lost mid-flight. Connection refused is excluded: nothing was
+ * sent, so the caller may safely retry as a transport error.
+ */
+function isPreAckAmbiguous(error: unknown): boolean {
+	const name = error instanceof Error ? error.name : "";
+	if (name === "TimeoutError") {
+		return true;
+	}
+	if (error instanceof TypeError) {
+		const cause = error.cause;
+		const code =
+			cause instanceof Error && "code" in cause
+				? String(cause.code)
+				: undefined;
+		return code !== "ECONNREFUSED";
+	}
+	return false;
+}
+
 export async function delegateViaLocalWire(
 	info: LaunchInfo,
 	text: string,
@@ -188,9 +210,9 @@ export async function delegateViaLocalWire(
 	}
 
 	let cancelAttempted = false;
-	// True once the dispatch ack lands. Pre-ack transport failures
-	// cancel by the known id; poll-phase failures never cancel here
-	// (an expired wait returns `timeout` with the job left running).
+	// True once the dispatch ack lands. Poll-phase failures never
+	// cancel here (an expired wait returns `timeout` with the job left
+	// running); pre-ack ambiguous failures also never cancel (below).
 	let dispatched = false;
 	const cancelOnce = async () => {
 		if (cancelAttempted) {
@@ -262,6 +284,12 @@ export async function delegateViaLocalWire(
 			return timeoutOutcome();
 		}
 		const snapshot = outcome.state;
+		if (snapshot.jobId !== jobId) {
+			throw new DelegateError(
+				"malformed_response",
+				`jobId mismatch: sent '${jobId}', got '${snapshot.jobId}'`,
+			);
+		}
 		if (snapshot.contextId !== contextId) {
 			throw new DelegateError(
 				"malformed_response",
@@ -291,13 +319,14 @@ export async function delegateViaLocalWire(
 			// deadline outcome; that expiry never cancels the job.
 			return timeoutOutcome();
 		}
-		if (!dispatched) {
-			// Pre-ack transport failure: cancel the client-known jobId
-			// in case the receiver creates it late.
-			const name = error instanceof Error ? error.name : "";
-			if (name === "TimeoutError" || error instanceof TypeError) {
-				await cancelOnce();
-			}
+		if (!dispatched && isPreAckAmbiguous(error)) {
+			// The ack never landed, but the receiver may still create
+			// the job. Only caller abort cancels pre-ack, so never
+			// auto-cancel here: return a timeout outcome carrying the
+			// client-known jobId, which arms the completion watcher and
+			// gives stop_agent a handle, instead of a retryable error
+			// that would queue duplicate work.
+			return timeoutOutcome();
 		}
 		throw classifyDelegateError(error, endpoint, callerSignal);
 	}

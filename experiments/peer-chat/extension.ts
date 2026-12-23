@@ -8,8 +8,10 @@
 // Security posture: loopback only; discovery files are 0600 in a 0700
 // tmpdir subdir and carry that session's bearer token, so the trust
 // boundary is the local uid. The agent card is unauthenticated and
-// reveals only the label. SessionId binding stops label spoofing; it
-// is not authentication against a same-uid process.
+// reveals only the label (default labels embed the cwd basename).
+// SessionId binding keys ledgers and resolves labels from live
+// discovery records (unknown ids fall back to claimed labels); it is
+// not authentication against a same-uid process.
 // Load explicitly with
 // `pi -e experiments/peer-chat/extension.ts` (env PEER_MVP_NAME=<label>
 // per pane); delete this folder to end the experiment.
@@ -29,6 +31,7 @@ import {
 	mkdirSync,
 	readFileSync,
 	readdirSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -113,11 +116,17 @@ function errorMessage(err: unknown): string {
 
 function writeDiscoveryFile(file: string, entry: PeerEntry): void {
 	mkdirSync(DISCOVERY_DIR, { recursive: true, mode: 0o700 });
-	chmodSync(DISCOVERY_DIR, 0o700);
-	// Unlink first so the create mode applies on reload over a stale file
-	// instead of inheriting whatever mode the old file had.
-	rmSync(file, { force: true });
-	writeFileSync(file, JSON.stringify(entry), { mode: 0o600 });
+	try {
+		chmodSync(DISCOVERY_DIR, 0o700);
+	} catch {
+		// Another uid pre-created the shared dir: keep going; the write
+		// below fails closed (no entry) rather than the listener dying.
+	}
+	// Temp-write + rename: replaces the inode, so the 0600 create mode
+	// wins over a stale loose-mode file with no missing-entry window.
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(entry), { mode: 0o600 });
+	renameSync(tmp, file);
 }
 
 function pidAlive(pid: number): boolean {

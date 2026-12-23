@@ -379,6 +379,21 @@ describe("peer-chat grant economy and kick", () => {
 		assert.equal(a.sent.length, 2);
 	});
 
+	test("kick revokes a peer still holding unspent reply credit", async () => {
+		const [a, b] = await startPair();
+		const labelA = a.entry().label;
+		const labelB = b.entry().label;
+		await a.command("invite", `${labelB} come look at this`);
+		assert.equal(b.sent.length, 1);
+		// B now holds reply credit but has not spent it. A kicks B.
+		await a.command("kick", labelB);
+		// B's send goes out on its credit; A's receiver backstop refuses
+		// it as kicked and nothing is delivered.
+		const refused = await b.send(labelA, "still there?");
+		assert.ok(refused.includes("kicked"), refused);
+		assert.equal(a.sent.length, 0);
+	});
+
 	test("bare /kick uses the picker and confirms before cutting", async () => {
 		const [a, b] = await startPair();
 		const labelB = b.entry().label;

@@ -191,13 +191,13 @@ export class HostSessionJobEngine {
 			return true;
 		}
 		// Dispatched but not active should not happen (dispatch sets active
-		// until settle); treat as settled rather than aborting a later job.
+		// until settle); return false rather than aborting a later job.
 		return false;
 	}
 
 	/**
 	 * Record a subagent's request for caller input against the active job.
-	 * First call wins. False when no job is running.
+	 * First call wins. Records nothing when no job is running.
 	 */
 	requestInput(question: string): {
 		recorded: boolean;

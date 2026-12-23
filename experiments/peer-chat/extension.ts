@@ -71,7 +71,8 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
-const DISCOVERY_DIR = path.join(tmpdir(), "pi-peer-mvp");
+/** Discovery dir shared by all local sessions (exported for tests). */
+export const DISCOVERY_DIR = path.join(tmpdir(), "pi-peer-mvp");
 const PORT_BASE = 9921;
 const PORT_SPAN = 100;
 const MAX_TEXT_CHARS = 8_000;
@@ -80,7 +81,7 @@ const SEND_TIMEOUT_MS = 5_000;
 
 type InboxMode = "open" | "replies";
 
-interface PeerEntry {
+export interface PeerEntry {
 	label: string;
 	sessionId: string;
 	pid: number;

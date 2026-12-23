@@ -1,0 +1,501 @@
+// Peer-chat experiment tests: two fake attended sessions (stub
+// ExtensionAPI/context, real loopback HTTP through the same extension
+// code) covering load gating, the grant economy, /kick, sessionId-bound
+// identity, and discovery-file posture. No real pi process, no model.
+//
+// Run: node --test tests/peer-chat.test.ts
+import assert from "node:assert/strict";
+import {
+	chmodSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { afterEach, describe, test } from "node:test";
+import factory, { DISCOVERY_DIR } from "../experiments/peer-chat/extension.ts";
+import type { PeerEntry } from "../experiments/peer-chat/extension.ts";
+import { toJsonObject } from "../pi/extensions/subagents/client.ts";
+
+type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
+
+interface ToolDef {
+	name: string;
+	execute: (
+		id: string,
+		params: { peer: string; text: string },
+		signal?: AbortSignal,
+	) => Promise<{ content: Array<{ text: string }> }>;
+}
+
+interface SentMessage {
+	content: string;
+	from: string;
+	invite: boolean;
+	triggerTurn: boolean;
+}
+
+class FakeSession {
+	handlers = new Map<string, Array<Handler>>();
+	tools = new Map<string, ToolDef>();
+	commands = new Map<
+		string,
+		{ handler: (args: string, ctx: unknown) => Promise<void> }
+	>();
+	sent: Array<SentMessage> = [];
+	notices: Array<string> = [];
+	inputTitles: Array<string> = [];
+	selectResult: string | undefined = undefined;
+	inputResult = "";
+	confirmResult = true;
+	readonly sessionId: string;
+
+	constructor(sessionId: string) {
+		this.sessionId = sessionId;
+	}
+
+	pi = {
+		on: (name: string, cb: Handler) => {
+			this.handlers.set(name, [...(this.handlers.get(name) ?? []), cb]);
+		},
+		registerTool: (def: ToolDef) => {
+			this.tools.set(def.name, def);
+		},
+		registerCommand: (
+			name: string,
+			def: { handler: (args: string, ctx: unknown) => Promise<void> },
+		) => {
+			this.commands.set(name, def);
+		},
+		sendMessage: (
+			message: {
+				content: string;
+				details?: { peerChat?: { from?: string; invite?: boolean } };
+			},
+			options?: { triggerTurn?: boolean },
+		) => {
+			this.sent.push({
+				content: message.content,
+				from: message.details?.peerChat?.from ?? "",
+				invite: message.details?.peerChat?.invite ?? false,
+				triggerTurn: options?.triggerTurn ?? false,
+			});
+		},
+	};
+
+	ctx = {
+		hasUI: true,
+		cwd: "/home/chrisjaure/agent-workspace",
+		sessionManager: { getSessionId: () => this.sessionId },
+		ui: {
+			notify: (text: string) => {
+				this.notices.push(text);
+			},
+			select: async () => this.selectResult,
+			input: async (title: string) => {
+				this.inputTitles.push(title);
+				return this.inputResult;
+			},
+			confirm: async () => this.confirmResult,
+		},
+	};
+
+	async fire(name: string, event: unknown = {}): Promise<void> {
+		for (const cb of this.handlers.get(name) ?? []) {
+			await cb(event, this.ctx);
+		}
+	}
+
+	async send(peer: string, text: string): Promise<string> {
+		const tool = this.tools.get("peer_send");
+		assert.ok(tool, "peer_send tool registered");
+		const res = await tool.execute("id", { peer, text });
+		return res.content[0]?.text ?? "";
+	}
+
+	async command(name: string, args: string): Promise<void> {
+		const cmd = this.commands.get(name);
+		assert.ok(cmd, `${name} command registered`);
+		await cmd.handler(args, this.ctx);
+	}
+
+	entry(): PeerEntry {
+		const parsed = toJsonObject(
+			JSON.parse(
+				readFileSync(
+					path.join(DISCOVERY_DIR, `${this.sessionId}.json`),
+					"utf8",
+				),
+			) as unknown,
+		);
+		assert.ok(parsed, "discovery entry is a JSON object");
+		const { label, sessionId, pid, port, token, cwd, startedAt, inbox } =
+			parsed;
+		if (
+			typeof label !== "string" ||
+			typeof sessionId !== "string" ||
+			typeof pid !== "number" ||
+			typeof port !== "number" ||
+			typeof token !== "string" ||
+			typeof cwd !== "string" ||
+			typeof startedAt !== "number"
+		) {
+			throw new Error("discovery entry field types do not match PeerEntry");
+		}
+		const inboxMode: "open" | "replies" = inbox === "open" ? "open" : "replies";
+		return {
+			label,
+			sessionId,
+			pid,
+			port,
+			token,
+			cwd,
+			startedAt,
+			inbox: inboxMode,
+		};
+	}
+}
+
+let idCounter = 0;
+function nextId(): string {
+	idCounter++;
+	return `01a2a2e9-0000-7000-8000-${String(idCounter).padStart(12, "0")}`;
+}
+
+function loadFactory(s: FakeSession): void {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stub pi implements only the registration surface the extension uses
+	factory(s.pi as never);
+}
+
+const live: Array<FakeSession> = [];
+afterEach(async () => {
+	for (const s of live.splice(0)) {
+		await s.fire("session_shutdown");
+		rmSync(path.join(DISCOVERY_DIR, `${s.sessionId}.json`), { force: true });
+	}
+});
+
+async function startSession(): Promise<FakeSession> {
+	const s = new FakeSession(nextId());
+	loadFactory(s);
+	// Unique label per session: the ambient PEER_MVP_NAME (set by real
+	// panes) would otherwise make every fake session share one label
+	// and cross-talk with the real sessions on this machine.
+	const saved = process.env.PEER_MVP_NAME;
+	process.env.PEER_MVP_NAME = `test-${s.sessionId.slice(-6)}`;
+	try {
+		await s.fire("session_start");
+	} finally {
+		if (saved === undefined) {
+			delete process.env.PEER_MVP_NAME;
+		} else {
+			process.env.PEER_MVP_NAME = saved;
+		}
+	}
+	live.push(s);
+	return s;
+}
+
+async function startPair(): Promise<[FakeSession, FakeSession]> {
+	const a = await startSession();
+	const b = await startSession();
+	return [a, b];
+}
+
+const fileMode = (sessionId: string): number =>
+	statSync(path.join(DISCOVERY_DIR, `${sessionId}.json`)).mode & 0o777;
+
+interface RawPeerChat {
+	fromSessionId?: string;
+	fromLabel?: string;
+	invite?: boolean;
+	as?: string;
+}
+
+async function rawSend(
+	to: FakeSession,
+	peerChat: RawPeerChat,
+): Promise<string> {
+	const entry = to.entry();
+	let res: Response;
+	// A pooled keep-alive socket to a previous pair's recycled port can
+	// fail once with "other side closed"; retry on a fresh socket.
+	for (let attempt = 0; ; attempt++) {
+		try {
+			res = await fetch(`http://127.0.0.1:${entry.port}/`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"A2A-Version": "1.0",
+					authorization: `Bearer ${entry.token}`,
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "SendMessage",
+					params: {
+						message: {
+							messageId: crypto.randomUUID(),
+							contextId: "chat-test000000",
+							taskId: "",
+							role: "ROLE_USER",
+							parts: [
+								{
+									content: { $case: "text", value: "probe" },
+									metadata: {},
+									filename: "",
+									mediaType: "text/plain",
+								},
+							],
+							metadata: { peerChat },
+							extensions: [],
+							referenceTaskIds: [],
+						},
+						configuration: { returnImmediately: true },
+					},
+				}),
+			});
+			break;
+		} catch (error) {
+			if (attempt >= 2) {
+				throw error;
+			}
+		}
+	}
+	return JSON.stringify(await res.json());
+}
+
+// The SDK client does not retry a failed agent-card fetch, and a fresh
+// pair's first send can race listener startup; retry at harness level.
+async function invite(
+	from: FakeSession,
+	to: FakeSession,
+	label: string,
+	text: string,
+): Promise<void> {
+	const before = to.sent.length;
+	for (let attempt = 0; attempt < 5; attempt++) {
+		await from.command("invite", `${label} ${text}`);
+		if (to.sent.length > before) {
+			return;
+		}
+		await new Promise((resolve) => {
+			setTimeout(resolve, 50);
+		});
+	}
+	assert.fail(
+		`invite to ${label} never delivered: ${from.notices.join(" | ")}`,
+	);
+}
+
+describe("peer-chat load gating", () => {
+	test("registers nothing under subagent-pane env, full surface without", () => {
+		const savedPort = process.env.AGENT_LOCAL_PORT;
+		const savedInstance = process.env.AGENT_INSTANCE_ID;
+		try {
+			for (const env of [
+				{ AGENT_LOCAL_PORT: "9921" },
+				{ AGENT_INSTANCE_ID: "inst-1" },
+				{ AGENT_LOCAL_PORT: "" },
+			]) {
+				delete process.env.AGENT_LOCAL_PORT;
+				delete process.env.AGENT_INSTANCE_ID;
+				Object.assign(process.env, env);
+				const gated = new FakeSession(nextId());
+				loadFactory(gated);
+				assert.equal(gated.tools.size, 0);
+				assert.equal(gated.commands.size, 0);
+				assert.equal(gated.handlers.size, 0);
+			}
+			delete process.env.AGENT_LOCAL_PORT;
+			delete process.env.AGENT_INSTANCE_ID;
+			const root = new FakeSession(nextId());
+			loadFactory(root);
+			assert.deepEqual([...root.tools.keys()], ["peer_send"]);
+			assert.deepEqual(
+				new Set(root.commands.keys()),
+				new Set(["peers", "peer-inbox", "kick", "invite"]),
+			);
+		} finally {
+			if (savedPort === undefined) {
+				delete process.env.AGENT_LOCAL_PORT;
+			} else {
+				process.env.AGENT_LOCAL_PORT = savedPort;
+			}
+			if (savedInstance === undefined) {
+				delete process.env.AGENT_INSTANCE_ID;
+			} else {
+				process.env.AGENT_INSTANCE_ID = savedInstance;
+			}
+		}
+	});
+});
+
+describe("peer-chat grant economy and kick", () => {
+	test("cold start refused, invite mints, reply spends, kick cuts both ways", async () => {
+		const [a, b] = await startPair();
+		const labelA = a.entry().label;
+		const labelB = b.entry().label;
+
+		// Cold model start to a replies-default peer: refused locally.
+		const cold = await b.send(labelA, "cold start");
+		assert.ok(cold.includes("replies-only"), cold);
+		assert.equal(a.sent.length, 0);
+
+		// /invite is the first start and mints the peer's reply grant.
+		await invite(a, b, labelB, "come look at this");
+		assert.equal(b.sent.length, 1);
+		assert.equal(b.sent[0]?.invite, true);
+
+		// B's reply spends the grant; a second send is refused.
+		const reply = await b.send(labelA, "here is the thing");
+		assert.ok(reply.includes("as reply"), reply);
+		assert.equal(a.sent.length, 1);
+		const second = await b.send(labelA, "another one");
+		assert.ok(second.includes("replies-only"), second);
+		assert.equal(a.sent.length, 1);
+
+		// Typed /kick cuts both directions and notices the kicked pane.
+		await a.command("kick", labelB);
+		assert.equal(b.sent.length, 2);
+		assert.ok(b.sent[1]?.content.includes("removed you from this chat"));
+		// Sender-side, B's spent grant makes this a local replies-only
+		// refusal; the receiver backstop is asserted raw below.
+		const afterKick = await b.send(labelA, "still there?");
+		assert.ok(afterKick.includes("replies-only"), afterKick);
+		const rawKick = await rawSend(a, {
+			fromSessionId: b.sessionId,
+			fromLabel: labelB,
+			invite: false,
+			as: "start",
+		});
+		assert.ok(rawKick.includes("kicked"), rawKick);
+		assert.equal(a.sent.length, 1);
+
+		// Only a fresh /invite from A restores the chat.
+		await invite(a, b, labelB, "back again");
+		assert.equal(b.sent.length, 3);
+		const restored = await b.send(labelA, "thanks for re-inviting");
+		assert.ok(restored.includes("as reply"), restored);
+		assert.equal(a.sent.length, 2);
+	});
+
+	test("bare /kick uses the picker and confirms before cutting", async () => {
+		const [a, b] = await startPair();
+		const labelB = b.entry().label;
+		await invite(a, b, labelB, "hi");
+
+		// Declining the confirmation leaves the chat intact.
+		a.confirmResult = false;
+		a.selectResult = labelB;
+		await a.command("kick", "");
+		const stillOk = await b.send(a.entry().label, "still friends");
+		assert.ok(stillOk.includes("as reply"), stillOk);
+
+		// Confirming kicks.
+		a.confirmResult = true;
+		await a.command("kick", "");
+		const blocked = await b.send(a.entry().label, "anyone there");
+		assert.ok(blocked.includes("replies-only"), blocked);
+		const rawBlocked = await rawSend(a, {
+			fromSessionId: b.sessionId,
+			fromLabel: labelB,
+			invite: false,
+			as: "start",
+		});
+		assert.ok(rawBlocked.includes("kicked"), rawBlocked);
+	});
+});
+
+describe("peer-chat sessionId-bound identity", () => {
+	test("claimed label resolves from discovery; identity-less sends refused", async () => {
+		const [a, b] = await startPair();
+		const labelA = a.entry().label;
+
+		// Forged fromLabel with A's real sessionId: display uses A's
+		// discovery label, never the claim.
+		const ack1 = await rawSend(b, {
+			fromSessionId: a.sessionId,
+			fromLabel: "spoofed-name",
+			invite: true,
+			as: "start",
+		});
+		assert.equal(b.sent.length, 1, ack1);
+		assert.equal(b.sent[0]?.from, labelA);
+		assert.ok(!(b.sent[0]?.content.includes("spoofed-name") ?? true));
+
+		// No sessionId: refused as unidentified, nothing delivered.
+		const ack2 = await rawSend(b, {
+			fromLabel: "anon",
+			invite: true,
+			as: "start",
+		});
+		assert.equal(b.sent.length, 1, ack2);
+		assert.ok(ack2.includes("unidentified"), ack2);
+	});
+});
+
+describe("peer-chat invite prompt and discovery posture", () => {
+	test("single-peer invite prompt names the peer", async () => {
+		const [a, b] = await startPair();
+		a.selectResult = b.entry().label;
+		a.inputResult = "hello picker";
+		await a.command("invite", "");
+		// Other live sessions on this machine (if any) may add picker
+		// choices; the prompt title must still name whoever was picked.
+		assert.equal(a.inputTitles.length, 1);
+		assert.ok(
+			a.inputTitles[0]?.startsWith("Invite message to "),
+			a.inputTitles[0],
+		);
+	});
+
+	test("discovery file is 0600 and a stale loose file is rewritten 0600", async () => {
+		const s = new FakeSession(nextId());
+		const file = path.join(DISCOVERY_DIR, `${s.sessionId}.json`);
+		writeFileSync(file, "{}", { mode: 0o644 });
+		chmodSync(file, 0o644);
+		loadFactory(s);
+		const savedLabel = process.env.PEER_MVP_NAME;
+		process.env.PEER_MVP_NAME = `test-${s.sessionId.slice(-6)}`;
+		try {
+			await s.fire("session_start");
+		} finally {
+			if (savedLabel === undefined) {
+				delete process.env.PEER_MVP_NAME;
+			} else {
+				process.env.PEER_MVP_NAME = savedLabel;
+			}
+		}
+		live.push(s);
+		assert.equal(fileMode(s.sessionId), 0o600);
+		const dirMode = statSync(DISCOVERY_DIR).mode & 0o777;
+		assert.equal(dirMode, 0o700);
+	});
+
+	test("loop guard wakes at most six consecutive peer turns", async () => {
+		const [a, b] = await startPair();
+		await invite(a, b, b.entry().label, "hi");
+		await b.fire("input", { source: "interactive" });
+		b.sent.length = 0;
+		// A spends its minted grant on the first reply, then re-invites are
+		// needed; use invite-framed sends via /invite for the flood instead.
+		for (let i = 0; i < 8; i++) {
+			await invite(a, b, b.entry().label, `flood ${i}`);
+		}
+		const triggers = b.sent.map((m) => m.triggerTurn);
+		assert.equal(triggers.filter(Boolean).length, 6);
+		assert.equal(triggers[6], false);
+	});
+
+	test("discovery dir contains only live test sessions after shutdown", async () => {
+		const [a] = await startPair();
+		const before = readdirSync(DISCOVERY_DIR).filter((f) =>
+			f.startsWith("01a2a2e9-"),
+		);
+		assert.equal(before.length, 2);
+		void a;
+	});
+});

@@ -55,7 +55,10 @@ import type {
 	Client,
 	HttpHeaders,
 } from "@a2a-js/sdk/client";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 
 const DISCOVERY_DIR = path.join(tmpdir(), "pi-peer-mvp");
 const PORT_BASE = 9921;
@@ -756,13 +759,53 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	// One peer needs no list to pick from; several get a select dialog.
+	const pickPeer = async (
+		ctx: ExtensionContext,
+		title: string,
+		peers: Array<PeerEntry>,
+	): Promise<PeerEntry | undefined> => {
+		if (peers.length <= 1) {
+			return peers[0];
+		}
+		const chosen = await ctx.ui.select(
+			title,
+			peers.map((p) => p.label),
+		);
+		return chosen ? peers.find((p) => p.label === chosen) : undefined;
+	};
+
 	pi.registerCommand("kick", {
 		description:
-			"Boot a peer out of this chat: /kick <label>. Cuts both directions until a human re-invites them.",
+			"Boot a peer out of this chat: /kick (picker) or /kick <label>. Cuts both directions until a human re-invites them.",
 		handler: async (args, ctx) => {
 			const label = args.trim();
 			const peers = listPeers(me?.sessionId ?? "");
-			const peer = label ? peers.find((p) => p.label === label) : undefined;
+			let peer = label ? peers.find((p) => p.label === label) : undefined;
+			if (!label) {
+				if (!me || !ctx.hasUI) {
+					ctx.ui.notify(
+						"peer-chat: usage /kick <label> (see /peers)",
+						"warning",
+					);
+					return;
+				}
+				if (peers.length === 0) {
+					ctx.ui.notify("peer-chat: no live peer sessions to kick.", "warning");
+					return;
+				}
+				peer = await pickPeer(ctx, "Kick a peer session", peers);
+				if (!peer) {
+					return;
+				}
+				const confirmed = await ctx.ui.confirm(
+					`Kick "${peer.label}"?`,
+					"This cuts the chat in both directions until you /invite them again.",
+				);
+				if (!confirmed) {
+					return;
+				}
+			}
 			if (!peer) {
 				const labels = peers.map((p) => p.label).join(", ") || "(none)";
 				ctx.ui.notify(
@@ -844,20 +887,13 @@ export default function (pi: ExtensionAPI) {
 					);
 					return;
 				}
-				let peer = peers[0];
-				if (peers.length > 1) {
-					const chosen = await ctx.ui.select(
-						"Invite a peer session",
-						peers.map((p) => p.label),
-					);
-					if (!chosen) return;
-					const found = peers.find((p) => p.label === chosen);
-					if (!found) return;
-					peer = found;
+				const peer = await pickPeer(ctx, "Invite a peer session", peers);
+				if (!peer) {
+					return;
 				}
-				if (!peer) return;
 				const message = await ctx.ui.input(
-					"Invite message (blank for a default greeting)",
+					`Invite message to "${peer.label}"`,
+					"Blank for a default greeting",
 				);
 				if (message === undefined) return;
 				try {

@@ -1,8 +1,21 @@
 // Standalone experiment: attended pi sessions chat with each other over
 // A2A. Deliberately shares no code with pi/extensions/subagents/ (no
-// launcher, registry, or job engine): each loaded session listens on
+// launcher, registry, or job engine): an opted-in root session listens on
 // loopback, announces itself in a tmpdir discovery file, and exposes a
-// peer_send tool plus /invite and /peers commands. Load explicitly with
+// peer_send tool plus /invite and /peers commands. Opt-in is off by
+// default: --peer-inbox/peer-chat.json config, /peer-inbox, or /invite
+// (all startup defaults only; the commands override for the session).
+// Loaded inside a
+// launched subagent pane (AGENT_LOCAL_PORT / AGENT_INSTANCE_ID set) the
+// extension registers nothing: subagents never peer sideways or down.
+// Security posture: loopback only; discovery files are 0600 in a 0700
+// tmpdir subdir and carry that session's bearer token, so the trust
+// boundary is the local uid. The agent card is unauthenticated and
+// reveals only the label (default labels embed the cwd basename).
+// SessionId binding keys ledgers and resolves labels from live
+// discovery records (unknown ids fall back to claimed labels); it is
+// not authentication against a same-uid process.
+// Load explicitly with
 // `pi -e experiments/peer-chat/extension.ts` (env PEER_MVP_NAME=<label>
 // per pane); delete this folder to end the experiment.
 //
@@ -21,6 +34,7 @@ import {
 	mkdirSync,
 	readFileSync,
 	readdirSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -55,18 +69,38 @@ import type {
 	Client,
 	HttpHeaders,
 } from "@a2a-js/sdk/client";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+	CONFIG_DIR_NAME,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 
-const DISCOVERY_DIR = path.join(tmpdir(), "pi-peer-mvp");
-const PORT_BASE = 9921;
+/**
+ * Discovery dir shared by all local sessions (exported for tests).
+ * PI_PEER_DISCOVERY_DIR overrides it so the test suite can run fake
+ * sessions against a private roster, invisible to real panes.
+ */
+export const DISCOVERY_DIR =
+	process.env.PI_PEER_DISCOVERY_DIR ?? path.join(tmpdir(), "pi-peer-mvp");
+// PI_PEER_PORT_BASE overrides the bind range start (tests use a range
+// disjoint from the subagent launcher's, which also probes from 9921;
+// parallel test files otherwise race for the same ports).
+const PORT_BASE = ((): number => {
+	const parsed = Number(process.env.PI_PEER_PORT_BASE);
+	return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65_435
+		? parsed
+		: 9921;
+})();
 const PORT_SPAN = 100;
 const MAX_TEXT_CHARS = 8_000;
 const LOOP_CAP = 6;
 const SEND_TIMEOUT_MS = 5_000;
 
 type InboxMode = "open" | "replies";
+/** Startup inbox setting: a mode, or off (do not listen). */
+type InboxSetting = InboxMode | "off";
 
-interface PeerEntry {
+export interface PeerEntry {
 	label: string;
 	sessionId: string;
 	pid: number;
@@ -98,6 +132,21 @@ interface PeerChatMeta {
 
 function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
+}
+
+function writeDiscoveryFile(file: string, entry: PeerEntry): void {
+	mkdirSync(DISCOVERY_DIR, { recursive: true, mode: 0o700 });
+	try {
+		chmodSync(DISCOVERY_DIR, 0o700);
+	} catch {
+		// Another uid pre-created the shared dir: keep going; the write
+		// below fails closed (no entry) rather than the listener dying.
+	}
+	// Temp-write + rename: replaces the inode, so the 0600 create mode
+	// wins over a stale loose-mode file with no missing-entry window.
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(entry), { mode: 0o600 });
+	renameSync(tmp, file);
 }
 
 function pidAlive(pid: number): boolean {
@@ -177,19 +226,55 @@ function textReply(text: string) {
 }
 
 export default function (pi: ExtensionAPI) {
+	// Load gating: launched subagent panes carry the local-wire env the
+	// launcher sets; peer surface stays off there regardless of how the
+	// extension was loaded.
+	if (
+		process.env.AGENT_LOCAL_PORT !== undefined ||
+		process.env.AGENT_INSTANCE_ID !== undefined
+	) {
+		return;
+	}
+	pi.registerFlag("peer-inbox", {
+		description: "Peer-chat inbox at startup: off (default), replies, or open",
+		type: "string",
+	});
 	let me: PeerEntry | null = null;
 	let server: Server | null = null;
 	let discoveryPath: string | null = null;
-	const roster = new Map<string, string>(); // peer label -> contextId
+	const roster = new Map<string, string>(); // peer sessionId -> contextId
 	let consecutivePeerTurns = 0;
 	// Grant economy, local per-pair ledger derived from observed traffic
 	// (only our side is built; no counterpart cooperation required).
 	const ledgers = new Map<string, PeerLedger>(); // peer sessionId -> ledger
 	const startedBefore = new Set<string>(); // peers we successfully started to
 	const knownStarters = new Set<string>(); // peers whose starts we accepted
+	// Scope: sessionId binding stops label spoofing and ledger splitting,
+	// it is not authentication. A same-uid process can read every
+	// discovery token and claim any sessionId (borrowing knownStarter
+	// status or injecting notices); defending that needs a different
+	// boundary (separate uids or out-of-band per-pair secrets).
 	const kicked = new Set<string>(); // peer sessionIds a human booted from this chat
 	let inboxMode: InboxMode = "replies";
-	let uiRef: { notify: (msg: string, lvl: string) => void } | null = null;
+	// In-session opt-in from /peer-inbox or /invite; beats the startup
+	// default when session_start re-fires (reload) on this instance.
+	let sessionOverride: InboxSetting | null = null;
+	let uiRef: ExtensionContext["ui"] | null = null;
+
+	// peer_send registers inactive; human opt-in gestures activate it.
+	const setPeerSendActive = (active: boolean): void => {
+		try {
+			const current = pi.getActiveTools();
+			if (current.includes("peer_send") === active) return;
+			pi.setActiveTools(
+				active
+					? [...current, "peer_send"]
+					: current.filter((name) => name !== "peer_send"),
+			);
+		} catch {
+			// Hosts without tool-registry access simply never activate it.
+		}
+	};
 
 	const ledgerFor = (peerSessionId: string): PeerLedger => {
 		let entry = ledgers.get(peerSessionId);
@@ -202,10 +287,10 @@ export default function (pi: ExtensionAPI) {
 
 	const contextFor = (peer: PeerEntry): string => {
 		if (!me) return pairContextId(peer.sessionId, peer.sessionId);
-		let ctxId = roster.get(peer.label);
+		let ctxId = roster.get(peer.sessionId);
 		if (!ctxId) {
 			ctxId = pairContextId(me.sessionId, peer.sessionId);
-			roster.set(peer.label, ctxId);
+			roster.set(peer.sessionId, ctxId);
 		}
 		return ctxId;
 	};
@@ -234,9 +319,20 @@ export default function (pi: ExtensionAPI) {
 			],
 			cardResolver: new DefaultAgentCardResolver({ fetchImpl: fetch }),
 		});
-		const client: Client = await factory.createFromUrl(
-			`http://127.0.0.1:${peer.port}`,
-		);
+		// createFromUrl fetches the agent card (idempotent GET): retry it
+		// once, since a pooled keep-alive socket to a recycled port can
+		// fail the first attempt. The SendMessage POST below is never
+		// retried, so a delivered message cannot duplicate.
+		const url = `http://127.0.0.1:${peer.port}`;
+		let client: Client;
+		try {
+			client = await factory.createFromUrl(url);
+		} catch {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 50);
+			});
+			client = await factory.createFromUrl(url);
+		}
 		const timeout = AbortSignal.timeout(SEND_TIMEOUT_MS);
 		const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 		const message: Message = {
@@ -274,7 +370,6 @@ export default function (pi: ExtensionAPI) {
 					acceptedOutputModes: ["text/plain"],
 					taskPushNotificationConfig: undefined,
 					historyLength: 0,
-					blocking: false,
 				},
 			},
 			{ signal: callSignal },
@@ -362,6 +457,7 @@ export default function (pi: ExtensionAPI) {
 		meta: PeerChatMeta,
 		contextId: string,
 	): void => {
+		setPeerSendActive(true);
 		const from = meta.fromLabel ?? "unknown peer";
 		const waking = consecutivePeerTurns < LOOP_CAP;
 		if (waking) consecutivePeerTurns++;
@@ -395,9 +491,8 @@ export default function (pi: ExtensionAPI) {
 		if (event.source === "interactive") consecutivePeerTurns = 0;
 	});
 
-	pi.on("session_start", async (_event, ctx) => {
-		uiRef = ctx.ui;
-		if (server) return; // reload re-fires session_start; already listening
+	const startListening = async (ctx: ExtensionContext): Promise<boolean> => {
+		if (server) return true; // already listening
 		const sessionId = ctx.sessionManager.getSessionId();
 		const label =
 			process.env.PEER_MVP_NAME?.trim() ||
@@ -409,7 +504,7 @@ export default function (pi: ExtensionAPI) {
 			port = await findFreePort();
 		} catch (err) {
 			ctx.ui.notify(`peer-chat: ${errorMessage(err)}`, "error");
-			return;
+			return false;
 		}
 
 		const executor: AgentExecutor = {
@@ -422,17 +517,66 @@ export default function (pi: ExtensionAPI) {
 					.slice(0, MAX_TEXT_CHARS);
 				const meta = (msg.metadata?.peerChat ?? {}) as PeerChatMeta;
 				const contextId = msg.contextId || requestContext.contextId;
-				const fromLabel = meta.fromLabel ?? "unknown peer";
-				if (meta.fromLabel && meta.fromSessionId) {
-					roster.set(fromLabel, contextId);
+				// Identity is the claimed sessionId; the display label comes
+				// from that session's discovery record, never from the
+				// sender's self-asserted fromLabel (fallback only when no
+				// live discovery entry resolves).
+				const senderId =
+					typeof meta.fromSessionId === "string" && meta.fromSessionId
+						? meta.fromSessionId
+						: undefined;
+				const senderEntry = senderId
+					? listPeers(me?.sessionId ?? "").find((p) => p.sessionId === senderId)
+					: undefined;
+				const fromLabel =
+					senderEntry?.label ?? meta.fromLabel ?? "unknown peer";
+				const identifiedMeta: PeerChatMeta = { ...meta, fromLabel };
+				if (senderId) {
+					roster.set(senderId, contextId);
 				}
 				// Receiver backstop: this ledger is authoritative over the
 				// sender's claimed start/reply. Owed grant present => this
 				// is a reply (spend it); otherwise it is a start, allowed
 				// only in open mode, by a known starter, or by /invite.
-				const senderId = meta.fromSessionId ?? fromLabel;
+				// No sessionId means no ledger identity to charge: refuse
+				// before notice handling so kicks cannot be evaded by
+				// omitting it.
+				if (!senderId) {
+					uiRef?.notify(
+						`peer-chat: dropped a message with no peer session identity (claimed "${fromLabel}")`,
+						"warning",
+					);
+					eventBus.publish(
+						AgentEvent.message({
+							messageId: randomUUID(),
+							contextId,
+							taskId: "",
+							role: Role.ROLE_AGENT,
+							parts: [
+								{
+									content: {
+										$case: "text",
+										value: `refused (unidentified): peer messages must carry the sender session id`,
+									},
+									metadata: {},
+									filename: "",
+									mediaType: "text/plain",
+								},
+							],
+							metadata: {
+								peerChat: {
+									refused: "unidentified",
+									fromLabel: me?.label ?? label,
+								},
+							},
+							extensions: [],
+							referenceTaskIds: msg.taskId ? [msg.taskId] : [],
+						}),
+					);
+					return;
+				}
 				if (meta.notice) {
-					deliverInbound(text, meta, contextId);
+					deliverInbound(text, identifiedMeta, contextId);
 					eventBus.publish(
 						AgentEvent.message({
 							messageId: randomUUID(),
@@ -507,7 +651,7 @@ export default function (pi: ExtensionAPI) {
 					);
 					return;
 				}
-				deliverInbound(text, meta, contextId);
+				deliverInbound(text, identifiedMeta, contextId);
 				eventBus.publish(
 					AgentEvent.message({
 						messageId: randomUUID(),
@@ -594,7 +738,7 @@ export default function (pi: ExtensionAPI) {
 				`peer-chat: failed to listen on 127.0.0.1:${port}: ${errorMessage(err)}`,
 				"error",
 			);
-			return;
+			return false;
 		}
 
 		me = {
@@ -608,16 +752,15 @@ export default function (pi: ExtensionAPI) {
 			inbox: inboxMode,
 		};
 		discoveryPath = path.join(DISCOVERY_DIR, `${sessionId}.json`);
-		mkdirSync(DISCOVERY_DIR, { recursive: true });
-		writeFileSync(discoveryPath, JSON.stringify(me), { mode: 0o600 });
-		chmodSync(discoveryPath, 0o600); // reload over a stale file keeps old mode otherwise
+		writeDiscoveryFile(discoveryPath, me);
 		ctx.ui.notify(
 			`peer-chat: listening as "${label}" on 127.0.0.1:${port}`,
 			"info",
 		);
-	});
+		return true;
+	};
 
-	pi.on("session_shutdown", async () => {
+	const stopListening = async (): Promise<void> => {
 		if (discoveryPath) rmSync(discoveryPath, { force: true });
 		discoveryPath = null;
 		me = null;
@@ -626,11 +769,76 @@ export default function (pi: ExtensionAPI) {
 		if (current) {
 			await new Promise<void>((resolve) => current.close(() => resolve()));
 		}
+		setPeerSendActive(false);
+	};
+
+	// Startup default only: CLI flag beats project config; the
+	// /peer-inbox and /invite commands override it for the session and
+	// never write back. Unset everywhere means off (inert).
+	const resolveInboxSetting = (ctx: ExtensionContext): InboxSetting => {
+		const flag = pi.getFlag("peer-inbox");
+		if (flag === "off" || flag === "replies" || flag === "open") return flag;
+		if (typeof flag === "string" && flag !== "") {
+			uiRef?.notify(
+				`peer-chat: ignoring invalid --peer-inbox "${flag}"; treating as off.`,
+				"warning",
+			);
+			return "off";
+		}
+		if (ctx.isProjectTrusted?.()) {
+			try {
+				const raw: unknown = JSON.parse(
+					readFileSync(
+						path.join(ctx.cwd, CONFIG_DIR_NAME, "peer-chat.json"),
+						"utf8",
+					),
+				);
+				if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+					const value = new Map(Object.entries(raw)).get("peerInbox");
+					if (value === "off" || value === "replies" || value === "open") {
+						return value;
+					}
+				}
+			} catch {
+				// Absent or malformed config falls through to off.
+			}
+		}
+		return "off";
+	};
+
+	pi.on("session_start", async (_event, ctx) => {
+		uiRef = ctx.ui;
+		const setting = sessionOverride ?? resolveInboxSetting(ctx);
+		if (setting === "off") {
+			if (server) await stopListening();
+			return;
+		}
+		inboxMode = setting;
+		if (server) {
+			// Re-fire while listening: keep the discovery record in
+			// sync with the mode the executor enforces.
+			if (me && me.inbox !== inboxMode) {
+				me = { ...me, inbox: inboxMode };
+				if (discoveryPath) writeDiscoveryFile(discoveryPath, me);
+			}
+			return;
+		}
+		if (await startListening(ctx)) {
+			// A prior command opt-in survives a same-instance
+			// session_start re-fire with its tool. (A /reload that
+			// builds a fresh extension instance resets to config.)
+			if (sessionOverride !== null) setPeerSendActive(true);
+		}
+	});
+
+	pi.on("session_shutdown", async () => {
+		await stopListening();
 	});
 
 	pi.registerTool({
 		name: "peer_send",
 		label: "Peer Send",
+		defaultActive: false,
 		description:
 			"Send a message to another live pi session that loaded the peer-chat experiment. If you hold a reply grant for them this send is a reply and spends it; otherwise it is a new start, which the peer's inbox may refuse (replies-only peers refuse starts from sessions they do not know; a human opens those with /invite). The peer sees the message in its own conversation. Use /peers labels. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
 		parameters: Type.Object({
@@ -699,7 +907,7 @@ export default function (pi: ExtensionAPI) {
 			const peers = listPeers(me?.sessionId ?? "");
 			if (!me) {
 				ctx.ui.notify(
-					"peer-chat: this session is not listening yet.",
+					"peer-chat: not listening; /peer-inbox replies|open or /invite enables it.",
 					"warning",
 				);
 				return;
@@ -725,27 +933,52 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerCommand("peer-inbox", {
 		description:
-			"Show or set who may start a peer conversation with you: /peer-inbox [open|replies] (default replies)",
+			"Show or set who may start a peer conversation with you: /peer-inbox [open|replies|off] (startup default off; setting a mode enables listening)",
 		handler: async (args, ctx) => {
 			const arg = args.trim();
+			if (arg === "off") {
+				sessionOverride = "off";
+				await stopListening();
+				ctx.ui.notify(
+					"peer-chat: inbox off; not listening. /peer-inbox replies|open or /invite re-enables.",
+					"info",
+				);
+				return;
+			}
 			if (arg === "open" || arg === "replies") {
+				const previousMode = inboxMode;
 				inboxMode = arg;
-				if (me) {
+				if (!server) {
+					if (!(await startListening(ctx))) {
+						inboxMode = previousMode;
+						return;
+					}
+					sessionOverride = arg;
+				} else if (me) {
+					sessionOverride = arg;
 					me = { ...me, inbox: inboxMode };
 					if (discoveryPath) {
-						writeFileSync(discoveryPath, JSON.stringify(me), {
-							mode: 0o600,
-						});
-						chmodSync(discoveryPath, 0o600);
+						writeDiscoveryFile(discoveryPath, me);
 					}
 				}
-				ctx.ui.notify(`peer-chat: inbox mode is now "${inboxMode}".`, "info");
+				setPeerSendActive(true);
+				ctx.ui.notify(
+					`peer-chat: inbox mode is now "${inboxMode}"; listening as "${me?.label}".`,
+					"info",
+				);
 				return;
 			}
 			if (arg) {
 				ctx.ui.notify(
-					`peer-chat: usage /peer-inbox [open|replies]; current mode "${inboxMode}".`,
+					`peer-chat: usage /peer-inbox [open|replies|off]; current mode "${inboxMode}".`,
 					"warning",
+				);
+				return;
+			}
+			if (!server) {
+				ctx.ui.notify(
+					"peer-chat: not listening (startup default off). /peer-inbox replies|open enables listening; /invite does too.",
+					"info",
 				);
 				return;
 			}
@@ -756,13 +989,53 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	// One peer needs no list to pick from; several get a select dialog.
+	const pickPeer = async (
+		ctx: ExtensionContext,
+		title: string,
+		peers: Array<PeerEntry>,
+	): Promise<PeerEntry | undefined> => {
+		if (peers.length <= 1) {
+			return peers[0];
+		}
+		const chosen = await ctx.ui.select(
+			title,
+			peers.map((p) => p.label),
+		);
+		return chosen ? peers.find((p) => p.label === chosen) : undefined;
+	};
+
 	pi.registerCommand("kick", {
 		description:
-			"Boot a peer out of this chat: /kick <label>. Cuts both directions until a human re-invites them.",
+			"Boot a peer out of this chat: /kick (picker) or /kick <label>. Cuts both directions until a human re-invites them.",
 		handler: async (args, ctx) => {
 			const label = args.trim();
 			const peers = listPeers(me?.sessionId ?? "");
-			const peer = label ? peers.find((p) => p.label === label) : undefined;
+			let peer = label ? peers.find((p) => p.label === label) : undefined;
+			if (!label) {
+				if (!me || !ctx.hasUI) {
+					ctx.ui.notify(
+						"peer-chat: usage /kick <label> (see /peers)",
+						"warning",
+					);
+					return;
+				}
+				if (peers.length === 0) {
+					ctx.ui.notify("peer-chat: no live peer sessions to kick.", "warning");
+					return;
+				}
+				peer = await pickPeer(ctx, "Kick a peer session", peers);
+				if (!peer) {
+					return;
+				}
+				const confirmed = await ctx.ui.confirm(
+					`Kick "${peer.label}"?`,
+					"This cuts the chat in both directions until you /invite them again.",
+				);
+				if (!confirmed) {
+					return;
+				}
+			}
 			if (!peer) {
 				const labels = peers.map((p) => p.label).join(", ") || "(none)";
 				ctx.ui.notify(
@@ -775,7 +1048,7 @@ export default function (pi: ExtensionAPI) {
 			ledgers.delete(peer.sessionId);
 			startedBefore.delete(peer.sessionId);
 			knownStarters.delete(peer.sessionId);
-			roster.delete(peer.label);
+			roster.delete(peer.sessionId);
 			if (me) {
 				try {
 					await sendToPeer(
@@ -820,13 +1093,10 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Invite a peer session into chat: /invite (picker) or /invite <label> [message...]",
 		handler: async (args, ctx) => {
-			if (!me) {
-				ctx.ui.notify(
-					"peer-chat: this session is not listening yet.",
-					"warning",
-				);
-				return;
-			}
+			if (!server && !(await startListening(ctx))) return;
+			if (!me) return;
+			sessionOverride = inboxMode;
+			setPeerSendActive(true);
 			const trimmed = args.trim();
 			if (!trimmed) {
 				if (!ctx.hasUI) {
@@ -844,20 +1114,13 @@ export default function (pi: ExtensionAPI) {
 					);
 					return;
 				}
-				let peer = peers[0];
-				if (peers.length > 1) {
-					const chosen = await ctx.ui.select(
-						"Invite a peer session",
-						peers.map((p) => p.label),
-					);
-					if (!chosen) return;
-					const found = peers.find((p) => p.label === chosen);
-					if (!found) return;
-					peer = found;
+				const peer = await pickPeer(ctx, "Invite a peer session", peers);
+				if (!peer) {
+					return;
 				}
-				if (!peer) return;
 				const message = await ctx.ui.input(
-					"Invite message (blank for a default greeting)",
+					`Invite message to "${peer.label}"`,
+					"Blank for a default greeting",
 				);
 				if (message === undefined) return;
 				try {

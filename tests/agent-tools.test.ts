@@ -1,7 +1,7 @@
-// delegate_agent tool tests: the registered tool with an injected
+// talk_to_agent tool tests: the registered tool with an injected
 // fake ensure (records name/context/signal, programmable failures),
-// plus delegateViaA2a client tests against a real @a2a-js/sdk stub
-// server (createSubagentApp with a stub AgentExecutor). No real
+// plus delegateViaLocalWire client tests against a real local-wire
+// stub server (createLocalApp with a stub job service). No real
 // launcher, no zellij, no model. Launcher lifecycle itself is covered
 // by tests/agent-launcher.test.ts.
 //
@@ -21,28 +21,21 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import {
-	Role,
-	TaskState,
-	toJsonObject,
-} from "../pi/extensions/subagents/client.ts";
+import { toJsonObject } from "../pi/extensions/subagents/client.ts";
 import type {
+	AttachmentRef,
+	JobSnapshot,
+	JsonValue,
 	JsonObject,
-	Message,
-	Part,
 } from "../pi/extensions/subagents/client.ts";
 import { LauncherError } from "../pi/extensions/subagents/launcher.ts";
 import type { LaunchInfo } from "../pi/extensions/subagents/launcher.ts";
 import {
-	AgentEvent,
-	createSubagentApp,
-	listenSubagentServer,
+	createLocalApp,
+	listenLocalServer,
 } from "../pi/extensions/subagents/server.ts";
-import type {
-	AgentExecutor,
-	ExecutionEventBus,
-	RequestContext,
-} from "../pi/extensions/subagents/server.ts";
+import type { JobGateway } from "../pi/extensions/subagents/job-service.ts";
+import type { SubmitResult } from "../pi/extensions/subagents/job-service.ts";
 
 const TOKEN = "sekret-token-xyz";
 
@@ -54,296 +47,151 @@ type StubMode =
 	| "timeout"
 	| "empty"
 	| "cancelled"
-	| "ask"
-	| "askbare";
+	| "question";
 
-function textPart(value: string): Part {
-	return {
-		content: { $case: "text", value },
-		metadata: {},
-		filename: "",
-		mediaType: "text/plain",
-	};
+interface StubJob {
+	snapshot: JobSnapshot;
+	mode: StubMode;
 }
 
-function dataPart(value: JsonObject): Part {
-	return {
-		content: { $case: "data", value },
-		metadata: {},
-		filename: "",
-		mediaType: "application/json",
-	};
-}
-
-function agentMessage(
-	taskId: string,
-	contextId: string,
-	parts: Array<Part>,
-): Message {
-	return {
-		messageId: crypto.randomUUID(),
-		contextId,
-		taskId,
-		role: Role.ROLE_AGENT,
-		parts,
-		metadata: {},
-		extensions: [],
-		referenceTaskIds: [],
-	};
-}
-
-class StubExecutor implements AgentExecutor {
+class StubJobs implements JobGateway {
 	mode: StubMode = "ok";
-	lastParts: Array<Part> = [];
+	lastAttachments: Array<AttachmentRef> = [];
 	started: Array<{ id: string; text: string; contextId: string }> = [];
 	cancelSeen: Array<string> = [];
 	terminalPublished: Array<string> = [];
-	asked: Set<string> = new Set();
-	private hangResolvers = new Map<string, () => void>();
+	private readonly jobs = new Map<string, StubJob>();
 
-	private publishCompleted(
-		bus: ExecutionEventBus,
-		taskId: string,
-		contextId: string,
-	) {
-		this.terminalPublished.push(taskId);
-		bus.publish(
-			AgentEvent.artifactUpdate({
-				taskId,
-				contextId,
-				artifact: {
-					artifactId: "reply",
-					name: "reply",
-					description: "",
-					parts: [textPart("stub reply")],
-					metadata: {},
-					extensions: [],
-				},
-				append: false,
-				lastChunk: true,
-				metadata: {},
-			}),
-		);
-		bus.publish(
-			AgentEvent.statusUpdate({
-				taskId,
-				contextId,
-				status: {
-					state: TaskState.TASK_STATE_COMPLETED,
-					message: undefined,
-					timestamp: new Date().toISOString(),
-				},
-				metadata: {},
-			}),
-		);
+	private finish(job: StubJob, patch: Partial<JobSnapshot>): JobSnapshot {
+		if (job.snapshot.state !== "working") {
+			return job.snapshot;
+		}
+		job.snapshot = { ...job.snapshot, ...patch };
+		this.terminalPublished.push(job.snapshot.jobId);
+		return job.snapshot;
 	}
 
-	/** Release a "slow" task so it completes normally (no cancel involved). */
-	releaseSlow(taskId: string) {
-		this.hangResolvers.get(taskId)?.();
-	}
-
-	private publishFailure(
-		bus: ExecutionEventBus,
-		taskId: string,
-		contextId: string,
-		state: TaskState,
-		detail: string,
-		data: JsonObject,
-	) {
-		this.terminalPublished.push(taskId);
-		bus.publish(
-			AgentEvent.statusUpdate({
-				taskId,
-				contextId,
-				status: {
-					state,
-					message: agentMessage(taskId, contextId, [
-						textPart(detail),
-						dataPart(data),
-					]),
-					timestamp: new Date().toISOString(),
-				},
-				metadata: {},
-			}),
-		);
-	}
-
-	async execute(
-		requestContext: RequestContext,
-		eventBus: ExecutionEventBus,
-	): Promise<void> {
-		const { taskId, contextId } = requestContext;
-		const text = requestContext.userMessage.parts
-			.filter((p) => p.content?.$case === "text")
-			.map((p) => (p.content?.$case === "text" ? p.content.value : ""))
-			.join("\n");
-		this.started.push({ id: taskId, text, contextId });
-		this.lastParts = requestContext.userMessage.parts;
-		eventBus.publish(
-			AgentEvent.task({
-				id: taskId,
-				contextId,
-				status: {
-					state: TaskState.TASK_STATE_WORKING,
-					message: undefined,
-					timestamp: new Date().toISOString(),
-				},
-				artifacts: [],
-				history: [],
-				metadata: {},
-			}),
-		);
-		switch (this.mode) {
-			case "hang":
-				await new Promise<void>((r) => {
-					this.hangResolvers.set(taskId, r);
-				});
-				this.publishFailure(
-					eventBus,
-					taskId,
-					contextId,
-					TaskState.TASK_STATE_CANCELED,
-					"cancelled",
-					{
-						errorKind: "cancelled",
-					},
-				);
-				return;
-			case "slow":
-				await new Promise<void>((r) => {
-					this.hangResolvers.set(taskId, r);
-				});
-				this.publishCompleted(eventBus, taskId, contextId);
-				return;
-			case "budget":
-				this.publishFailure(
-					eventBus,
-					taskId,
-					contextId,
-					TaskState.TASK_STATE_FAILED,
-					"turn budget exceeded (aborted after 41 turns)",
-					{
-						errorKind: "budget_exceeded",
-						turns: 41,
-					},
-				);
-				return;
-			case "timeout":
-				this.publishFailure(
-					eventBus,
-					taskId,
-					contextId,
-					TaskState.TASK_STATE_FAILED,
-					"timed out waiting for agent (stage: run)",
-					{
-						errorKind: "timeout",
-						stage: "run",
-					},
-				);
-				return;
-			case "empty":
-				this.publishFailure(
-					eventBus,
-					taskId,
-					contextId,
-					TaskState.TASK_STATE_FAILED,
-					"agent produced no reply (aborted or errored)",
-					{
-						errorKind: "empty_reply",
-					},
-				);
-				return;
-			case "cancelled":
-				this.publishFailure(
-					eventBus,
-					taskId,
-					contextId,
-					TaskState.TASK_STATE_CANCELED,
-					"cancelled",
-					{
-						errorKind: "cancelled",
-					},
-				);
-				return;
-			case "askbare":
-				eventBus.publish(
-					AgentEvent.statusUpdate({
-						taskId,
-						contextId,
-						status: {
-							state: TaskState.TASK_STATE_INPUT_REQUIRED,
-							message: agentMessage(taskId, contextId, [
-								dataPart({ other: 1 }),
-							]),
-							timestamp: new Date().toISOString(),
-						},
-						metadata: {},
-					}),
-				);
-				return;
-			case "ask":
-				if (!this.asked.has(taskId)) {
-					this.asked.add(taskId);
-					eventBus.publish(
-						AgentEvent.statusUpdate({
-							taskId,
-							contextId,
-							status: {
-								state: TaskState.TASK_STATE_INPUT_REQUIRED,
-								message: agentMessage(taskId, contextId, [
-									textPart("Which color should I use?"),
-									dataPart({ kind: "input_required" }),
-								]),
-								timestamp: new Date().toISOString(),
-							},
-							metadata: {},
-						}),
-					);
-					return;
-				}
-			// Resumed task: fall through to the completed default.
-			// fallthrough
-			default:
-				this.terminalPublished.push(taskId);
-				eventBus.publish(
-					AgentEvent.artifactUpdate({
-						taskId,
-						contextId,
-						artifact: {
-							artifactId: "reply",
-							name: "reply",
-							description: "",
-							parts: [textPart("stub reply")],
-							metadata: {},
-							extensions: [],
-						},
-						append: false,
-						lastChunk: true,
-						metadata: {},
-					}),
-				);
-				eventBus.publish(
-					AgentEvent.statusUpdate({
-						taskId,
-						contextId,
-						status: {
-							state: TaskState.TASK_STATE_COMPLETED,
-							message: undefined,
-							timestamp: new Date().toISOString(),
-						},
-						metadata: {},
-					}),
-				);
+	/** Release a slow/hanging job: slow completes, hang resolves cancelled. */
+	releaseSlow(jobId: string) {
+		const job = this.jobs.get(jobId);
+		if (!job || job.snapshot.state !== "working") {
+			return;
+		}
+		if (job.mode === "slow") {
+			this.finish(job, { state: "completed", reply: "stub reply" });
+		} else {
+			this.finish(job, {
+				state: "cancelled",
+				errorKind: "cancelled",
+				detail: "cancelled",
+			});
 		}
 	}
 
-	async cancelTask(
-		taskId: string,
-		_eventBus: ExecutionEventBus,
-	): Promise<void> {
-		this.cancelSeen.push(taskId);
-		this.hangResolvers.get(taskId)?.();
+	async submit(value: JsonValue | undefined): Promise<SubmitResult> {
+		const body = toJsonObject(value) ?? {};
+		const jobId = typeof body.jobId === "string" ? body.jobId : "stub-job";
+		const contextId =
+			typeof body.contextId === "string" ? body.contextId : "ctx-1";
+		const text = typeof body.text === "string" ? body.text : "";
+		const attachments = Array.isArray(body.attachments)
+			? body.attachments.flatMap((item) => {
+					const rec = toJsonObject(item);
+					return rec &&
+						typeof rec.url === "string" &&
+						typeof rec.filename === "string" &&
+						typeof rec.mediaType === "string"
+						? [
+								{
+									url: rec.url,
+									filename: rec.filename,
+									mediaType: rec.mediaType,
+								},
+							]
+						: [];
+				})
+			: [];
+		this.lastAttachments = attachments;
+		const existing = this.jobs.get(jobId);
+		if (existing) {
+			return { snapshot: { ...existing.snapshot } };
+		}
+		this.started.push({ id: jobId, text, contextId });
+		const job: StubJob = {
+			snapshot: { jobId, contextId, state: "working" },
+			mode: this.mode,
+		};
+		this.jobs.set(jobId, job);
+		const finishSoon = (patch: Partial<JobSnapshot>) => {
+			setTimeout(() => {
+				this.finish(job, patch);
+			}, 0);
+		};
+		switch (job.mode) {
+			case "ok":
+				finishSoon({ state: "completed", reply: "stub reply" });
+				break;
+			case "question":
+				finishSoon({
+					state: "completed",
+					reply: "Which color should I use?",
+				});
+				break;
+			case "budget":
+				finishSoon({
+					state: "failed",
+					errorKind: "budget_exceeded",
+					detail: "turn budget exceeded (aborted after 41 turns)",
+					turns: 41,
+				});
+				break;
+			case "timeout":
+				finishSoon({
+					state: "failed",
+					errorKind: "timeout",
+					detail: "timed out waiting for agent (stage: run)",
+				});
+				break;
+			case "empty":
+				finishSoon({
+					state: "failed",
+					errorKind: "empty_reply",
+					detail: "agent produced no reply (aborted or errored)",
+				});
+				break;
+			case "cancelled":
+				finishSoon({
+					state: "cancelled",
+					errorKind: "cancelled",
+					detail: "cancelled",
+				});
+				break;
+			case "hang":
+			case "slow":
+				break;
+		}
+		return { snapshot: { ...job.snapshot } };
+	}
+
+	snapshot(jobId: string): JobSnapshot | undefined {
+		const job = this.jobs.get(jobId);
+		return job ? { ...job.snapshot } : undefined;
+	}
+
+	async cancel(jobId: string): Promise<JobSnapshot | undefined> {
+		this.cancelSeen.push(jobId);
+		const job = this.jobs.get(jobId);
+		if (!job) {
+			return undefined;
+		}
+		if (job.snapshot.state === "working") {
+			this.finish(job, {
+				state: "cancelled",
+				errorKind: "cancelled",
+				detail: "cancelled",
+			});
+		}
+		return { ...job.snapshot };
 	}
 }
 
@@ -364,15 +212,14 @@ async function freePort(): Promise<number> {
 }
 
 const stubPort = await freePort();
-const stubExecutor = new StubExecutor();
-const stubApp = createSubagentApp({
+const stubJobs = new StubJobs();
+const stubApp = createLocalApp({
 	name: "tester",
-	description: "stub subagent",
-	port: stubPort,
+	instanceId: "stub-instance",
 	authToken: TOKEN,
-	executor: stubExecutor,
+	jobs: stubJobs,
 });
-const server = await listenSubagentServer(stubApp, stubPort);
+const server = await listenLocalServer(stubApp, stubPort);
 const endpoint = `http://127.0.0.1:${stubPort}`;
 
 function infoFor(overrides: Partial<LaunchInfo> = {}): LaunchInfo {
@@ -413,11 +260,10 @@ function resetEnsure() {
 
 delete process.env.AGENT_DEPTH;
 const mod = await import("../pi/extensions/subagents/agent-tools.ts");
-const { delegateViaA2a, attachmentRefs, resolveRegisteredInstance } = mod;
+const { delegateViaLocalWire, attachmentRefs, resolveRegisteredInstance } = mod;
 interface ToolDetails {
 	status?: string;
 	reply?: string;
-	question?: string;
 	taskId?: string;
 	error?: { kind: string; message: string; retryable: boolean };
 	contextId?: string;
@@ -501,14 +347,11 @@ function parseResultObject(text: string): JsonObject {
 	return parsed;
 }
 const tools: Array<ToolDef> = [];
-// Injected stop_agent instance resolution (checkpoint 3): defaults to
-// the stub server; tests override for missing/unreachable instances.
 let stopResolveBehavior: (
 	name: string,
 	contextId: string,
 ) => { endpoint: string; token: string } = () => ({ endpoint, token: TOKEN });
 
-// Recorded pi.sendMessage injections (checkpoint 2 watcher delivery).
 interface SentMessage {
 	message: {
 		customType?: string;
@@ -670,162 +513,128 @@ after(async () => {
 });
 
 /**
- * Minimal raw JSON-RPC fake A2A server: the SDK stub executor cannot
- * express per-method failures (cancel errors, stream errors, a hanging
- * card fetch), which the reviewer-finding regression tests need. Wire
- * shapes mirror the v1.0 JSONRPC transport (result oneof wrappers,
- * TASK_STATE_* enum names, {text} parts).
+ * Minimal raw local-wire fake server: the stub job service cannot
+ * express per-route failures (cancel errors, snapshot poll errors, a
+ * hanging submit), which the watcher/stop regression tests need.
  */
-interface FakeA2aState {
+interface FakeLocalState {
 	taskState: string;
 	cancelMode: "ok" | "error";
-	streamMode: "error" | "end" | "hang";
-	hangCard: boolean;
+	getMode: "ok" | "error";
+	hangSubmit: boolean;
+	destroySubmit: boolean;
+	hangCancel: boolean;
 	reply: string;
-	subscribeAttempts: number;
+	getAttempts: number;
 }
 
-async function startFakeA2aServer(): Promise<{
+async function startFakeLocalServer(): Promise<{
 	endpoint: string;
-	state: FakeA2aState;
+	state: FakeLocalState;
 	close: () => Promise<void>;
 }> {
-	const state: FakeA2aState = {
-		taskState: "TASK_STATE_WORKING",
+	const state: FakeLocalState = {
+		taskState: "working",
 		cancelMode: "ok",
-		streamMode: "error",
-		hangCard: false,
+		getMode: "ok",
+		hangSubmit: false,
+		destroySubmit: false,
+		hangCancel: false,
 		reply: "fake reply",
-		subscribeAttempts: 0,
+		getAttempts: 0,
 	};
-	let port = 0;
-	const taskObj = (id: string, contextId: string) => ({
-		id,
+	const contextsByJob = new Map<string, string>();
+	const snapshotFor = (jobId: string, contextId: string) => ({
+		jobId,
 		contextId,
-		status: { state: state.taskState, timestamp: new Date().toISOString() },
-		artifacts:
-			state.taskState === "TASK_STATE_COMPLETED"
-				? [
-						{
-							artifactId: "reply",
-							name: "reply",
-							parts: [{ text: state.reply }],
-						},
-					]
-				: [],
-		history: [],
-		metadata: {},
+		state: state.taskState,
+		...(state.taskState === "completed" ? { reply: state.reply } : null),
+		...(state.taskState === "cancelled"
+			? { errorKind: "cancelled", detail: "cancelled" }
+			: null),
 	});
 	const server = createHttpServer((req, res) => {
 		const url = req.url ?? "";
-		if (req.method === "GET" && url.includes("/.well-known/")) {
-			if (state.hangCard) {
-				return; // never respond: a wedged card fetch
+		const json = (status: number, body: unknown) => {
+			res.writeHead(status, { "content-type": "application/json" });
+			res.end(JSON.stringify(body));
+		};
+		if (req.method === "GET" && url === "/health") {
+			if (state.hangSubmit) {
+				return;
 			}
-			res.writeHead(200, { "content-type": "application/json" });
-			res.end(
-				JSON.stringify({
-					name: "fake",
-					description: "fake subagent",
-					supportedInterfaces: [
-						{
-							url: `http://127.0.0.1:${port}/`,
-							protocolBinding: "JSONRPC",
-							protocolVersion: "1.0",
-							tenant: "",
-						},
-					],
-					version: "1.0.0",
-					capabilities: {
-						streaming: true,
-						pushNotifications: false,
-						extensions: [],
-					},
-					securitySchemes: {},
-					securityRequirements: [],
-					defaultInputModes: ["text/plain"],
-					defaultOutputModes: ["text/plain"],
-					skills: [],
-					signatures: [],
-				}),
-			);
-			return;
-		}
-		if (req.method !== "POST") {
-			res.writeHead(404);
-			res.end();
+			json(200, {
+				name: "tester",
+				protocol: "local-wire/1",
+				instanceId: "fake-instance",
+			});
 			return;
 		}
 		const chunks: Array<Buffer> = [];
 		req.on("data", (chunk: Buffer) => chunks.push(chunk));
 		req.on("end", () => {
-			const rpc = toJsonObject(
-				JSON.parse(Buffer.concat(chunks).toString("utf8")),
-			);
-			const method = typeof rpc?.method === "string" ? rpc.method : "";
-			const params = toJsonObject(rpc?.params) ?? {};
-			const id = rpc?.id ?? null;
-			const reply = (result: unknown) => {
-				res.writeHead(200, { "content-type": "application/json" });
-				res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
-			};
-			const replyError = (message: string) => {
-				res.writeHead(200, { "content-type": "application/json" });
-				res.end(
-					JSON.stringify({
-						jsonrpc: "2.0",
-						id,
-						error: { code: -32_000, message },
-					}),
-				);
-			};
-			const paramId =
-				typeof params.id === "string"
-					? params.id
-					: typeof params.name === "string"
-						? params.name.replace("tasks/", "")
-						: "fake-task-1";
-			const message = toJsonObject(params.message);
-			const contextId =
-				typeof message?.contextId === "string" && message.contextId
-					? message.contextId
-					: "ctx-fake";
-			// v1.0 wire names are PascalCase; accept legacy slash names too.
-			switch (method) {
-				case "SendMessage":
-				case "message/send":
-					reply({ task: taskObj("fake-task-1", contextId) });
-					break;
-				case "GetTask":
-				case "tasks/get":
-					// GetTask/CancelTask results are the bare Task, unlike
-					// SendMessage's {task} oneof wrapper (probed).
-					reply(taskObj(paramId, "ctx-fake"));
-					break;
-				case "CancelTask":
-				case "tasks/cancel":
-					if (state.cancelMode === "error") {
-						replyError("cancel unavailable");
-					} else {
-						state.taskState = "TASK_STATE_CANCELED";
-						reply(taskObj(paramId, "ctx-fake"));
-					}
-					break;
-				case "ResubscribeTask":
-				case "SubscribeToTask":
-				case "tasks/resubscribe":
-					state.subscribeAttempts++;
-					if (state.streamMode === "error") {
-						replyError("stream unavailable");
-					} else if (state.streamMode === "end") {
-						res.writeHead(200, { "content-type": "text/event-stream" });
-						res.end();
-					}
-					// "hang": stream opens and never emits or ends.
-					break;
-				default:
-					replyError(`unknown method ${method}`);
+			let body: JsonObject = {};
+			try {
+				body =
+					toJsonObject(JSON.parse(Buffer.concat(chunks).toString("utf8"))) ??
+					{};
+			} catch {
+				// keep the empty body
 			}
+			const jobId = typeof body.jobId === "string" ? body.jobId : "fake-task-1";
+			const pathJobId = url.match(/^\/jobs\/([^/]+)/)?.[1] ?? jobId;
+			const contextId =
+				typeof body.contextId === "string" ? body.contextId : "ctx-fake";
+			if (req.method === "POST" && url === "/jobs") {
+				if (state.destroySubmit) {
+					req.socket.destroy();
+					return;
+				}
+				if (state.hangSubmit) {
+					return;
+				}
+				contextsByJob.set(jobId, contextId);
+				json(202, snapshotFor(jobId, contextId));
+				return;
+			}
+			if (req.method === "GET" && url.startsWith("/jobs/")) {
+				state.getAttempts++;
+				if (state.getMode === "error") {
+					json(500, {
+						errorKind: "agent_error",
+						detail: "get unavailable",
+					});
+					return;
+				}
+				json(
+					200,
+					snapshotFor(pathJobId, contextsByJob.get(pathJobId) ?? "ctx-fake"),
+				);
+				return;
+			}
+			if (
+				req.method === "POST" &&
+				url.startsWith("/jobs/") &&
+				url.endsWith("/cancel")
+			) {
+				if (state.hangCancel) {
+					return;
+				}
+				if (state.cancelMode === "error") {
+					json(500, {
+						errorKind: "agent_error",
+						detail: "cancel unavailable",
+					});
+					return;
+				}
+				state.taskState = "cancelled";
+				json(
+					200,
+					snapshotFor(pathJobId, contextsByJob.get(pathJobId) ?? "ctx-fake"),
+				);
+				return;
+			}
+			json(404, { errorKind: "agent_error", detail: "not found" });
 		});
 	});
 	await new Promise<void>((resolve) => {
@@ -833,9 +642,9 @@ async function startFakeA2aServer(): Promise<{
 	});
 	const address = server.address();
 	if (address === null || typeof address === "string") {
-		throw new Error("fake A2A server has no port");
+		throw new Error("fake local server has no port");
 	}
-	port = address.port;
+	const port = address.port;
 	return {
 		endpoint: `http://127.0.0.1:${port}`,
 		state,
@@ -847,18 +656,18 @@ async function startFakeA2aServer(): Promise<{
 	};
 }
 
-describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
-	test("registers delegate_agent and stop_agent", () => {
+describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
+	test("registers talk_to_agent and stop_agent", () => {
 		assert.deepEqual(
 			tools.map((t) => t.name),
-			["delegate_agent", "stop_agent"],
+			["talk_to_agent", "stop_agent"],
 		);
 	});
 
 	test("round trip: ensure receives generated context; token sent on wire but never returned", async () => {
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 		resetEnsure();
-		const startedBefore = stubExecutor.started.length;
+		const startedBefore = stubJobs.started.length;
 		const res = await tool.execute("t1", { name: "tester", task: "ping" });
 		const out = parseResultObject(res.content[0].text);
 		assert.equal(out.reply, "stub reply");
@@ -867,9 +676,9 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		assert.equal(ensureCalls.length, 1);
 		assert.equal(ensureCalls[0].name, "tester");
 		assert.equal(ensureCalls[0].contextId, out.contextId);
-		assert.equal(stubExecutor.started.length, startedBefore + 1);
-		assert.equal(stubExecutor.started.at(-1)?.text, "ping");
-		assert.equal(stubExecutor.started.at(-1)?.contextId, out.contextId);
+		assert.equal(stubJobs.started.length, startedBefore + 1);
+		assert.equal(stubJobs.started.at(-1)?.text, "ping");
+		assert.equal(stubJobs.started.at(-1)?.contextId, out.contextId);
 		assert.ok(
 			!res.content[0].text.includes(TOKEN),
 			"token absent from result text",
@@ -881,7 +690,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 	});
 
 	test("explicit contextId is passed to ensure and on to the server", async () => {
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 		resetEnsure();
 		const res = await tool.execute("t2", {
 			name: "tester",
@@ -891,11 +700,11 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		const out = parseResultObject(res.content[0].text);
 		assert.equal(out.contextId, "ctx-fixed-1");
 		assert.equal(ensureCalls[0].contextId, "ctx-fixed-1");
-		assert.equal(stubExecutor.started.at(-1)?.contextId, "ctx-fixed-1");
+		assert.equal(stubJobs.started.at(-1)?.contextId, "ctx-fixed-1");
 	});
 
-	test("input_required reply carries question/contextId/taskId; answering resumes the same task", async () => {
-		stubExecutor.mode = "ask";
+	test("a question rides the reply as completed text; answering is a follow-up in the same context", async () => {
+		stubJobs.mode = "question";
 		resetEnsure();
 		const res = await tool.execute("t-ask", {
 			name: "tester",
@@ -903,26 +712,29 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 			contextId: "ctx-tool-ask",
 		});
 		const out = parseResultObject(res.content[0].text);
-		assert.equal(out.status, "input_required");
-		assert.equal(out.question, "Which color should I use?");
+		assert.equal(out.status, "completed");
+		assert.equal(out.reply, "Which color should I use?");
 		assert.equal(out.contextId, "ctx-tool-ask");
-		assert.equal(typeof out.taskId, "string");
-		assert.ok(!("error" in out), "input_required is a result, not an error");
+		assert.ok(!("error" in out), "a question reply is a result, not an error");
 		assert.ok(!JSON.stringify(res.details).includes(TOKEN));
+		stubJobs.mode = "ok";
 		const answered = await tool.execute("t-ans", {
 			name: "tester",
 			task: "blue",
 			contextId: String(out.contextId),
-			taskId: String(out.taskId),
 		});
 		const done = parseResultObject(answered.content[0].text);
 		assert.equal(done.status, "completed");
 		assert.equal(done.reply, "stub reply");
-		assert.equal(done.taskId, out.taskId);
+		assert.notEqual(
+			done.taskId,
+			out.taskId,
+			"the answer is a new job, not a resumed task",
+		);
 	});
 
 	test("permanent launcher failure returns launcher_error (not retryable) before any task starts", async () => {
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 		resetEnsure();
 		ensureBehavior = async () => {
 			throw new LauncherError(
@@ -931,14 +743,14 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 				true,
 			);
 		};
-		const startedBefore = stubExecutor.started.length;
+		const startedBefore = stubJobs.started.length;
 		const out = expectErrorKind(
 			await tool.execute("t3", { name: "tester", task: "x" }),
 			"launcher_error",
 			false,
 		);
 		assert.match(out.error.message, /invalid max_turns 0/);
-		assert.equal(stubExecutor.started.length, startedBefore);
+		assert.equal(stubJobs.started.length, startedBefore);
 	});
 
 	test("transient launcher failure returns launcher_error (retryable)", async () => {
@@ -971,21 +783,21 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 	});
 
 	test("launcher identity/endpoint mismatch returns launcher_error (not retryable) before any task starts", async () => {
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 		resetEnsure();
 		ensureBehavior = async () => infoFor({ name: "other-agent" });
-		const startedBefore = stubExecutor.started.length;
+		const startedBefore = stubJobs.started.length;
 		const out = expectErrorKind(
 			await tool.execute("t4", { name: "tester", task: "x" }),
 			"launcher_error",
 			false,
 		);
 		assert.match(out.error.message, /invalid endpoint/);
-		assert.equal(stubExecutor.started.length, startedBefore);
+		assert.equal(stubJobs.started.length, startedBefore);
 	});
 
 	test("abort during ensure returns aborted before any task starts", async () => {
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 		resetEnsure();
 		ensureBehavior = (call) =>
 			new Promise<LaunchInfo>((_resolve, reject) => {
@@ -995,13 +807,13 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 						reject(
 							new LauncherError(
 								"aborted",
-								"delegate_agent aborted (caller cancelled)",
+								"talk_to_agent aborted (caller cancelled)",
 							),
 						),
 					{ once: true },
 				);
 			});
-		const startedBefore = stubExecutor.started.length;
+		const startedBefore = stubJobs.started.length;
 		const controller = new AbortController();
 		const pending = tool.execute(
 			"t5",
@@ -1011,13 +823,13 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 		await waitFor(() => ensureCalls.length === 1);
 		controller.abort();
 		expectErrorKind(await pending, "aborted", false);
-		assert.equal(stubExecutor.started.length, startedBefore);
+		assert.equal(stubJobs.started.length, startedBefore);
 	});
 
 	test("already-aborted signal returns aborted before any task starts", async () => {
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 		resetEnsure();
-		const startedBefore = stubExecutor.started.length;
+		const startedBefore = stubJobs.started.length;
 		const controller = new AbortController();
 		controller.abort();
 		expectErrorKind(
@@ -1029,7 +841,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 			"aborted",
 			false,
 		);
-		assert.equal(stubExecutor.started.length, startedBefore);
+		assert.equal(stubJobs.started.length, startedBefore);
 	});
 
 	test("depth cap: AGENT_DEPTH=1 registers no tools", async () => {
@@ -1069,7 +881,7 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 				{ registerTool: (t: ToolDef) => captured.push(t) },
 				{ ensureSubagent: fakeEnsure },
 			);
-			assert.equal(captured.length, 2); // delegate_agent + stop_agent
+			assert.equal(captured.length, 2); // talk_to_agent + stop_agent
 			const desc = captured[0].description;
 			assert.ok(desc.includes("- quoted: Quoted desc"), desc);
 			assert.ok(desc.includes("- folded: folded one two lines"), desc);
@@ -1085,15 +897,15 @@ describe("delegate_agent tool (injected ensure + SDK stub server)", () => {
 	});
 });
 
-describe("delegateViaA2a client (SDK stub server)", () => {
+describe("delegateViaLocalWire client (SDK stub server)", () => {
 	test("attachments travel as file:// url parts, never bytes", async () => {
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 		const dir = mkdtempSync(path.join(tmpdir(), "attach-client-"));
 		try {
 			const file = path.join(dir, "ctx.patch");
 			writeFileSync(file, "secret diff body");
 			const refs = attachmentRefs([file]);
-			const out = await delegateViaA2a(
+			const out = await delegateViaLocalWire(
 				infoFor(),
 				"review",
 				"ctx-1",
@@ -1102,17 +914,14 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			);
 			assert.ok(out.status === "completed");
 			assert.equal(out.reply, "stub reply");
-			const urlPart = stubExecutor.lastParts.find(
-				(p) => p.content?.$case === "url",
+			const urlPart = stubJobs.lastAttachments.find((a) =>
+				a.url.startsWith("file://"),
 			);
-			assert.ok(urlPart, "a url part reached the executor");
-			assert.equal(
-				urlPart.content?.$case === "url" ? urlPart.content.value : "",
-				refs[0].url,
-			);
+			assert.ok(urlPart, "a file:// attachment ref reached the receiver");
+			assert.equal(urlPart.url, refs[0].url);
 			assert.equal(urlPart.filename, "ctx.patch");
 			assert.ok(
-				!JSON.stringify(stubExecutor.lastParts).includes("secret diff body"),
+				!JSON.stringify(stubJobs.lastAttachments).includes("secret diff body"),
 				"file bytes never cross the wire",
 			);
 		} finally {
@@ -1130,60 +939,53 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	});
 
 	test("round trip returns reply and server contextId", async () => {
-		stubExecutor.mode = "ok";
-		const out = await delegateViaA2a(infoFor(), "ping", "ctx-1");
+		stubJobs.mode = "ok";
+		const out = await delegateViaLocalWire(infoFor(), "ping", "ctx-1");
 		assert.equal(out.status, "completed");
 		if (out.status === "completed") {
 			assert.equal(out.reply, "stub reply");
 		}
 		assert.equal(out.contextId, "ctx-1");
 		assert.ok(out.taskId.length > 0);
-		assert.equal(stubExecutor.started.at(-1)?.text, "ping");
+		assert.equal(stubJobs.started.at(-1)?.text, "ping");
 	});
 
-	test("input-required returns the question (not an error); answering by taskId resumes the same task", async () => {
-		stubExecutor.mode = "ask";
-		const first = await delegateViaA2a(infoFor(), "paint it", "ctx-ask");
-		assert.equal(first.status, "input_required");
-		if (first.status !== "input_required") {
+	test("a question reply completes; answering is a follow-up job in the same context", async () => {
+		stubJobs.mode = "question";
+		const first = await delegateViaLocalWire(infoFor(), "paint it", "ctx-ask");
+		assert.equal(first.status, "completed");
+		if (first.status !== "completed") {
 			return;
 		}
-		assert.equal(first.question, "Which color should I use?");
+		assert.equal(first.reply, "Which color should I use?");
 		assert.equal(first.contextId, "ctx-ask");
-		const resumed = await delegateViaA2a(
-			infoFor(),
-			"blue",
-			"ctx-ask",
-			undefined,
-			{ resumeTaskId: first.taskId },
+		stubJobs.mode = "ok";
+		const answered = await delegateViaLocalWire(infoFor(), "blue", "ctx-ask");
+		assert.equal(answered.status, "completed");
+		assert.notEqual(
+			answered.taskId,
+			first.taskId,
+			"follow-up is a new job, not a resumed task",
 		);
-		assert.equal(resumed.status, "completed");
-		assert.equal(resumed.taskId, first.taskId, "same A2A task resumed");
-		assert.equal(stubExecutor.started.at(-1)?.id, first.taskId);
-		assert.equal(stubExecutor.started.at(-1)?.text, "blue");
-	});
-
-	test("input-required without a question is malformed_response", async () => {
-		stubExecutor.mode = "askbare";
-		const err = await errorKindOf(delegateViaA2a(infoFor(), "x", "ctx-bare"));
-		assert.equal(err.kind, "malformed_response");
+		assert.equal(stubJobs.started.at(-1)?.contextId, "ctx-ask");
+		assert.equal(stubJobs.started.at(-1)?.text, "blue");
 	});
 
 	test("wrong token returns unauthorized and no task starts", async () => {
-		stubExecutor.mode = "ok";
-		const startedBefore = stubExecutor.started.length;
+		stubJobs.mode = "ok";
+		const startedBefore = stubJobs.started.length;
 		const err = await errorKindOf(
-			delegateViaA2a(infoFor({ token: "wrong-token" }), "x", "ctx-1"),
+			delegateViaLocalWire(infoFor({ token: "wrong-token" }), "x", "ctx-1"),
 		);
 		assert.equal(err.kind, "unauthorized");
 		assert.match(err.message, /unauthorized/);
-		assert.equal(stubExecutor.started.length, startedBefore);
+		assert.equal(stubJobs.started.length, startedBefore);
 	});
 
 	test("connection refused returns transport_error", async () => {
 		const closedPort = await freePort();
 		const err = await errorKindOf(
-			delegateViaA2a(
+			delegateViaLocalWire(
 				infoFor({ endpoint: `http://127.0.0.1:${closedPort}` }),
 				"x",
 				"ctx-1",
@@ -1193,45 +995,71 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		assert.match(err.message, /connection refused/);
 	});
 
+	test("submit lost mid-flight returns timeout with jobId and never auto-cancels", async () => {
+		const fake = await startFakeLocalServer();
+		fake.state.destroySubmit = true;
+		try {
+			const out = await delegateViaLocalWire(
+				infoFor({ endpoint: fake.endpoint, token: "fake-token" }),
+				"lost ack job",
+				"ctx-lost-ack",
+			);
+			assert.equal(out.status, "timeout");
+			assert.ok(out.taskId.length > 0);
+			assert.equal(fake.state.taskState, "working");
+		} finally {
+			fake.state.destroySubmit = false;
+			await fake.close();
+		}
+	});
+
 	test("server budget_exceeded failure maps to budget_exceeded", async () => {
-		stubExecutor.mode = "budget";
-		const err = await errorKindOf(delegateViaA2a(infoFor(), "x", "ctx-1"));
+		stubJobs.mode = "budget";
+		const err = await errorKindOf(
+			delegateViaLocalWire(infoFor(), "x", "ctx-1"),
+		);
 		assert.equal(err.kind, "budget_exceeded");
 		assert.match(err.message, /turn budget exceeded/);
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 	});
 
 	test("server timeout failure maps to timeout", async () => {
-		stubExecutor.mode = "timeout";
-		const err = await errorKindOf(delegateViaA2a(infoFor(), "x", "ctx-1"));
+		stubJobs.mode = "timeout";
+		const err = await errorKindOf(
+			delegateViaLocalWire(infoFor(), "x", "ctx-1"),
+		);
 		assert.equal(err.kind, "timeout");
 		assert.match(err.message, /timed out waiting/);
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 	});
 
 	test("server-cancelled task maps to aborted", async () => {
-		stubExecutor.mode = "cancelled";
-		const err = await errorKindOf(delegateViaA2a(infoFor(), "x", "ctx-1"));
+		stubJobs.mode = "cancelled";
+		const err = await errorKindOf(
+			delegateViaLocalWire(infoFor(), "x", "ctx-1"),
+		);
 		assert.equal(err.kind, "aborted");
 		assert.match(err.message, /cancelled/);
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 	});
 
 	test("server empty_reply failure maps to empty_reply", async () => {
-		stubExecutor.mode = "empty";
-		const err = await errorKindOf(delegateViaA2a(infoFor(), "x", "ctx-1"));
+		stubJobs.mode = "empty";
+		const err = await errorKindOf(
+			delegateViaLocalWire(infoFor(), "x", "ctx-1"),
+		);
 		assert.equal(err.kind, "empty_reply");
 		assert.match(err.message, /no reply/);
-		stubExecutor.mode = "ok";
+		stubJobs.mode = "ok";
 	});
 
 	test("caller abort cancels the subagent task and returns aborted", async () => {
-		stubExecutor.mode = "hang";
+		stubJobs.mode = "hang";
 		const controller = new AbortController();
 		// Unique task text per test: `started` is shared and never reset, so a
 		// generic text would match a stale entry from an earlier test and make
 		// the cancel assertions vacuous (or cascade a failure).
-		const pending = delegateViaA2a(
+		const pending = delegateViaLocalWire(
 			infoFor(),
 			"slow job abort",
 			"ctx-1",
@@ -1239,24 +1067,24 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		);
 		pending.catch(() => {});
 		await waitFor(() =>
-			stubExecutor.started.some((s) => s.text === "slow job abort"),
+			stubJobs.started.some((s) => s.text === "slow job abort"),
 		);
-		const taskId = stubExecutor.started.find(
+		const taskId = stubJobs.started.find(
 			(s) => s.text === "slow job abort",
 		)!.id;
 		controller.abort();
 		const err = await errorKindOf(pending);
 		assert.equal(err.kind, "aborted");
 		assert.match(err.message, /aborted/);
-		await waitFor(() => stubExecutor.cancelSeen.includes(taskId));
-		await waitFor(() => stubExecutor.terminalPublished.includes(taskId));
-		stubExecutor.mode = "ok";
+		await waitFor(() => stubJobs.cancelSeen.includes(taskId));
+		await waitFor(() => stubJobs.terminalPublished.includes(taskId));
+		stubJobs.mode = "ok";
 	});
 
 	test("caller abort during dispatch still cancels the acked task (dispatch carries no caller signal)", async () => {
-		stubExecutor.mode = "hang";
+		stubJobs.mode = "hang";
 		const controller = new AbortController();
-		const pending = delegateViaA2a(
+		const pending = delegateViaLocalWire(
 			infoFor(),
 			"abort during dispatch job",
 			"ctx-1",
@@ -1264,23 +1092,23 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		);
 		pending.catch(() => {});
 		await waitFor(() =>
-			stubExecutor.started.some((s) => s.text === "abort during dispatch job"),
+			stubJobs.started.some((s) => s.text === "abort during dispatch job"),
 		);
-		const taskId = stubExecutor.started.find(
+		const taskId = stubJobs.started.find(
 			(s) => s.text === "abort during dispatch job",
 		)!.id;
 		controller.abort();
 		const err = await errorKindOf(pending);
 		assert.equal(err.kind, "aborted");
-		await waitFor(() => stubExecutor.cancelSeen.includes(taskId));
-		stubExecutor.mode = "ok";
+		await waitFor(() => stubJobs.cancelSeen.includes(taskId));
+		stubJobs.mode = "ok";
 	});
 
 	test("wait timeout returns a timeout outcome without cancelling; the task still completes", async () => {
-		stubExecutor.mode = "slow";
+		stubJobs.mode = "slow";
 		try {
 			const startedAt = Date.now();
-			const outcome = await delegateViaA2a(
+			const outcome = await delegateViaLocalWire(
 				infoFor(),
 				"slow job wait timeout",
 				"ctx-1",
@@ -1289,35 +1117,35 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			);
 			assert.equal(outcome.status, "timeout");
 			assert.ok(Date.now() - startedAt < 10_000, "wait timeout fired promptly");
-			const task = stubExecutor.started.find(
+			const task = stubJobs.started.find(
 				(s) => s.text === "slow job wait timeout",
 			);
 			assert.ok(task, "task reached the stub executor");
 			assert.equal(outcome.taskId, task.id);
 			assert.ok(
-				!stubExecutor.cancelSeen.includes(task.id),
+				!stubJobs.cancelSeen.includes(task.id),
 				"wait expiry must not cancel the task",
 			);
 			// The task is still running server-side and completes normally.
 			assert.ok(
-				!stubExecutor.terminalPublished.includes(task.id),
+				!stubJobs.terminalPublished.includes(task.id),
 				"task still running after wait expiry",
 			);
-			stubExecutor.releaseSlow(task.id);
-			await waitFor(() => stubExecutor.terminalPublished.includes(task.id));
+			stubJobs.releaseSlow(task.id);
+			await waitFor(() => stubJobs.terminalPublished.includes(task.id));
 			assert.ok(
-				!stubExecutor.cancelSeen.includes(task.id),
+				!stubJobs.cancelSeen.includes(task.id),
 				"task completed without ever being cancelled",
 			);
 		} finally {
-			stubExecutor.mode = "ok";
+			stubJobs.mode = "ok";
 		}
 	});
 
 	test("tool timeout param: expiry maps to a timeout result; invalid values fail before ensure", async () => {
 		resetEnsure();
 		sentMessages.length = 0;
-		stubExecutor.mode = "slow";
+		stubJobs.mode = "slow";
 		try {
 			const res = await tool.execute("t-timeout", {
 				name: "tester",
@@ -1326,19 +1154,19 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			});
 			assert.equal(res.details.status, "timeout");
 			assert.equal(res.details.error, undefined);
-			const task = stubExecutor.started.find(
+			const task = stubJobs.started.find(
 				(s) => s.text === "tool level slow job",
 			);
 			assert.ok(task, "task reached the stub executor");
 			assert.equal(res.details.taskId, task.id);
-			assert.ok(!stubExecutor.cancelSeen.includes(task.id));
-			stubExecutor.releaseSlow(task.id);
-			await waitFor(() => stubExecutor.terminalPublished.includes(task.id));
+			assert.ok(!stubJobs.cancelSeen.includes(task.id));
+			stubJobs.releaseSlow(task.id);
+			await waitFor(() => stubJobs.terminalPublished.includes(task.id));
 			// The expired-wait watcher delivers the late reply by injection;
 			// drain it here so it cannot land in a later test.
 			await waitFor(() => sentMessages.length >= 1);
 		} finally {
-			stubExecutor.mode = "ok";
+			stubJobs.mode = "ok";
 		}
 		for (const bad of [0, -5, Number.NaN, 3_000_000]) {
 			resetEnsure();
@@ -1360,7 +1188,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	test("wait:false returns working immediately and completion is injected exactly once", async () => {
 		resetEnsure();
 		sentMessages.length = 0;
-		stubExecutor.mode = "slow";
+		stubJobs.mode = "slow";
 		try {
 			const startedAt = Date.now();
 			const res = await tool.execute("t-waitfalse", {
@@ -1374,18 +1202,18 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			);
 			assert.equal(res.details.status, "working");
 			assert.equal(res.details.error, undefined);
-			const task = stubExecutor.started.find(
+			const task = stubJobs.started.find(
 				(s) => s.text === "background slow job",
 			);
 			assert.ok(task, "task reached the stub executor");
 			assert.equal(res.details.taskId, task.id);
-			assert.ok(!stubExecutor.cancelSeen.includes(task.id));
+			assert.ok(!stubJobs.cancelSeen.includes(task.id));
 			assert.equal(
 				sentMessages.length,
 				0,
 				"nothing injected before completion",
 			);
-			stubExecutor.releaseSlow(task.id);
+			stubJobs.releaseSlow(task.id);
 			await waitFor(() => sentMessages.length >= 1);
 			const injected = sentMessages[0].message;
 			assert.equal(injected.customType, "subagent-result");
@@ -1402,20 +1230,18 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			});
 			assert.equal(sentMessages.length, 1, "completion injected exactly once");
 		} finally {
-			const t = stubExecutor.started.find(
-				(s) => s.text === "background slow job",
-			);
+			const t = stubJobs.started.find((s) => s.text === "background slow job");
 			if (t) {
-				stubExecutor.releaseSlow(t.id);
+				stubJobs.releaseSlow(t.id);
 			}
-			stubExecutor.mode = "ok";
+			stubJobs.mode = "ok";
 		}
 	});
 
 	test("a blocking call that times out still delivers its late reply by injection", async () => {
 		resetEnsure();
 		sentMessages.length = 0;
-		stubExecutor.mode = "slow";
+		stubJobs.mode = "slow";
 		try {
 			const res = await tool.execute("t-timeout-inject", {
 				name: "tester",
@@ -1423,24 +1249,24 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 				timeout: 0.25,
 			});
 			assert.equal(res.details.status, "timeout");
-			const task = stubExecutor.started.find(
+			const task = stubJobs.started.find(
 				(s) => s.text === "timeout then deliver job",
 			);
 			assert.ok(task, "task reached the stub executor");
 			assert.equal(res.details.taskId, task.id);
-			assert.ok(!stubExecutor.cancelSeen.includes(task.id));
-			stubExecutor.releaseSlow(task.id);
+			assert.ok(!stubJobs.cancelSeen.includes(task.id));
+			stubJobs.releaseSlow(task.id);
 			await waitFor(() => sentMessages.length >= 1);
 			const injected = sentMessages[0].message;
 			assert.match(injected.content ?? "", /stub reply/);
 		} finally {
-			const t = stubExecutor.started.find(
+			const t = stubJobs.started.find(
 				(s) => s.text === "timeout then deliver job",
 			);
 			if (t) {
-				stubExecutor.releaseSlow(t.id);
+				stubJobs.releaseSlow(t.id);
 			}
-			stubExecutor.mode = "ok";
+			stubJobs.mode = "ok";
 		}
 	});
 
@@ -1448,9 +1274,9 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		resetEnsure();
 		sentMessages.length = 0;
 		stopResolveBehavior = () => ({ endpoint, token: TOKEN });
-		// "hang" (not "slow"): resolving it via cancelTask publishes a
-		// canceled terminal state, matching the real receiver's abort path.
-		stubExecutor.mode = "hang";
+		// "hang" (not "slow"): local-wire cancel publishes a "cancelled"
+		// terminal snapshot, matching the real receiver's abort path.
+		stubJobs.mode = "hang";
 		try {
 			const res = await tool.execute("t-stop-dispatch", {
 				name: "tester",
@@ -1469,7 +1295,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			assert.equal(stopped.details.status, "cancelled");
 			assert.equal(stopped.details.error, undefined);
 			assert.ok(
-				stubExecutor.cancelSeen.includes(taskId),
+				stubJobs.cancelSeen.includes(taskId),
 				"cancelTask reached the stub executor",
 			);
 			// Suppress-then-cancel: the terminal canceled state must not
@@ -1479,11 +1305,11 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			});
 			assert.equal(sentMessages.length, 0, "no injection for a stopped task");
 		} finally {
-			const t = stubExecutor.started.find((s) => s.text === "stoppable job");
+			const t = stubJobs.started.find((s) => s.text === "stoppable job");
 			if (t) {
-				stubExecutor.releaseSlow(t.id);
+				stubJobs.releaseSlow(t.id);
 			}
-			stubExecutor.mode = "ok";
+			stubJobs.mode = "ok";
 		}
 	});
 
@@ -1531,7 +1357,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			// Drain the injected completion so later tests start clean.
 			await waitFor(() => sentMessages.length >= 1);
 		} finally {
-			stubExecutor.mode = "ok";
+			stubJobs.mode = "ok";
 		}
 	});
 
@@ -1556,8 +1382,8 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	});
 
 	test("stop_agent restores watcher delivery when cancellation fails", async () => {
-		const fake = await startFakeA2aServer();
-		fake.state.streamMode = "end";
+		const fake = await startFakeLocalServer();
+
 		fake.state.cancelMode = "error";
 		resetEnsure();
 		sentMessages.length = 0;
@@ -1580,15 +1406,15 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 				wait: false,
 			});
 			assert.equal(res.details.status, "working");
-			assert.equal(res.details.taskId, "fake-task-1");
+			assert.equal(typeof res.details.taskId, "string");
 			const stopped = await stopTool.execute("t-stop-rollback", {
 				name: "tester",
 				contextId: "ctx-fake-rollback",
-				taskId: "fake-task-1",
+				taskId: String(res.details.taskId),
 			});
 			assert.ok(stopped.details.error, "failed cancel surfaces as an error");
 			assert.equal(stopped.details.status, undefined);
-			fake.state.taskState = "TASK_STATE_COMPLETED";
+			fake.state.taskState = "completed";
 			await waitFor(
 				() =>
 					sentMessages.some((m) => /fake reply/.test(m.message.content ?? "")),
@@ -1601,9 +1427,9 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		}
 	});
 
-	test("watcher gives up with watcher_failed when getTask works but resubscribe always fails", async () => {
-		const fake = await startFakeA2aServer();
-		fake.state.streamMode = "error";
+	test("watcher gives up with watcher_failed when snapshot polls always fail", async () => {
+		const fake = await startFakeLocalServer();
+		fake.state.getMode = "error";
 		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
 		try {
 			resetEnsure();
@@ -1642,9 +1468,9 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			assert.equal(failed.length, 1, "watcher_failed delivered exactly once");
 			assert.match(failed[0].message.content ?? "", /Lost track of subagent/);
 			assert.equal(
-				fake.state.subscribeAttempts,
+				fake.state.getAttempts,
 				8,
-				"default maxAttempts resubscribes before giving up",
+				"default maxAttempts polls before giving up",
 			);
 		} finally {
 			resetEnsure();
@@ -1654,15 +1480,10 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	});
 
 	test("pending watcher survives a simulated reload, scoped to its session", async () => {
-		const fake = await startFakeA2aServer();
-		fake.state.streamMode = "end";
+		const fake = await startFakeLocalServer();
+
 		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
-		const persistedFile = path.join(
-			stateDir,
-			"watchers",
-			"session-reload-1",
-			"fake-task-1.json",
-		);
+		let persistedFile: string;
 		try {
 			resetEnsure();
 			ensureBehavior = async (call) =>
@@ -1690,7 +1511,12 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 				fakeSessionCtx("session-reload-1"),
 			);
 			assert.equal(res.details.status, "working");
-			assert.equal(res.details.taskId, "fake-task-1");
+			persistedFile = path.join(
+				stateDir,
+				"watchers",
+				"session-reload-1",
+				`${String(res.details.taskId)}.json`,
+			);
 			assert.ok(
 				existsSync(persistedFile),
 				"watcher entry persisted under the owning session",
@@ -1712,7 +1538,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 				{ type: "session_start", reason: "new" },
 				fakeSessionCtx("session-other"),
 			);
-			fake.state.taskState = "TASK_STATE_COMPLETED";
+			fake.state.taskState = "completed";
 			await new Promise((r) => {
 				setTimeout(r, 800);
 			});
@@ -1770,15 +1596,10 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	});
 
 	test("transient rehydration resolution failure keeps the entry and later delivers", async () => {
-		const fake = await startFakeA2aServer();
-		fake.state.streamMode = "end";
+		const fake = await startFakeLocalServer();
+
 		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-watchers-"));
-		const persistedFile = path.join(
-			stateDir,
-			"watchers",
-			"session-reload-1",
-			"fake-task-1.json",
-		);
+		let persistedFile: string;
 		try {
 			resetEnsure();
 			ensureBehavior = async (call) =>
@@ -1806,6 +1627,12 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 				fakeSessionCtx("session-reload-1"),
 			);
 			assert.equal(res.details.status, "working");
+			persistedFile = path.join(
+				stateDir,
+				"watchers",
+				"session-reload-1",
+				`${String(res.details.taskId)}.json`,
+			);
 			first.fire(
 				"session_shutdown",
 				{ type: "session_shutdown", reason: "reload" },
@@ -1841,7 +1668,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 				"failed attempt recorded for the retry bound",
 			);
 			failResolve = false;
-			fake.state.taskState = "TASK_STATE_COMPLETED";
+			fake.state.taskState = "completed";
 			second.fire(
 				"session_start",
 				{ type: "session_start", reason: "reload" },
@@ -1900,14 +1727,14 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		}
 	});
 
-	test("delegateViaA2a aborts promptly on a hanging card fetch", async () => {
-		const fake = await startFakeA2aServer();
-		fake.state.hangCard = true;
+	test("delegateViaLocalWire aborts promptly on a hanging dispatch fetch", async () => {
+		const fake = await startFakeLocalServer();
+		fake.state.hangSubmit = true;
 		const controller = new AbortController();
 		try {
-			const pending = delegateViaA2a(
+			const pending = delegateViaLocalWire(
 				infoFor({ endpoint: fake.endpoint, token: "fake-token" }),
-				"hang card job",
+				"hang dispatch job",
 				"ctx-hang",
 				controller.signal,
 			);
@@ -1921,7 +1748,7 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 					pending,
 					new Promise((_, reject) => {
 						setTimeout(
-							() => reject(new Error("card fetch did not abort promptly")),
+							() => reject(new Error("dispatch fetch did not abort promptly")),
 							4000,
 						);
 					}),
@@ -1933,9 +1760,9 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		}
 	});
 
-	test("stop_agent bounds a hanging card fetch end to end", async () => {
-		const fake = await startFakeA2aServer();
-		fake.state.hangCard = true;
+	test("stop_agent bounds a hanging cancel end to end", async () => {
+		const fake = await startFakeLocalServer();
+		fake.state.hangCancel = true;
 		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-stop-"));
 		try {
 			// Stop bound shrinks from the production 5s to 50ms; the
@@ -1954,9 +1781,9 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 			});
 			assert.ok(
 				Date.now() - startedAt < 2000,
-				"stop returned near its injected bound despite the wedged card fetch",
+				"stop returned near its injected bound despite the wedged cancel fetch",
 			);
-			assert.ok(res.details.error, "wedged card fetch surfaces as an error");
+			assert.ok(res.details.error, "wedged cancel fetch surfaces as an error");
 			assert.equal(res.details.status, undefined);
 		} finally {
 			rmSync(stateDir, { recursive: true, force: true });
@@ -2011,7 +1838,7 @@ function resultFor(details: ToolDetails) {
 	};
 }
 
-describe("delegate_agent/stop_agent TUI rendering", () => {
+describe("talk_to_agent/stop_agent TUI rendering", () => {
 	const theme: FakeTheme = {
 		fg: (_color, text) => text,
 		bold: (text) => text,
@@ -2060,13 +1887,13 @@ describe("delegate_agent/stop_agent TUI rendering", () => {
 				ctx({ name: "reviewer" }),
 			),
 		);
-		assert.match(text, /delegate_agent/);
+		assert.match(text, /talk_to_agent/);
 		assert.match(text, /reviewer/);
 		assert.match(text, /ctx-9/);
 		assert.ok(!text.includes("TAIL-MARKER"));
 	});
 
-	test("errors stay visible collapsed; input_required previews then expands", () => {
+	test("errors stay visible collapsed", () => {
 		const errorText = rendered(
 			tool.renderResult!(
 				resultFor({
@@ -2083,32 +1910,6 @@ describe("delegate_agent/stop_agent TUI rendering", () => {
 			),
 		);
 		assert.match(errorText, /Error \(aborted\): caller cancelled/);
-		const longQuestion = `${"why ".repeat(60)}QUESTION-TAIL`;
-		const asked = resultFor({
-			status: "input_required",
-			question: longQuestion,
-			contextId: "ctx-q",
-			taskId: "t-q",
-		});
-		const collapsedAsked = rendered(
-			tool.renderResult!(
-				asked,
-				{ expanded: false, isPartial: false },
-				theme,
-				ctx({ name: "asker" }),
-			),
-		);
-		assert.match(collapsedAsked, /input required/);
-		assert.ok(!collapsedAsked.includes("QUESTION-TAIL"));
-		const expandedAsked = rendered(
-			tool.renderResult!(
-				asked,
-				{ expanded: true, isPartial: false },
-				theme,
-				ctx({ name: "asker" }),
-			),
-		);
-		assert.ok(expandedAsked.includes("QUESTION-TAIL"));
 	});
 
 	test("timeout/working render one line; stop_agent renders status", () => {
@@ -2188,28 +1989,17 @@ describe("delegate_agent/stop_agent TUI rendering", () => {
 		};
 		const completed =
 			"Subagent advisor finished (task t1, context ctx-1):\n\nSECRET-BODY";
-		const collapsed = renderMessage(completed, "TASK_STATE_COMPLETED", false);
+		const collapsed = renderMessage(completed, "completed", false);
 		assert.ok(!collapsed.includes("SECRET-BODY"));
 		assert.match(collapsed, /<success>Subagent advisor finished/);
 		assert.match(collapsed, /11 chars/);
 		assert.match(collapsed, /to expand/);
 		assert.ok(
-			renderMessage(completed, "TASK_STATE_COMPLETED", true).includes(
-				"SECRET-BODY",
-			),
+			renderMessage(completed, "completed", true).includes("SECRET-BODY"),
 		);
-		const asked =
-			"Subagent asker needs your input (task t1, context ctx-1):\n\nSECRET-QUESTION";
-		const collapsedAsked = renderMessage(
-			asked,
-			"TASK_STATE_INPUT_REQUIRED",
-			false,
-		);
-		assert.match(collapsedAsked, /<warning>Subagent asker needs your input/);
-		assert.ok(!collapsedAsked.includes("SECRET-QUESTION"));
 		const failed =
 			"Subagent reviewer ended without completing (task t1, context ctx-1):\n\nSECRET-ERROR";
-		const collapsedFailed = renderMessage(failed, "TASK_STATE_FAILED", false);
+		const collapsedFailed = renderMessage(failed, "failed", false);
 		assert.match(collapsedFailed, /<error>Subagent reviewer ended/);
 		assert.ok(!collapsedFailed.includes("SECRET-ERROR"));
 		const longLine = `${"word ".repeat(60)}TAIL-MARKER`;

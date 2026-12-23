@@ -1,4 +1,4 @@
-// Deadline/signal/poll primitives for async delegation flows; no A2A, Pi,
+// Deadline/signal/poll primitives for async delegation flows; no wire, Pi,
 // or launcher knowledge lives here. Callers pass an absolute monotonic
 // deadline (from performance.now()) and an optional caller signal.
 //

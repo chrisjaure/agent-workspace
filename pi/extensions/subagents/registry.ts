@@ -37,7 +37,7 @@ const REGISTRY_FILE_MODE = 0o600;
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
-const CARD_FETCH_TIMEOUT_MS = 2000;
+const HEALTH_FETCH_TIMEOUT_MS = 2000;
 
 export interface Registry {
 	port: number;
@@ -47,7 +47,9 @@ export interface Registry {
 	label: string;
 	token: string;
 	defHash: string;
-	/** Effective pane agent dir at launch ("" when inherited). Absent in pre-fix registries, which reuse must treat as stale. */
+	/** Launcher-minted receiver identity checked against /health on reuse. */
+	instanceId?: string;
+	/** Effective pane agent dir at launch ("" when inherited). Absent in registries written without agentDir, which reuse must treat as stale. */
 	agentDir?: string;
 }
 
@@ -97,7 +99,10 @@ function isValidRegistry(value: unknown): value is Registry {
 		value.defHash.length > 0 &&
 		(!("agentDir" in value) ||
 			value.agentDir === undefined ||
-			typeof value.agentDir === "string")
+			typeof value.agentDir === "string") &&
+		(!("instanceId" in value) ||
+			value.instanceId === undefined ||
+			(typeof value.instanceId === "string" && value.instanceId.length > 0))
 	);
 }
 
@@ -161,29 +166,37 @@ function humanIdle(mtimeMs: number): string {
 	return `${Math.floor(ageSeconds / SECONDS_PER_HOUR)}h`;
 }
 
-async function cardMatches(
+async function healthMatches(
 	port: string,
 	expectedName: string,
+	expectedInstanceId?: string,
 ): Promise<boolean> {
 	if (!port) {
 		return false;
 	}
 	try {
-		const res = await fetch(
-			`http://127.0.0.1:${port}/.well-known/agent-card.json`,
-			{
-				signal: AbortSignal.timeout(CARD_FETCH_TIMEOUT_MS),
-			},
-		);
+		const res = await fetch(`http://127.0.0.1:${port}/health`, {
+			signal: AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS),
+		});
 		if (!res.ok) {
 			return false;
 		}
-		const card: unknown = await res.json();
+		const health: unknown = await res.json();
+		if (
+			typeof health !== "object" ||
+			health === null ||
+			!("name" in health) ||
+			health.name !== expectedName ||
+			!("protocol" in health) ||
+			health.protocol !== "local-wire/1" ||
+			!("instanceId" in health) ||
+			typeof health.instanceId !== "string"
+		) {
+			return false;
+		}
 		return (
-			typeof card === "object" &&
-			card !== null &&
-			"name" in card &&
-			card.name === expectedName
+			expectedInstanceId === undefined ||
+			health.instanceId === expectedInstanceId
 		);
 	} catch {
 		return false;
@@ -229,7 +242,7 @@ export async function listSubagentInstances(
 		const status: SubagentRow["status"] =
 			!pane || !panes.includes(pane)
 				? "stale"
-				: (await cardMatches(port, name))
+				: (await healthMatches(port, name, reg.instanceId))
 					? "running"
 					: "starting";
 		rows.push({ key, label, name, context, port, pane, idle, status });

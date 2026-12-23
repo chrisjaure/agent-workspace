@@ -3,7 +3,7 @@
   "authorizerChain": ["agent-definition"],
   "permission": {
     "*": "ask",
-    "delegate_agent": "allow",
+    "talk_to_agent": "allow",
     "read": "allow",
     "edit": "allow",
     "write": "allow",

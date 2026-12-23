@@ -1,6 +1,6 @@
 // Subagent launcher (subagents/launcher.ts + definition.ts)
 // against an in-process fake surface: no zellij, no real Pi. The fake
-// surface starts a tiny Agent Card HTTP server on the allocated port
+// surface starts a tiny local-wire /health HTTP server on the allocated port
 // when a pane "opens".
 //
 // Run: sh tests/extension-check.sh, or node --test tests/agent-launcher.test.ts
@@ -103,16 +103,22 @@ class FakeSurface implements Surface {
 		const pane: FakePane = { name, cwd, env: { ...env }, argv: [...argv] };
 		if (this.startServer) {
 			const server = createServer((req, res) => {
-				if (req.url === "/.well-known/agent-card.json") {
+				if (req.url === "/health") {
 					res.writeHead(200, { "content-type": "application/json" });
-					res.end(JSON.stringify({ name: env.AGENT_NAME }));
+					res.end(
+						JSON.stringify({
+							name: env.AGENT_NAME,
+							protocol: "local-wire/1",
+							instanceId: env.AGENT_INSTANCE_ID ?? "fake-instance",
+						}),
+					);
 				} else {
 					res.writeHead(404);
 					res.end();
 				}
 			});
 			await new Promise<void>((resolve) => {
-				server.listen(Number(env.AGENT_A2A_PORT), "127.0.0.1", resolve);
+				server.listen(Number(env.AGENT_LOCAL_PORT), "127.0.0.1", resolve);
 			});
 			pane.server = server;
 		}
@@ -427,11 +433,11 @@ describe("compileDefinition validation", () => {
 			"low",
 		]);
 		const toolsIdx = compiled.argv.indexOf("--tools");
-		assert.equal(compiled.argv[toolsIdx + 1], "read,grep,request_input");
+		assert.equal(compiled.argv[toolsIdx + 1], "read,grep");
 		const bodyIdx = compiled.argv.indexOf("--append-system-prompt");
 		assert.equal(compiled.argv[bodyIdx + 1], "You are tester.");
 		const excludeIdx = compiled.argv.indexOf("--exclude-tools");
-		assert.match(compiled.argv[excludeIdx + 1], /delegate_agent/);
+		assert.match(compiled.argv[excludeIdx + 1], /talk_to_agent/);
 		assert.ok(
 			!compiled.argv.includes("-e"),
 			"receiver loads via extension auto-discovery, not an explicit -e flag (which double-loaded it)",
@@ -439,18 +445,19 @@ describe("compileDefinition validation", () => {
 		assert.equal(compiled.hash.length, 32);
 	});
 
-	test("request_input is appended to explicit allowlists only; no allowlist keeps Pi defaults", () => {
+	test("explicit allowlists compile as declared; no allowlist keeps Pi defaults", () => {
 		const noTools = compile(ValidDefWith(""));
 		assert.equal(noTools.toolsCsv, "");
 		assert.ok(
 			!noTools.argv.includes("--tools"),
-			"no --tools restriction: Pi defaults expose request_input",
+			"no --tools restriction: Pi defaults apply",
 		);
-		const withTools = compile(ValidDefWith("tools: [read, request_input]"));
-		assert.equal(
-			withTools.toolsCsv,
-			"read,request_input",
-			"not duplicated when already declared",
+		const withTools = compile(ValidDefWith("tools: [read, grep]"));
+		assert.equal(withTools.toolsCsv, "read,grep");
+		// request_input is rejected as a permanent definition error.
+		assert.throws(
+			() => compile(ValidDefWith("tools: [read, request_input]")),
+			/retired tool request_input/,
 		);
 	});
 
@@ -486,10 +493,7 @@ describe("compileDefinition validation", () => {
 			workspaceRoot: ws2.root,
 			sessionId: "s",
 		});
-		assert.equal(
-			compiled2.toolsCsv,
-			"read,grep,request_input,mcp__alpha_srv__*",
-		);
+		assert.equal(compiled2.toolsCsv, "read,grep,mcp__alpha_srv__*");
 
 		throwsPermanent(
 			() =>
@@ -542,8 +546,8 @@ describe("ensureSubagent lifecycle", () => {
 			XDG_STATE_HOME: ws.xdg,
 		};
 		delete agentsEnv.SURFACE_BIN;
-		// Async exec: the in-process fake card server must stay able to
-		// answer the child's card fetch (sync exec would starve it until
+		// Async exec: the in-process fake health server must stay able to
+		// answer the child's health fetch (sync exec would starve it until
 		// the child's 2s fetch timeout, adding ~2s to this test).
 		const { stdout: agentsOut } = await execFileAsync(
 			path.join(repoRoot, "bin", "bench-commands", "agents"),
@@ -896,17 +900,17 @@ describe("ensureSubagent lifecycle", () => {
 
 const execFileAsync = promisify(execFile);
 
-/** File-backed fake surface executable (SURFACE_BIN seam) + card server. */
+/** File-backed fake surface executable (SURFACE_BIN seam) + health server. */
 function writeFakeSurface(root: string): string {
 	const binDir = path.join(root, "bin");
 	mkdirSync(binDir, { recursive: true });
 	writeFileSync(
-		path.join(binDir, "card-server.cjs"),
+		path.join(binDir, "health-server.cjs"),
 		[
 			'const http = require("node:http");',
-			"const port = Number(process.argv[2]); const name = process.argv[3];",
+			"const port = Number(process.argv[2]); const name = process.argv[3]; const instanceId = process.argv[4] || 'fake-instance';",
 			"http.createServer((req, res) => {",
-			'  if (req.url === "/.well-known/agent-card.json") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ name })); }',
+			'  if (req.url === "/health") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ name, protocol: "local-wire/1", instanceId })); }',
 			"  else { res.writeHead(404); res.end(); }",
 			'}).listen(port, "127.0.0.1");',
 			"",
@@ -931,7 +935,7 @@ function writeFakeSurface(root: string): string {
 			'  fs.mkdirSync(path.join(dir, "panes"), { recursive: true });',
 			'  const id = "terminal_" + (fs.readdirSync(path.join(dir, "panes")).length + 1);',
 			String.raw`  fs.appendFileSync(path.join(dir, "surface.log"), JSON.stringify({ id, argv: process.argv.slice(2) }) + "\n");`,
-			"  const child = spawn(process.execPath, [path.join(__dirname, 'card-server.cjs'), String(env.AGENT_A2A_PORT), env.AGENT_NAME], { detached: true, stdio: 'ignore' });",
+			"  const child = spawn(process.execPath, [path.join(__dirname, 'health-server.cjs'), String(env.AGENT_LOCAL_PORT), env.AGENT_NAME, env.AGENT_INSTANCE_ID], { detached: true, stdio: 'ignore' });",
 			"  child.unref();",
 			'  fs.writeFileSync(path.join(dir, "panes", id + ".json"), JSON.stringify({ pid: child.pid }));',
 			"  console.log(id); process.exit(0);",
@@ -1035,7 +1039,7 @@ describe("default surface adapter", () => {
 	test("WORKSPACE_PROVIDER=path disables the mise prefix; default keeps it when mise exists", async () => {
 		const ws = makeWorkspace();
 		const surfaceBin = writeFakeSurface(ws.root);
-		const paneEnv = { AGENT_A2A_PORT: "19998", AGENT_NAME: "tester" };
+		const paneEnv = { AGENT_LOCAL_PORT: "19998", AGENT_NAME: "tester" };
 		try {
 			const pathSurface = defaultSurface({
 				...process.env,
@@ -1103,7 +1107,7 @@ describe("default surface adapter", () => {
 			const paneId = await surface.openStacked(
 				"tester-zellij",
 				ws.root,
-				{ AGENT_A2A_PORT: "19996", AGENT_NAME: "tester" },
+				{ AGENT_LOCAL_PORT: "19996", AGENT_NAME: "tester" },
 				["pi", "--version"],
 			);
 			assert.equal(paneId, "terminal_99");
@@ -1129,7 +1133,7 @@ describe("default surface adapter", () => {
 			surface.openStacked(
 				"tester-garbage",
 				ws.root,
-				{ AGENT_A2A_PORT: "19997", AGENT_NAME: "tester" },
+				{ AGENT_LOCAL_PORT: "19997", AGENT_NAME: "tester" },
 				["pi", "--version"],
 			),
 			(err: unknown) => {

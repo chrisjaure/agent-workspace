@@ -1,21 +1,22 @@
-// Agent receiver: serves A2A tasks (@a2a-js/sdk) by injecting them into
+// Agent receiver: serves local-wire jobs by injecting them into
 // this host TUI session, so the task, tool calls, and reply are all visible
 // in the agent's own pane. The receiver is layered under
 // pi/extensions/subagents/: job-engine.ts (transport-agnostic job
-// serialization, reply attribution, deadlines, abort/budget semantics),
-// executor.ts (SDK AgentExecutor adapter over the engine), server.ts
-// (Express transport: Agent Card + bearer auth + JSON-RPC handler), and
-// client.ts (programmatic client primitives used by agent-tools.ts).
+// serialization, reply attribution, abort/budget semantics),
+// job-service.ts (validation, attachment materialization, retained
+// snapshots over the engine), server.ts (Express transport: health +
+// bearer-gated job endpoints), and client.ts (programmatic client
+// primitives used by agent-tools.ts).
 // This file keeps the `agent-definition` permission authorizer link and
 // wires the engine to the Pi host session (branch reads, dispatch, abort,
 // turn/settle events, last-seen heartbeat touches).
 //
 // This extension auto-loads in every session but the HTTP receiver stays
-// inert unless the launcher set AGENT_A2A_PORT (launcher-owned allocation;
+// inert unless the launcher set AGENT_LOCAL_PORT (launcher-owned allocation;
 // caller environment from a calling agent is never trusted for the port).
-// When AGENT_TOKEN is set (launcher-generated per instance), RPC calls must
-// carry `Authorization: Bearer <token>`; the Agent Card stays open on
-// loopback for launcher readiness checks.
+// When AGENT_TOKEN is set (launcher-generated per instance), job calls must
+// carry `Authorization: Bearer <token>`; /health stays open on loopback for
+// launcher readiness/reuse identity checks.
 //
 // The authorizer link registers in every session; outside a launched agent
 // it always defers, so root-session behavior is unchanged.
@@ -27,16 +28,14 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
-import { REQUEST_INPUT_TOOL } from "./definition.ts";
 import { HostSessionJobEngine } from "./job-engine.ts";
 import type { HostSession, JobContentPart } from "./job-engine.ts";
-import { HostSessionExecutor } from "./executor.ts";
-import type { AttachmentRef } from "./executor.ts";
+import { JobService } from "./job-service.ts";
+import type { AttachmentRef } from "./client.ts";
 import {
-	createSubagentApp,
+	createLocalApp,
 	DEFAULT_MAX_BODY_BYTES,
-	listenSubagentServer,
+	listenLocalServer,
 } from "./server.ts";
 
 function asString(value: unknown): string | undefined {
@@ -47,19 +46,13 @@ function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
-// --- agent-definition authorizer link (slice 4) ---
+// --- agent-definition authorizer link ---
 // Per-agent permission scoping through pi-permission-system's authorizer
 // chain (activated by `authorizerChain` in the workspace permission
 // config). Only launcher-set env counts: AGENT_TOOLS is the definition's
-// compiled tool list (patterns allowed). Every launched pane is
-// unattended (there is no attended/persona mode), so:
-//   declared tool        -> allow (config deny rules still decided first;
-//                           the chain owner caps allows on path/external
-//                           surfaces down to defer regardless)
-//   path/external asks   -> deny fast (an unattended prompt would hang
-//                           the sync caller)
-//   undeclared tool      -> deny fast with a teaching reason
-// Root sessions (no launcher env) always defer.
+// compiled tool list (patterns allowed). Launched panes are unattended
+// and cannot prompt, so path/external surfaces and undeclared tools fail
+// closed. Root sessions (no launcher env) always defer.
 function toolPatternMatches(pattern: string, toolName: string): boolean {
 	if (!pattern.includes("*")) {
 		return pattern === toolName;
@@ -97,7 +90,7 @@ type AuthorizerDecision =
 async function agentDefinitionAuthorize(
 	details: AuthorizerDetails,
 ): Promise<AuthorizerDecision> {
-	if (!process.env.AGENT_A2A_PORT) {
+	if (!process.env.AGENT_LOCAL_PORT) {
 		return { kind: "defer" };
 	}
 	const toolName: string = asString(details?.toolName) ?? "";
@@ -109,12 +102,6 @@ async function agentDefinitionAuthorize(
 			reason:
 				"path/external-directory access needs human approval, and launched subagents fail fast instead of prompting (the caller is blocked waiting for a reply)",
 		};
-	}
-	// request_input is always available to launched subagents: explicit
-	// allowlists get it appended at compile time, and no-allowlist
-	// definitions (empty AGENT_TOOLS) must not deny the ask tool.
-	if (toolName === REQUEST_INPUT_TOOL) {
-		return { kind: "allow" };
 	}
 	const declared = (process.env.AGENT_TOOLS || "")
 		.split(",")
@@ -135,9 +122,6 @@ async function agentDefinitionAuthorize(
 // /reload rebind extensions without re-evaluating modules). A
 // process-wide latch would therefore skip registration in every later
 // generation and log authorizer_chain_unregistered_link on each ask.
-// Track the session the link is registered in, dispose on shutdown, and
-// re-register per generation; repeat `permissions:ready` emissions
-// within one generation stay idempotent.
 let registeredSessionId: string | null = null;
 /** Serializes permissions:ready handling so overlapping emissions cannot race registration. */
 let permissionsReadyChain: Promise<void> = Promise.resolve();
@@ -204,8 +188,6 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 	if (!sessionId || registeredSessionId === sessionId) {
 		return;
 	}
-	// A stale registration from an earlier generation of this process:
-	// its registry is gone, so release it before registering anew.
 	if (registeredSessionId !== null) {
 		clearAuthorizerRegistration();
 	}
@@ -290,8 +272,7 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 	}
 }
 
-// --- attachment materialization (receiver-reads-by-path) ---
-//
+// Attachment materialization (receiver reads by path):
 // Attachment `url` parts carry file:// paths, never bytes. The receiver
 // resolves symlinks FIRST (a lexical /tmp path can canonicalize outside the
 // allowed tree, and the permission layer's lexical allow would otherwise
@@ -404,19 +385,14 @@ export function materializeAttachments(
 	return parts;
 }
 
-function requestInputReply(text: string) {
-	return { content: [{ type: "text" as const, text }], details: {} };
-}
-
-// --- receiver wiring ---
 export default function (pi: ExtensionAPI): void {
 	registerAgentDefinitionLink(pi);
-	const port = Number(process.env.AGENT_A2A_PORT || 0);
+	const port = Number(process.env.AGENT_LOCAL_PORT || 0);
 	if (!port) {
 		return;
 	}
 	const name = process.env.AGENT_NAME || "agent";
-	const description = process.env.AGENT_DESCRIPTION || "";
+	const instanceId = process.env.AGENT_INSTANCE_ID || "";
 	const authToken = process.env.AGENT_TOKEN || "";
 	const maxTurns = Number(process.env.AGENT_MAX_TURNS || 0); // 0 = unlimited
 	// Launcher registry file for ephemeral instances: touched on each task
@@ -457,54 +433,6 @@ export default function (pi: ExtensionAPI): void {
 	};
 	const engine = new HostSessionJobEngine({ host, maxTurns });
 
-	// Subagent-to-caller channel: recording a question pauses the active
-	// job at the next turn boundary (engine turns it into an
-	// input-required task outcome); the caller answers by resuming the
-	// same A2A task. Registered only in launched panes (port gate above);
-	// the launcher appends this tool to every explicit allowlist.
-	const MAX_QUESTION_CHARS = 10_000;
-	pi.registerTool({
-		name: REQUEST_INPUT_TOOL,
-		label: "Request Input",
-		description:
-			"Ask the calling agent a question you cannot proceed without. Records the question, pauses this task (input-required), and waits for the caller's answer as a follow-up. Call it at most once per task, then end your turn without further work on the task.",
-		parameters: Type.Object({
-			question: Type.String({
-				description:
-					"The single question for the caller, with any context needed to answer it",
-				maxLength: MAX_QUESTION_CHARS,
-			}),
-		}),
-		async execute(_id: string, params: { question: string }) {
-			const question =
-				typeof params?.question === "string" ? params.question.trim() : "";
-			if (!question) {
-				return requestInputReply(
-					"request_input needs a non-empty question. Ask one specific question, or continue without it.",
-				);
-			}
-			if (question.length > MAX_QUESTION_CHARS) {
-				return requestInputReply(
-					`question is too long (${question.length} chars, max ${MAX_QUESTION_CHARS}); shorten it to the essentials.`,
-				);
-			}
-			const { recorded, alreadyPending } = engine.requestInput(question);
-			if (alreadyPending) {
-				return requestInputReply(
-					"A question is already pending for this task. End your turn now; the caller will answer it.",
-				);
-			}
-			if (!recorded) {
-				return requestInputReply(
-					"No caller is waiting on a task right now, so there is nobody to answer this. Continue working, or finish with your best answer.",
-				);
-			}
-			return requestInputReply(
-				"Question recorded; it will be delivered to the caller when this turn ends and the task pauses for their answer. End your turn now with a brief note that you are waiting; do not do further work on this task.",
-			);
-		},
-	});
-
 	pi.on("turn_end", () => {
 		engine.handleTurnEnd();
 	});
@@ -514,7 +442,7 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.on("session_start", async (_event, ctx) => {
 		ctxRef = ctx;
-		const executor = new HostSessionExecutor(engine, {
+		const jobs = new JobService(engine, {
 			materializeAttachments: async (files) =>
 				materializeAttachments(files, {
 					cwd: ctx.cwd ?? process.cwd(),
@@ -522,7 +450,7 @@ export default function (pi: ExtensionAPI): void {
 					checkPermission: (surface, value, agentName) =>
 						permissionService?.checkPermission?.(surface, value, agentName),
 				}),
-			onTaskReceived: () => {
+			onJobReceived: () => {
 				try {
 					ctx.ui.notify(`${name}: task received via HTTP :${port}`, "info");
 				} catch {
@@ -530,16 +458,15 @@ export default function (pi: ExtensionAPI): void {
 				}
 			},
 		});
-		const app = createSubagentApp({
+		const app = createLocalApp({
 			name,
-			description,
-			port,
+			instanceId,
 			authToken: authToken || undefined,
 			maxBodyBytes: DEFAULT_MAX_BODY_BYTES,
-			executor,
+			jobs,
 		});
 		try {
-			server = await listenSubagentServer(app, port);
+			server = await listenLocalServer(app, port);
 		} catch (error: unknown) {
 			ctx.ui.notify(
 				`${name}: receiver failed to listen on 127.0.0.1:${port}: ${errorMessage(error)}`,

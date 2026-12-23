@@ -1,7 +1,7 @@
 // Unit tests for the generic async primitives in
 // pi/extensions/subagents/async.ts (deadline arithmetic, signal
 // composition, abortable sleep, pollUntil outcomes). Deterministic
-// small-interval tests; the delegate_agent integration behaviour built on
+// small-interval tests; the talk_to_agent integration behaviour built on
 // these primitives is covered by tests/agent-tools.test.ts.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";

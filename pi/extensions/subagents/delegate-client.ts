@@ -1,22 +1,12 @@
-// Caller-side A2A request policy for delegation: dispatch, getTask
-// polling, the per-call wait timeout (which never cancels), cancel-on-abort,
-// and the strict stop transport behind stop_agent.
-// Error taxonomy lives in delegate-errors.ts; watcher suppression in agent-tools.ts.
-import {
-	createSubagentClient,
-	inputRequest,
-	isTaskWaitDone,
-	replyText,
-	userTextMessage,
-	TaskState,
-} from "./client.ts";
-import type { AttachmentRef, Client, Task } from "./client.ts";
-import {
-	combineSignals,
-	deadlineSignal,
-	pollUntil,
-	signalOrDeadline,
-} from "./async.ts";
+// Caller-side local-wire request policy for delegation: dispatch with a
+// client-generated job id, snapshot polling, the per-call wait timeout
+// (which never cancels), cancel-on-abort, and the strict stop transport
+// behind stop_agent. Error taxonomy lives in delegate-errors.ts;
+// watcher suppression in agent-tools.ts.
+import { randomUUID } from "node:crypto";
+import { cancelJob, getJob, submitJob } from "./client.ts";
+import type { AttachmentRef, JobSnapshot } from "./client.ts";
+import { deadlineSignal, pollUntil } from "./async.ts";
 import type { LaunchInfo } from "./launcher.ts";
 import type { RegisteredInstance } from "./delegate-instances.ts";
 import {
@@ -28,13 +18,13 @@ import {
 
 const POLL_INTERVAL_MS = 200;
 const CANCEL_TIMEOUT_MS = 5000;
-/** How long an abort waits for the dispatch ack so the task id can be cancelled instead of orphaned. */
+/** Grace window after abort for the dispatch ack so the job can be cancelled by id. */
 const ACK_GRACE_MS = 2000;
-/** Load-bearing omission: passing the caller signal would abort the dispatch fetch and lose the ack. */
-const DISPATCH_WITHOUT_CALLER_SIGNAL = {};
+/** Bounds a wedged submit fetch. Expiry never auto-cancels (only caller abort may cancel pre-ack); see the catch branch in delegateViaLocalWire. */
+const DISPATCH_TIMEOUT_MS = 30_000;
+const MS_PER_SECOND = 1000;
 /** Max wait timeout in seconds: Pi's bash tool cap (int32 milliseconds). */
 const MAX_TIMEOUT_SECONDS = 2_147_483.647;
-const MS_PER_SECOND = 1000;
 
 /**
  * Validate the caller-facing `timeout` (seconds, Pi bash-tool shape) and
@@ -69,13 +59,17 @@ export function resolveTimeoutMs(
 	return timeoutSeconds * MS_PER_SECOND;
 }
 
-async function bestEffortCancel(client: Client, taskId: string): Promise<void> {
-	await client
-		.cancelTask(
-			{ id: taskId, tenant: "", metadata: {} },
-			{ signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) },
-		)
-		.catch(() => undefined);
+async function bestEffortCancel(
+	endpoint: string,
+	token: string | undefined,
+	jobId: string,
+): Promise<void> {
+	await cancelJob(
+		endpoint,
+		token,
+		jobId,
+		AbortSignal.timeout(CANCEL_TIMEOUT_MS),
+	).catch(() => undefined);
 }
 
 function dispatchWithAbortGrace<T>(
@@ -141,156 +135,143 @@ function dispatchWithAbortGrace<T>(
 
 export type DelegateOutcome =
 	| { status: "completed"; reply: string; contextId: string; taskId: string }
-	| {
-			status: "input_required";
-			question: string;
-			contextId: string;
-			taskId: string;
-	  }
-	// Wait budget expired: the task keeps running server-side and its reply
-	// stays in the receiver's task store. Not an error and not retryable
-	// (retrying would queue duplicate work behind the still-running task).
+	// Wait budget expired: the job keeps running receiver-side and its
+	// reply stays in the retained result store. Not an error and not
+	// retryable (retrying would queue duplicate work).
 	| { status: "timeout"; contextId: string; taskId: string }
 	// The watcher delivers completion later; wait:false callers do not poll.
 	| { status: "working"; contextId: string; taskId: string };
 
-export async function delegateViaA2a(
+function completedOutcome(snapshot: JobSnapshot): DelegateOutcome {
+	const reply = snapshot.reply ?? "";
+	if (!reply) {
+		throw new DelegateError("empty_reply", "agent returned an empty reply");
+	}
+	return {
+		status: "completed",
+		reply,
+		contextId: snapshot.contextId,
+		taskId: snapshot.jobId,
+	};
+}
+
+function isTerminal(snapshot: JobSnapshot): boolean {
+	return snapshot.state !== "working";
+}
+
+/**
+ * Whether a pre-ack failure leaves it ambiguous whether the receiver
+ * accepted the submit: the dispatch timeout fired, or the connection
+ * was lost mid-flight. Connection refused is excluded: nothing was
+ * sent, so the caller may safely retry as a transport error.
+ */
+function isPreAckAmbiguous(error: unknown): boolean {
+	const name = error instanceof Error ? error.name : "";
+	if (name === "TimeoutError") {
+		return true;
+	}
+	if (error instanceof TypeError) {
+		const cause = error.cause;
+		const code =
+			cause instanceof Error && "code" in cause
+				? String(cause.code)
+				: undefined;
+		return code !== "ECONNREFUSED";
+	}
+	return false;
+}
+
+export async function delegateViaLocalWire(
 	info: LaunchInfo,
 	text: string,
 	contextId: string,
 	callerSignal?: AbortSignal,
 	opts?: {
 		attachments?: Array<AttachmentRef>;
-		resumeTaskId?: string;
 		/** Wait budget in ms, starting at the dispatch ack; undefined = unbounded. */
 		timeoutMs?: number;
 		wait?: boolean;
 	},
 ): Promise<DelegateOutcome> {
-	const { attachments, resumeTaskId, timeoutMs } = opts ?? {};
+	const { attachments, timeoutMs } = opts ?? {};
 	const endpoint = info.endpoint;
+	const token = info.token || undefined;
 	let waitDeadlineAt = Infinity;
-	const preAckFetchController = new AbortController();
-	const timeoutOutcome = (id: string): DelegateOutcome => ({
+	// The caller generates the job id, so it is known before the ack and
+	// an abort-before-ack can cancel by id instead of orphaning the job.
+	const jobId = randomUUID();
+	const timeoutOutcome = (): DelegateOutcome => ({
 		status: "timeout",
 		contextId,
-		taskId: id,
+		taskId: jobId,
 	});
 	if (callerSignal?.aborted) {
 		throw new DelegateError("aborted", abortError().message);
 	}
 
-	let client: Client;
-	try {
-		client = await createSubagentClient({
-			baseUrl: endpoint,
-			token: info.token,
-			signal: callerSignal,
-			// The SDK supplies per-call signals for transport fetches but none
-			// for the card fetch (client.ts makeFactory covers that one). When
-			// no per-call signal arrives, the wait deadline and the pre-ack
-			// teardown controller bound the fetch instead.
-			fetchImpl: (input, init) =>
-				fetch(input, {
-					...init,
-					signal:
-						init?.signal ??
-						combineSignals(
-							signalOrDeadline(undefined, waitDeadlineAt),
-							preAckFetchController.signal,
-						),
-				}),
-		});
-	} catch (error) {
-		throw classifyDelegateError(error, endpoint, callerSignal);
-	}
-
-	let taskId: string | undefined;
 	let cancelAttempted = false;
+	// True once the dispatch ack lands. Poll-phase failures never
+	// cancel here (an expired wait returns `timeout` with the job left
+	// running); pre-ack ambiguous failures also never cancel (below).
+	let dispatched = false;
 	const cancelOnce = async () => {
-		if (!taskId || cancelAttempted) {
+		if (cancelAttempted) {
 			return;
 		}
 		cancelAttempted = true;
-		await bestEffortCancel(client, taskId);
+		await bestEffortCancel(endpoint, token, jobId);
 	};
 	try {
 		const ack = await dispatchWithAbortGrace(
-			client.sendMessage(
-				{
-					tenant: "",
-					metadata: {},
-					message: userTextMessage(text, {
-						contextId,
-						taskId: resumeTaskId ?? "",
-						attachments,
-					}),
-					configuration: {
-						returnImmediately: true,
-						acceptedOutputModes: ["text/plain"],
-						taskPushNotificationConfig: undefined,
-					},
-				},
-				DISPATCH_WITHOUT_CALLER_SIGNAL,
+			submitJob(
+				endpoint,
+				token,
+				{ jobId, contextId, text, attachments },
+				AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
 			),
 			callerSignal,
-			(a) => ("id" in a ? a.id : undefined),
-			(id) => void bestEffortCancel(client, id),
+			(a) => a.jobId,
+			(id) => void bestEffortCancel(endpoint, token, id),
 		);
-		// A bare Message reply has no id: it completed without task polling.
-		if (!("id" in ack)) {
-			const reply = replyText(ack);
-			if (!reply) {
-				throw new DelegateError("empty_reply", "agent returned an empty reply");
-			}
-			return {
-				status: "completed",
-				reply,
-				contextId: ack.contextId || contextId,
-				taskId: ack.taskId || resumeTaskId || "",
-			};
-		}
-		const id = ack.id;
-		taskId = id;
+		dispatched = true;
 		if (timeoutMs !== undefined) {
 			waitDeadlineAt = performance.now() + timeoutMs;
 		}
-		if (resumeTaskId && id !== resumeTaskId) {
+		if (ack.jobId !== jobId) {
 			await cancelOnce();
 			throw new DelegateError(
 				"malformed_response",
-				`taskId mismatch: sent '${resumeTaskId}', got '${id}'`,
+				`jobId mismatch: sent '${jobId}', got '${ack.jobId}'`,
 			);
 		}
-		if (ack.contextId && ack.contextId !== contextId) {
+		if (ack.contextId !== contextId) {
 			await cancelOnce();
 			throw new DelegateError(
 				"malformed_response",
 				`contextId mismatch: sent '${contextId}', got '${ack.contextId}'`,
 			);
 		}
+		if (ack.state === "completed") {
+			return completedOutcome(ack);
+		}
+		if (ack.state === "failed" || ack.state === "cancelled") {
+			throw terminalFailure(ack);
+		}
 		if (opts?.wait === false) {
-			return {
-				status: "working",
-				contextId: ack.contextId || contextId,
-				taskId: id,
-			};
+			return { status: "working", contextId, taskId: jobId };
 		}
 		const outcome = await pollUntil({
 			initial: ack,
 			fetchState: () =>
-				client.getTask(
-					{ id, tenant: "" },
-					{
-						signal: Number.isFinite(waitDeadlineAt)
-							? deadlineSignal(callerSignal, waitDeadlineAt)
-							: callerSignal,
-					},
+				getJob(
+					endpoint,
+					token,
+					jobId,
+					Number.isFinite(waitDeadlineAt)
+						? deadlineSignal(callerSignal, waitDeadlineAt)
+						: callerSignal,
 				),
-			isDone: (t) => {
-				const s = t.status?.state;
-				return s !== undefined && isTaskWaitDone(s);
-			},
+			isDone: isTerminal,
 			deadlineAt: waitDeadlineAt,
 			signal: callerSignal,
 			intervalMs: POLL_INTERVAL_MS,
@@ -300,64 +281,52 @@ export async function delegateViaA2a(
 			throw new DelegateError("aborted", abortError().message);
 		}
 		if (outcome.kind === "deadline") {
-			return timeoutOutcome(id);
+			return timeoutOutcome();
 		}
-		const task: Task = outcome.state;
-		const state = task.status?.state;
-		if (task.contextId && task.contextId !== contextId) {
+		const snapshot = outcome.state;
+		if (snapshot.jobId !== jobId) {
 			throw new DelegateError(
 				"malformed_response",
-				`contextId mismatch: sent '${contextId}', got '${task.contextId}'`,
+				`jobId mismatch: sent '${jobId}', got '${snapshot.jobId}'`,
 			);
 		}
-		if (state === TaskState.TASK_STATE_COMPLETED) {
-			const reply = replyText(task);
-			if (!reply) {
-				throw new DelegateError("empty_reply", "agent returned an empty reply");
-			}
-			return {
-				status: "completed",
-				reply,
-				contextId: task.contextId,
-				taskId: task.id,
-			};
+		if (snapshot.contextId !== contextId) {
+			throw new DelegateError(
+				"malformed_response",
+				`contextId mismatch: sent '${contextId}', got '${snapshot.contextId}'`,
+			);
 		}
-		if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-			const question = inputRequest(task);
-			if (!question) {
-				throw new DelegateError(
-					"malformed_response",
-					"subagent task is input-required but carries no question",
-				);
-			}
-			return {
-				status: "input_required",
-				question,
-				contextId: task.contextId,
-				taskId: task.id,
-			};
+		if (snapshot.state === "completed") {
+			return completedOutcome(snapshot);
 		}
-		throw terminalFailure(task);
+		throw terminalFailure(snapshot);
 	} catch (error) {
 		if (error instanceof DelegateError) {
-			if (callerSignal?.aborted) {
-				preAckFetchController.abort();
+			if (callerSignal?.aborted && error.kind !== "aborted") {
+				await cancelOnce();
 			}
 			throw error;
 		}
-		if (taskId && callerSignal?.aborted) {
+		if (callerSignal?.aborted) {
 			await cancelOnce();
-		} else if (
-			taskId &&
+			throw new DelegateError("aborted", abortError().message);
+		}
+		if (
 			Number.isFinite(waitDeadlineAt) &&
 			performance.now() >= waitDeadlineAt
 		) {
 			// The poll fetch throws at the deadline instead of returning a
-			// deadline outcome; that expiry never cancels the task.
-			return timeoutOutcome(taskId);
+			// deadline outcome; that expiry never cancels the job.
+			return timeoutOutcome();
 		}
-		if (callerSignal?.aborted) {
-			preAckFetchController.abort();
+		if (!dispatched && isPreAckAmbiguous(error)) {
+			// The ack never landed, but the receiver may still create
+			// the job. Only caller abort cancels pre-ack, so never
+			// auto-cancel here: return a timeout outcome carrying the
+			// client-known jobId, which arms the completion watcher and
+			// gives stop_agent a handle, instead of a retryable error
+			// that would queue duplicate work.
+			return timeoutOutcome();
 		}
 		throw classifyDelegateError(error, endpoint, callerSignal);
 	}
@@ -366,49 +335,41 @@ export async function delegateViaA2a(
 export type StopStatus = "cancelled" | "cancel_requested" | "already_finished";
 
 /**
- * Strictly cancel a task on a resolved instance and confirm best-effort.
- * One deadline bounds the whole stop end to end (card fetch, cancel RPC,
- * confirmation): a wedged receiver cannot hold this open past the bound.
- * Throws a classified DelegateError when client creation or the cancel RPC
- * fails; callers restore any suppressed watcher on throw. timeoutMs
- * overrides the bound (tests shrink it; default is the production bound).
+ * Strictly cancel a job on a resolved instance and confirm from the
+ * cancel snapshot. One deadline bounds the whole stop end to end.
+ * Throws a classified DelegateError when the cancel call fails; callers
+ * restore any suppressed watcher on throw. timeoutMs overrides the
+ * bound (tests shrink it; default is the production bound).
  */
-export async function stopViaA2a(
+export async function stopViaLocalWire(
 	instance: RegisteredInstance,
-	taskId: string,
+	jobId: string,
 	timeoutMs: number = CANCEL_TIMEOUT_MS,
 ): Promise<StopStatus> {
 	const stopSignal = AbortSignal.timeout(timeoutMs);
-	let client: Client;
+	let snapshot: JobSnapshot;
 	try {
-		client = await createSubagentClient({
-			baseUrl: instance.endpoint,
-			token: instance.token,
-			signal: stopSignal,
-		});
-	} catch (error) {
-		throw classifyDelegateError(error, instance.endpoint, undefined);
-	}
-	try {
-		await client.cancelTask(
-			{ id: taskId, tenant: "", metadata: {} },
-			{ signal: stopSignal },
+		snapshot = await cancelJob(
+			instance.endpoint,
+			instance.token || undefined,
+			jobId,
+			stopSignal,
 		);
 	} catch (error) {
 		throw classifyDelegateError(error, instance.endpoint, undefined);
 	}
-	let status: StopStatus = "cancel_requested";
-	const task = await client
-		.getTask({ id: taskId, tenant: "" }, { signal: stopSignal })
-		.catch(() => undefined);
-	const state = task?.status?.state;
-	if (state === TaskState.TASK_STATE_CANCELED) {
-		status = "cancelled";
-	} else if (
-		state === TaskState.TASK_STATE_COMPLETED ||
-		state === TaskState.TASK_STATE_FAILED
-	) {
-		status = "already_finished";
+	if (snapshot.jobId !== jobId) {
+		throw new DelegateError(
+			"malformed_response",
+			`jobId mismatch: sent '${jobId}', got '${snapshot.jobId}'`,
+		);
 	}
-	return status;
+	switch (snapshot.state) {
+		case "cancelled":
+			return "cancelled";
+		case "working":
+			return "cancel_requested";
+		default:
+			return "already_finished";
+	}
 }

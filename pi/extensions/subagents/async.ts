@@ -6,7 +6,6 @@
 // AbortSignal.timeout: fractional values throw RangeError (Node 24).
 
 /** Integer milliseconds left until an absolute monotonic deadline, >= 0. */
-
 export function remainingMs(
 	deadlineAt: number,
 	now: number = performance.now(),

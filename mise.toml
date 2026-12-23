@@ -28,10 +28,79 @@ run = "./node_modules/.bin/oxfmt"
 description = "Verify formatting with oxfmt --check without writing"
 run = "./node_modules/.bin/oxfmt --check"
 
+# Static components, dispatched by declared inputs: mise runs a task
+# only when its sources changed since its last successful run (failed
+# tasks always retry). tests/check.sh stays the component executor.
+[tasks."check:shellcheck"]
+run = "sh tests/check.sh shellcheck"
+sources = [
+	".githooks/pre-commit",
+	".githooks/prepare-commit-msg",
+	".shellcheckrc",
+	"agent-workspace",
+	"bin/bench",
+	"bin/bench-commands/diff",
+	"bin/bench-commands/doctor",
+	"bin/bench-commands/edit",
+	"bin/lib/*.sh",
+	"bin/workspace-agent",
+	"bin/workspace-open",
+	"mise.toml",
+	"scripts/*.sh",
+	"scripts/pi-session-provenance",
+	"tests/*.sh",
+	"zellij/scripts/*.sh",
+]
+
+[tasks."check:portability"]
+run = "sh tests/check.sh portability"
+sources = ["agent-workspace", "bin/bench", "bin/bench-commands/*", "bin/lib/*.sh", "bin/workspace-agent", "bin/workspace-open", "mise.toml", "tests/portability.sh"]
+
+[tasks."check:commit-provenance"]
+run = "sh tests/check.sh commit-provenance"
+sources = [".githooks/prepare-commit-msg", "mise.toml", "scripts/pi-session-provenance", "tests/commit-provenance.sh"]
+
+[tasks."check:precommit-hook"]
+run = "sh tests/check.sh precommit-hook"
+sources = [".githooks/pre-commit", "mise.toml", "tests/precommit-hook.sh"]
+
+[tasks."check:docs"]
+run = "sh tests/check.sh docs-check"
+sources = ["**/*.md", "bin/bench", "bin/bench-commands/*", "bin/lib/bench-meta.sh", "mise.toml", "pi/settings.json", "tests/docs-check.sh"]
+
+# The extension task keeps its own affected selection (tests/extension-
+# check.sh via scripts/affected.ts); sources here only gate whether it
+# runs at all. The list mirrors FULL_INPUTS in scripts/affected.ts plus
+# the TypeScript trees.
+[tasks."check:extension"]
+run = "sh tests/extension-check.sh"
+sources = [
+	"**/*.ts",
+	".github/workflows/check.yml",
+	".oxfmtrc.json",
+	"mise.toml",
+	"oxlint.config.ts",
+	"package-lock.json",
+	"package.json",
+	"tests/changed-paths.sh",
+	"tests/extension-check.sh",
+	"tests/tsconfig.json",
+	"tsconfig.json",
+]
+
+[tasks."check:extension:full"]
+run = "sh tests/extension-check.sh --all"
+
+[tasks."check:core"]
+depends = ["check:shellcheck", "check:portability", "check:commit-provenance", "check:precommit-hook", "check:docs", "check:extension"]
+
+[tasks."check:full:core"]
+depends = ["check:shellcheck", "check:portability", "check:commit-provenance", "check:precommit-hook", "check:docs", "check:extension:full"]
+
 [tasks.check]
-# Fast loop: typecheck plus affected tests; static gate only when needed.
+# Fast loop: each component runs only when its declared inputs changed.
 description = "Fast, change-aware checks for the iteration loop"
-run = "sh tests/check-report.sh sh tests/check-fast.sh"
+run = "sh tests/check-report.sh mise run check:core"
 
 [tasks."update:pi"]
 description = "Update the pi pin in sync everywhere: mise.toml, package.json (@earendil-works/pi-coding-agent, plus typebox matched to that build's typebox dependency), package-lock.json, and the installed pi binary. Usage: mise run update:pi [-- --dry-run] [VERSION]. No VERSION resolves via `mise latest pi` (respects minimum_release_age); an explicit VERSION must pass the same gate."
@@ -42,6 +111,8 @@ description = "Update the Pi extension package pins in pi/settings.json (and pi/
 run = "sh scripts/update-extensions.sh"
 
 [tasks."check:full"]
-# Full gate: what CI runs. Preserves every check the individual scripts do.
+# Full gate: what CI runs. --force overrides sources skipping; the
+# extension task is the --all variant, so every check runs regardless
+# of mise's up-to-date state.
 description = "Full gate: every static and behavioral check"
-run = "sh tests/check-report.sh sh tests/check-fast.sh --full"
+run = "sh tests/check-report.sh mise run --force check:full:core"

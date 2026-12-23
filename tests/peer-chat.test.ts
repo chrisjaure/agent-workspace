@@ -7,17 +7,17 @@
 import assert from "node:assert/strict";
 import {
 	chmodSync,
+	existsSync,
 	readFileSync,
-	readdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { afterEach, describe, test } from "node:test";
 import factory, { DISCOVERY_DIR } from "../experiments/peer-chat/extension.ts";
 import type { PeerEntry } from "../experiments/peer-chat/extension.ts";
-import { toJsonObject } from "../pi/extensions/subagents/client.ts";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
 
@@ -87,7 +87,7 @@ class FakeSession {
 
 	ctx = {
 		hasUI: true,
-		cwd: "/home/chrisjaure/agent-workspace",
+		cwd: process.cwd(),
 		sessionManager: { getSessionId: () => this.sessionId },
 		ui: {
 			notify: (text: string) => {
@@ -122,17 +122,22 @@ class FakeSession {
 	}
 
 	entry(): PeerEntry {
-		const parsed = toJsonObject(
-			JSON.parse(
-				readFileSync(
-					path.join(DISCOVERY_DIR, `${this.sessionId}.json`),
-					"utf8",
-				),
-			) as unknown,
+		const raw: unknown = JSON.parse(
+			readFileSync(path.join(DISCOVERY_DIR, `${this.sessionId}.json`), "utf8"),
 		);
-		assert.ok(parsed, "discovery entry is a JSON object");
-		const { label, sessionId, pid, port, token, cwd, startedAt, inbox } =
-			parsed;
+		assert.ok(
+			typeof raw === "object" && raw !== null && !Array.isArray(raw),
+			"discovery entry is a JSON object",
+		);
+		const fields = new Map(Object.entries(raw));
+		const label = fields.get("label");
+		const sessionId = fields.get("sessionId");
+		const pid = fields.get("pid");
+		const port = fields.get("port");
+		const token = fields.get("token");
+		const cwd = fields.get("cwd");
+		const startedAt = fields.get("startedAt");
+		const inbox = fields.get("inbox");
 		if (
 			typeof label !== "string" ||
 			typeof sessionId !== "string" ||
@@ -159,9 +164,10 @@ class FakeSession {
 }
 
 let idCounter = 0;
+const runTag = randomBytes(2).toString("hex");
 function nextId(): string {
 	idCounter++;
-	return `01a2a2e9-0000-7000-8000-${String(idCounter).padStart(12, "0")}`;
+	return `01a2a2e9-${runTag}-7000-8000-${String(idCounter).padStart(12, "0")}`;
 }
 
 function loadFactory(s: FakeSession): void {
@@ -221,7 +227,10 @@ async function rawSend(
 	const entry = to.entry();
 	let res: Response;
 	// A pooled keep-alive socket to a previous pair's recycled port can
-	// fail once with "other side closed"; retry on a fresh socket.
+	// fail once with "other side closed"; retry on a fresh socket. A
+	// retry after server-side processing could double-deliver; benign
+	// for these probes, and unreachable for honest sends (the extension
+	// retries only its card fetch, never the POST).
 	for (let attempt = 0; ; attempt++) {
 		try {
 			res = await fetch(`http://127.0.0.1:${entry.port}/`, {
@@ -265,29 +274,6 @@ async function rawSend(
 		}
 	}
 	return JSON.stringify(await res.json());
-}
-
-// The SDK client does not retry a failed agent-card fetch, and a fresh
-// pair's first send can race listener startup; retry at harness level.
-async function invite(
-	from: FakeSession,
-	to: FakeSession,
-	label: string,
-	text: string,
-): Promise<void> {
-	const before = to.sent.length;
-	for (let attempt = 0; attempt < 5; attempt++) {
-		await from.command("invite", `${label} ${text}`);
-		if (to.sent.length > before) {
-			return;
-		}
-		await new Promise((resolve) => {
-			setTimeout(resolve, 50);
-		});
-	}
-	assert.fail(
-		`invite to ${label} never delivered: ${from.notices.join(" | ")}`,
-	);
 }
 
 describe("peer-chat load gating", () => {
@@ -344,8 +330,19 @@ describe("peer-chat grant economy and kick", () => {
 		assert.ok(cold.includes("replies-only"), cold);
 		assert.equal(a.sent.length, 0);
 
+		// Receiver backstop: a raw cold start (modified sender ignoring
+		// the local refusal) is refused by A itself, nothing delivered.
+		const rawCold = await rawSend(a, {
+			fromSessionId: b.sessionId,
+			fromLabel: labelB,
+			invite: false,
+			as: "start",
+		});
+		assert.ok(rawCold.includes("replies-only"), rawCold);
+		assert.equal(a.sent.length, 0);
+
 		// /invite is the first start and mints the peer's reply grant.
-		await invite(a, b, labelB, "come look at this");
+		await a.command("invite", `${labelB} come look at this`);
 		assert.equal(b.sent.length, 1);
 		assert.equal(b.sent[0]?.invite, true);
 
@@ -375,7 +372,7 @@ describe("peer-chat grant economy and kick", () => {
 		assert.equal(a.sent.length, 1);
 
 		// Only a fresh /invite from A restores the chat.
-		await invite(a, b, labelB, "back again");
+		await a.command("invite", `${labelB} back again`);
 		assert.equal(b.sent.length, 3);
 		const restored = await b.send(labelA, "thanks for re-inviting");
 		assert.ok(restored.includes("as reply"), restored);
@@ -385,7 +382,7 @@ describe("peer-chat grant economy and kick", () => {
 	test("bare /kick uses the picker and confirms before cutting", async () => {
 		const [a, b] = await startPair();
 		const labelB = b.entry().label;
-		await invite(a, b, labelB, "hi");
+		await a.command("invite", `${labelB} hi`);
 
 		// Declining the confirmation leaves the chat intact.
 		a.confirmResult = false;
@@ -477,25 +474,29 @@ describe("peer-chat invite prompt and discovery posture", () => {
 
 	test("loop guard wakes at most six consecutive peer turns", async () => {
 		const [a, b] = await startPair();
-		await invite(a, b, b.entry().label, "hi");
+		await a.command("invite", `${b.entry().label} hi`);
 		await b.fire("input", { source: "interactive" });
 		b.sent.length = 0;
 		// A spends its minted grant on the first reply, then re-invites are
 		// needed; use invite-framed sends via /invite for the flood instead.
 		for (let i = 0; i < 8; i++) {
-			await invite(a, b, b.entry().label, `flood ${i}`);
+			await a.command("invite", `${b.entry().label} flood ${i}`);
 		}
 		const triggers = b.sent.map((m) => m.triggerTurn);
 		assert.equal(triggers.filter(Boolean).length, 6);
 		assert.equal(triggers[6], false);
+		assert.equal(triggers[7], false);
+		// Human input resets the counter: the next peer message wakes again.
+		await b.fire("input", { source: "interactive" });
+		await a.command("invite", `${b.entry().label} after reset`);
+		assert.equal(b.sent.at(-1)?.triggerTurn, true);
 	});
 
-	test("discovery dir contains only live test sessions after shutdown", async () => {
+	test("session_shutdown removes the discovery file", async () => {
 		const [a] = await startPair();
-		const before = readdirSync(DISCOVERY_DIR).filter((f) =>
-			f.startsWith("01a2a2e9-"),
-		);
-		assert.equal(before.length, 2);
-		void a;
+		const file = path.join(DISCOVERY_DIR, `${a.sessionId}.json`);
+		assert.ok(existsSync(file));
+		await a.fire("session_shutdown");
+		assert.ok(!existsSync(file));
 	});
 });

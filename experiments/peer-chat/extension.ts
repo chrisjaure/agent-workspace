@@ -278,9 +278,20 @@ export default function (pi: ExtensionAPI) {
 			],
 			cardResolver: new DefaultAgentCardResolver({ fetchImpl: fetch }),
 		});
-		const client: Client = await factory.createFromUrl(
-			`http://127.0.0.1:${peer.port}`,
-		);
+		// createFromUrl fetches the agent card (idempotent GET): retry it
+		// once, since a pooled keep-alive socket to a recycled port can
+		// fail the first attempt. The SendMessage POST below is never
+		// retried, so a delivered message cannot duplicate.
+		const url = `http://127.0.0.1:${peer.port}`;
+		let client: Client;
+		try {
+			client = await factory.createFromUrl(url);
+		} catch {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 50);
+			});
+			client = await factory.createFromUrl(url);
+		}
 		const timeout = AbortSignal.timeout(SEND_TIMEOUT_MS);
 		const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 		const message: Message = {

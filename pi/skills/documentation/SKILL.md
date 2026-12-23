@@ -1,6 +1,6 @@
 ---
 name: documentation
-description: "Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), deciding where a fact belongs, or changing commands, configuration, or behavior that docs describe. Triggers on: 'update the docs', 'document X', 'fix the README', writing doc sections, and code changes whose docs must be updated in the same change. Governs where facts live, what may be duplicated, and when indexes are justified."
+description: "Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), deciding where a fact belongs, or when a code change alters behavior docs describe — governs duplication, indexes, and canonical homes."
 ---
 
 # documentation

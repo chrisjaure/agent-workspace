@@ -45,7 +45,7 @@ Pass Pi arguments after the launcher's `--` separator; see [Zellij configuration
 
 In Pi, auto-approve covers this session's own asks and asks its subagents forward to it; a `deny` rule or an authorizer-chain denial still blocks, and self-protected asks (editing the permission policy itself) still reach a human. The status bar shows `auto-approve` while it is on.
 
-Auto-approve is per-session state in the extension, never read from or written to a config file; the retired `yoloMode` config key is no longer read (v55 warns if it is set). To toggle it inside a running session instead, use `/permission-system:auto-approve on`.
+Auto-approve is per-session state in the extension, never read from or written to a config file. To toggle it inside a running session instead, use `/permission-system:auto-approve on`.
 
 ## Malleability scorecard
 

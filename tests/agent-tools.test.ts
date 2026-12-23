@@ -515,6 +515,7 @@ function registerFakeSession(opts: {
 		retryMaxMs?: number;
 		backoffFactor?: number;
 	};
+	stopTimeoutMs?: number;
 }) {
 	const handlers = new Map<
 		string,
@@ -546,6 +547,7 @@ function registerFakeSession(opts: {
 				(() => ({ endpoint: opts.endpoint, token: opts.token })),
 			stateDir: opts.stateDir,
 			watcherRetry: opts.watcherRetry,
+			stopTimeoutMs: opts.stopTimeoutMs,
 		},
 	);
 	return {
@@ -1863,25 +1865,30 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 	test("stop_agent bounds a hanging card fetch end to end", async () => {
 		const fake = await startFakeA2aServer();
 		fake.state.hangCard = true;
-		stopResolveBehavior = () => ({
-			endpoint: fake.endpoint,
-			token: "fake-token",
-		});
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-stop-"));
 		try {
+			// Stop bound shrinks from the production 5s to 50ms; the
+			// assertion window below fails if the override is ignored.
+			const session = registerFakeSession({
+				stateDir,
+				endpoint: fake.endpoint,
+				token: "fake-token",
+				stopTimeoutMs: 50,
+			});
 			const startedAt = Date.now();
-			const res = await stopTool.execute("t-stop-hangcard", {
+			const res = await session.tools[1].execute("t-stop-hangcard", {
 				name: "tester",
 				contextId: "ctx-hang",
 				taskId: "fake-task-1",
 			});
 			assert.ok(
-				Date.now() - startedAt < 9000,
-				"stop returned near its 5s bound despite the wedged card fetch",
+				Date.now() - startedAt < 2000,
+				"stop returned near its injected bound despite the wedged card fetch",
 			);
 			assert.ok(res.details.error, "wedged card fetch surfaces as an error");
 			assert.equal(res.details.status, undefined);
 		} finally {
-			stopResolveBehavior = () => ({ endpoint, token: TOKEN });
+			rmSync(stateDir, { recursive: true, force: true });
 			await fake.close();
 		}
 	});

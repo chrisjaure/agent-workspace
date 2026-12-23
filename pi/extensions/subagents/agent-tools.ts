@@ -102,6 +102,8 @@ export interface DelegateDeps {
 	resolveInstance?: (name: string, contextId: string) => RegisteredInstance;
 	/** Base dir for persisted watcher entries (tests; default: workspace state dir). */
 	stateDir?: string;
+	/** Stop end-to-end bound in ms (tests shrink it; production default 5s when unset). */
+	stopTimeoutMs?: number;
 	/** Watcher retry/backoff overrides (tests shrink real-timer backoff; production defaults when unset). */
 	watcherRetry?: Pick<
 		CompletionWatcherOptions,
@@ -381,7 +383,11 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				const suppressed = watcher.stopWatching(params.taskId);
 				let status: StopStatus;
 				try {
-					status = await stopViaA2a(instance, params.taskId);
+					status = await stopViaA2a(
+						instance,
+						params.taskId,
+						deps.stopTimeoutMs,
+					);
 				} catch (error) {
 					// Stopping failed: restore the suppressed watcher so a
 					// still-running task's result is not silently lost.

@@ -23,20 +23,18 @@ export interface SessionEntryLike {
 	message?: { role?: string; content?: unknown };
 }
 
-/** One content part of a dispatched user message (mirrors Pi's TextContent/ImageContent). */
 export type JobContentPart =
 	| { type: "text"; text: string }
 	| { type: "image"; data: string; mimeType: string };
 
-/** The host TUI session a job runs in, as the engine needs it. */
 export interface HostSession {
 	/** Current session branch entries, oldest first. */
 	branch(): Array<SessionEntryLike>;
-	/** Deliver a user message that starts a turn (follow-up delivery). */
+	/** Starts a turn; content queues as follow-ups behind the active turn. */
 	dispatch(content: string | Array<JobContentPart>): void;
-	/** Abort the running turn (fire-and-forget; settle arrives separately). */
+	/** Fire-and-forget abort; the real settle arrives separately. */
 	abort(): void;
-	/** Touch the launcher's last-seen registry (idle-reap heartbeat). */
+	/** Bumps the launcher last-seen registry so an idle pane is not reaped mid-job. */
 	touchActivity(): void;
 }
 
@@ -52,9 +50,8 @@ export interface JobHandle {
 	contextId: string;
 	/** Resolves exactly once with the job's outcome. Never rejects. */
 	done: Promise<JobOutcome>;
-	/** True once the outcome has been decided (cancel after this is a no-op). */
+	/** True once the outcome is decided; cancel() then no-ops. */
 	readonly settled: boolean;
-	/** Cancel via the engine (queued: never dispatched; running: abort). */
 	cancel(): boolean;
 }
 
@@ -62,7 +59,6 @@ export interface JobEngineOptions {
 	host: HostSession;
 	/** Abort a job after this many turns; 0 = unlimited. */
 	maxTurns: number;
-	/** Registry heartbeat interval while a job runs. */
 	heartbeatMs?: number;
 }
 
@@ -77,10 +73,8 @@ interface InternalJob {
 	dispatched: boolean;
 	snapshotIndex: number;
 	turns: number;
-	/** Question recorded via request_input during this job, if any. */
 	inputRequest: string | null;
 	budgetExceeded: boolean;
-	aborting: boolean;
 	abortReason: AbortReason | null;
 	resolveSettled: (() => void) | null;
 	settledPromise: Promise<void>;
@@ -149,7 +143,6 @@ export class HostSessionJobEngine {
 			turns: 0,
 			inputRequest: null,
 			budgetExceeded: false,
-			aborting: false,
 			abortReason: null,
 			resolveSettled: null,
 			settledPromise: Promise.resolve(),
@@ -167,8 +160,6 @@ export class HostSessionJobEngine {
 			job.wakeAbort = r;
 		});
 		this.jobs.set(job.taskId, job);
-		// Serialize through the chain; a job cancelled while queued resolves
-		// done immediately (see cancel) and run() skips it when reached.
 		this.chain = this.chain.then(() => this.run(job));
 		const self = this;
 		return {
@@ -184,9 +175,8 @@ export class HostSessionJobEngine {
 
 	/**
 	 * Cancel a queued or running job by task id. Queued jobs are decided
-	 * immediately and never dispatched; running jobs are aborted and their
-	 * outcome resolves once the aborted turn's real settle arrives.
-	 * Returns false when the job is unknown or already settled.
+	 * immediately and never dispatched; running jobs abort and resolve once
+	 * the aborted turn's real settle arrives. False if unknown or settled.
 	 */
 	cancel(taskId: string): boolean {
 		const job = this.jobs.get(taskId);
@@ -201,15 +191,12 @@ export class HostSessionJobEngine {
 			this.requestAbort(job, "cancelled");
 			return true;
 		}
-		// Dispatched but not active should not happen (dispatch sets active
-		// until settle); treat as settled rather than aborting a later job.
 		return false;
 	}
 
 	/**
-	 * Record a subagent's request for caller input (via its request_input
-	 * tool) against the active job. First call wins for the job. Returns
-	 * false when no job is running (no caller is waiting to be asked).
+	 * Record a subagent's request for caller input against the active job.
+	 * First call wins. Records nothing when no job is running.
 	 */
 	requestInput(question: string): {
 		recorded: boolean;
@@ -246,15 +233,13 @@ export class HostSessionJobEngine {
 	}
 
 	handleAgentSettled(): void {
-		// A settle only resolves the active job when it can belong to that
-		// job (its user entry is in the branch and it produced a turn). A
-		// late settle from a previously timed-out job is ignored here and
-		// cannot steal the next job's reply. An aborting job settles on its
-		// real agent_settled even when it produced no qualifying turn.
 		if (!this.active?.resolveSettled) {
 			return;
 		}
-		if (!this.active.aborting && !this.settleBelongsTo(this.active)) {
+		if (
+			this.active.abortReason === null &&
+			!this.settleBelongsTo(this.active)
+		) {
 			return;
 		}
 		const r = this.active.resolveSettled;
@@ -272,13 +257,10 @@ export class HostSessionJobEngine {
 		job.resolveDone = null;
 	}
 
-	// First abort reason wins (cancelled beats budget): it
-	// decides the job's outcome after the real settle arrives.
 	private requestAbort(job: InternalJob, reason: AbortReason): void {
-		if (job.aborting) {
+		if (job.abortReason !== null) {
 			return;
 		}
-		job.aborting = true;
 		job.abortReason = reason;
 		try {
 			this.host.abort();
@@ -291,7 +273,7 @@ export class HostSessionJobEngine {
 	private async run(job: InternalJob): Promise<void> {
 		if (job.settled) {
 			return;
-		} // cancelled while queued; done already resolved
+		}
 		this.host.touchActivity();
 		const heartbeat = setInterval(
 			() => this.host.touchActivity(),
@@ -307,33 +289,15 @@ export class HostSessionJobEngine {
 				job.abortPromise.then(() => "abort" as const),
 			]);
 			if (first !== "settled") {
-				// An abort was requested (cancel or budget): hold the queue
-				// until the aborted turn's real agent_settled arrives, so
-				// late turn_ends/replies cannot cross into the next job.
+				// Hold the queue until the real settle: late turns or replies
+				// from the aborted turn must not cross into the next job.
 				await job.settledPromise;
 			}
-			if (job.abortReason === "cancelled") {
-				this.finish(job, { kind: "cancelled" });
-			} else if (job.inputRequest !== null) {
-				// Cancelled above outranks a pending question, but a
-				// recorded question outranks budget: budget may trip on the
-				// very turn that asked (max_turns: 1 asks always would),
-				// and the caller must still receive the question. A
-				// normally settled turn with a recorded question is
-				// input_required, never a reply.
-				this.finish(job, {
-					kind: "input_required",
-					question: job.inputRequest ?? "",
-				});
-			} else if (job.budgetExceeded) {
-				this.finish(job, { kind: "budget_exceeded", turns: job.turns });
-			} else {
-				const reply = this.replyFor(job);
-				this.finish(
-					job,
-					reply ? { kind: "completed", reply } : { kind: "empty_reply" },
-				);
-			}
+			this.finish(job, this.outcomeAfterSettle(job));
+		} catch {
+			// A throwing branch/dispatch must not wedge the queue: settle
+			// this job cancelled so the chain keeps moving.
+			this.finish(job, { kind: "cancelled" });
 		} finally {
 			clearInterval(heartbeat);
 			if (this.active === job) {
@@ -343,13 +307,21 @@ export class HostSessionJobEngine {
 		}
 	}
 
-	// Index of the job's own user entry: the first user entry at or after
-	// the dispatch snapshot whose text contains the job text. Replies and
-	// settle checks are measured from this index, not the snapshot, so a
-	// human message appended while the job was queued cannot be mistaken
-	// for the job (or vice versa). Falls back to the snapshot when no
-	// matching entry is found yet (job not delivered).
-	private userIndexAfter(job: InternalJob): number {
+	private outcomeAfterSettle(job: InternalJob): JobOutcome {
+		if (job.abortReason === "cancelled") {
+			return { kind: "cancelled" };
+		}
+		if (job.inputRequest !== null) {
+			return { kind: "input_required", question: job.inputRequest };
+		}
+		if (job.budgetExceeded) {
+			return { kind: "budget_exceeded", turns: job.turns };
+		}
+		const reply = this.replyFor(job);
+		return reply ? { kind: "completed", reply } : { kind: "empty_reply" };
+	}
+
+	private findOwnUserIndex(job: InternalJob): number {
 		const b = this.host.branch();
 		for (let i = job.snapshotIndex; i < b.length; i++) {
 			const e = b[i];
@@ -380,17 +352,14 @@ export class HostSessionJobEngine {
 	}
 
 	private replyFor(job: InternalJob): string {
-		const idx = this.userIndexAfter(job);
+		const idx = this.findOwnUserIndex(job);
 		return this.lastAssistantAfter(idx >= 0 ? idx : job.snapshotIndex);
 	}
 
 	private settleBelongsTo(job: InternalJob): boolean {
-		if (this.userIndexAfter(job) < 0) {
+		if (this.findOwnUserIndex(job) < 0) {
 			return false;
 		}
-		// A turn (or budget abort) is the ownership signal. Assistant text
-		// after the user entry is not: a foreign/late entry appended in
-		// this window would otherwise qualify and steal the settle.
-		return job.turns > 0 || job.budgetExceeded;
+		return job.turns > 0;
 	}
 }

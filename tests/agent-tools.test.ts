@@ -1205,6 +1205,29 @@ describe("delegateViaA2a client (SDK stub server)", () => {
 		stubExecutor.mode = "ok";
 	});
 
+	test("caller abort during dispatch still cancels the acked task (dispatch carries no caller signal)", async () => {
+		stubExecutor.mode = "hang";
+		const controller = new AbortController();
+		const pending = delegateViaA2a(
+			infoFor(),
+			"abort during dispatch job",
+			"ctx-1",
+			controller.signal,
+		);
+		pending.catch(() => {});
+		await waitFor(() =>
+			stubExecutor.started.some((s) => s.text === "abort during dispatch job"),
+		);
+		const taskId = stubExecutor.started.find(
+			(s) => s.text === "abort during dispatch job",
+		)!.id;
+		controller.abort();
+		const err = await errorKindOf(pending);
+		assert.equal(err.kind, "aborted");
+		await waitFor(() => stubExecutor.cancelSeen.includes(taskId));
+		stubExecutor.mode = "ok";
+	});
+
 	test("wait timeout returns a timeout outcome without cancelling; the task still completes", async () => {
 		stubExecutor.mode = "slow";
 		try {

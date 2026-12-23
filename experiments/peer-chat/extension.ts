@@ -811,7 +811,9 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		if (await startListening(ctx)) {
-			// A prior command opt-in survives reload with its tool.
+			// A prior command opt-in survives a same-instance
+			// session_start re-fire with its tool. (A /reload that
+			// builds a fresh extension instance resets to config.)
 			if (sessionOverride !== null) setPeerSendActive(true);
 		}
 	});

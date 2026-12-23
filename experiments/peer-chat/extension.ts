@@ -5,6 +5,11 @@
 // peer_send tool plus /invite and /peers commands. Loaded inside a
 // launched subagent pane (AGENT_LOCAL_PORT / AGENT_INSTANCE_ID set) the
 // extension registers nothing: subagents never peer sideways or down.
+// Security posture: loopback only; discovery files are 0600 in a 0700
+// tmpdir subdir and carry that session's bearer token, so the trust
+// boundary is the local uid. The agent card is unauthenticated and
+// reveals only the label. SessionId binding stops label spoofing; it
+// is not authentication against a same-uid process.
 // Load explicitly with
 // `pi -e experiments/peer-chat/extension.ts` (env PEER_MVP_NAME=<label>
 // per pane); delete this folder to end the experiment.
@@ -104,6 +109,15 @@ interface PeerChatMeta {
 
 function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
+}
+
+function writeDiscoveryFile(file: string, entry: PeerEntry): void {
+	mkdirSync(DISCOVERY_DIR, { recursive: true, mode: 0o700 });
+	chmodSync(DISCOVERY_DIR, 0o700);
+	// Unlink first so the create mode applies on reload over a stale file
+	// instead of inheriting whatever mode the old file had.
+	rmSync(file, { force: true });
+	writeFileSync(file, JSON.stringify(entry), { mode: 0o600 });
 }
 
 function pidAlive(pid: number): boolean {
@@ -677,9 +691,7 @@ export default function (pi: ExtensionAPI) {
 			inbox: inboxMode,
 		};
 		discoveryPath = path.join(DISCOVERY_DIR, `${sessionId}.json`);
-		mkdirSync(DISCOVERY_DIR, { recursive: true });
-		writeFileSync(discoveryPath, JSON.stringify(me), { mode: 0o600 });
-		chmodSync(discoveryPath, 0o600); // reload over a stale file keeps old mode otherwise
+		writeDiscoveryFile(discoveryPath, me);
 		ctx.ui.notify(
 			`peer-chat: listening as "${label}" on 127.0.0.1:${port}`,
 			"info",
@@ -802,10 +814,7 @@ export default function (pi: ExtensionAPI) {
 				if (me) {
 					me = { ...me, inbox: inboxMode };
 					if (discoveryPath) {
-						writeFileSync(discoveryPath, JSON.stringify(me), {
-							mode: 0o600,
-						});
-						chmodSync(discoveryPath, 0o600);
+						writeDiscoveryFile(discoveryPath, me);
 					}
 				}
 				ctx.ui.notify(`peer-chat: inbox mode is now "${inboxMode}".`, "info");

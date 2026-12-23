@@ -1,0 +1,640 @@
+// Standalone experiment: attended pi sessions chat with each other over
+// A2A. Deliberately shares no code with pi/extensions/subagents/ (no
+// launcher, registry, or job engine): each loaded session listens on
+// loopback, announces itself in a tmpdir discovery file, and exposes a
+// peer_send tool plus /invite and /peers commands. Load explicitly with
+// `pi -e experiments/peer-chat/extension.ts` (env PEER_MVP_NAME=<label>
+// per pane); delete this folder to end the experiment.
+//
+// On the wire this is a message-mode A2A agent: SendMessage is acked
+// immediately with a Message, the text is injected into the live session
+// as a followUp custom message, and the model replies later with its own
+// SendMessage in the same contextId.
+import {
+	createHash,
+	randomBytes,
+	randomUUID,
+	timingSafeEqual,
+} from "node:crypto";
+import {
+	chmodSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createServer as createNetServer } from "node:net";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
+import { Type } from "typebox";
+import { Role } from "@a2a-js/sdk";
+import type { AgentCard, Message } from "@a2a-js/sdk";
+import {
+	AgentEvent,
+	DefaultRequestHandler,
+	InMemoryTaskStore,
+} from "@a2a-js/sdk/server";
+import type { AgentExecutor } from "@a2a-js/sdk/server";
+import {
+	agentCardHandler,
+	jsonRpcHandler,
+	UserBuilder,
+} from "@a2a-js/sdk/server/express";
+import {
+	ClientFactory,
+	DefaultAgentCardResolver,
+	JsonRpcTransportFactory,
+	createAuthenticatingFetchWithRetry,
+} from "@a2a-js/sdk/client";
+import type {
+	AuthenticationHandler,
+	Client,
+	HttpHeaders,
+} from "@a2a-js/sdk/client";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const DISCOVERY_DIR = path.join(tmpdir(), "pi-peer-mvp");
+const PORT_BASE = 9921;
+const PORT_SPAN = 100;
+const MAX_TEXT_CHARS = 8_000;
+const LOOP_CAP = 6;
+const SEND_TIMEOUT_MS = 5_000;
+
+interface PeerEntry {
+	label: string;
+	sessionId: string;
+	pid: number;
+	port: number;
+	token: string;
+	cwd: string;
+	startedAt: number;
+}
+
+interface PeerChatMeta {
+	fromLabel?: string;
+	fromSessionId?: string;
+	contextId?: string;
+	invite?: boolean;
+}
+
+function errorMessage(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
+
+function pidAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function listPeers(excludeSessionId: string): Array<PeerEntry> {
+	let names: Array<string>;
+	try {
+		names = readdirSync(DISCOVERY_DIR);
+	} catch {
+		return [];
+	}
+	const peers: Array<PeerEntry> = [];
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const file = path.join(DISCOVERY_DIR, name);
+		let entry: PeerEntry;
+		try {
+			entry = JSON.parse(readFileSync(file, "utf8")) as PeerEntry;
+		} catch {
+			continue;
+		}
+		if (!pidAlive(entry.pid)) {
+			// Crashed or killed sessions never run session_shutdown.
+			rmSync(file, { force: true });
+			continue;
+		}
+		if (entry.sessionId !== excludeSessionId) peers.push(entry);
+	}
+	return peers;
+}
+
+function findFreePort(): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const tryPort = (port: number): void => {
+			if (port >= PORT_BASE + PORT_SPAN) {
+				reject(
+					new Error(
+						`no free port in ${PORT_BASE}..${PORT_BASE + PORT_SPAN - 1}`,
+					),
+				);
+				return;
+			}
+			const probe = createNetServer();
+			probe.once("error", (err: NodeJS.ErrnoException) => {
+				if (err.code === "EADDRINUSE") tryPort(port + 1);
+				else reject(err);
+			});
+			// Probe-and-reuse has a small race window; fine for this experiment.
+			probe.listen(port, "127.0.0.1", () => {
+				probe.close(() => resolve(port));
+			});
+		};
+		tryPort(PORT_BASE);
+	});
+}
+
+function pairContextId(a: string, b: string): string {
+	// Hash the full pair: session IDs are time-ordered (UUIDv7), so any
+	// prefix slice collides for sessions started in the same millisecond.
+	const [x, y] = [a, b].sort();
+	const hash = createHash("sha256")
+		.update(`${x}:${y}`)
+		.digest("hex")
+		.slice(0, 12);
+	return `chat-${hash}`;
+}
+
+function textReply(text: string) {
+	return { content: [{ type: "text" as const, text }], details: {} };
+}
+
+export default function (pi: ExtensionAPI) {
+	let me: PeerEntry | null = null;
+	let server: Server | null = null;
+	let discoveryPath: string | null = null;
+	const roster = new Map<string, string>(); // peer label -> contextId
+	let consecutivePeerTurns = 0;
+
+	const contextFor = (peer: PeerEntry): string => {
+		if (!me) return pairContextId(peer.sessionId, peer.sessionId);
+		let ctxId = roster.get(peer.label);
+		if (!ctxId) {
+			ctxId = pairContextId(me.sessionId, peer.sessionId);
+			roster.set(peer.label, ctxId);
+		}
+		return ctxId;
+	};
+
+	const findPeer = (label: string): PeerEntry | undefined =>
+		listPeers(me?.sessionId ?? "").find((p) => p.label === label);
+
+	const sendToPeer = async (
+		peer: PeerEntry,
+		text: string,
+		meta: PeerChatMeta,
+		signal?: AbortSignal,
+	): Promise<string> => {
+		if (!me) throw new Error("this session is not listening yet");
+		const auth: AuthenticationHandler = {
+			headers: async (): Promise<HttpHeaders> => ({
+				Authorization: `Bearer ${peer.token}`,
+			}),
+			shouldRetryWithHeaders: async () => undefined,
+		};
+		const factory = new ClientFactory({
+			transports: [
+				new JsonRpcTransportFactory({
+					fetchImpl: createAuthenticatingFetchWithRetry(fetch, auth),
+				}),
+			],
+			cardResolver: new DefaultAgentCardResolver({ fetchImpl: fetch }),
+		});
+		const client: Client = await factory.createFromUrl(
+			`http://127.0.0.1:${peer.port}`,
+		);
+		const timeout = AbortSignal.timeout(SEND_TIMEOUT_MS);
+		const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+		const message: Message = {
+			messageId: randomUUID(),
+			contextId: meta.contextId ?? "",
+			taskId: "",
+			role: Role.ROLE_USER,
+			parts: [
+				{
+					content: { $case: "text", value: text },
+					metadata: {},
+					filename: "",
+					mediaType: "text/plain",
+				},
+			],
+			metadata: {
+				peerChat: {
+					fromLabel: me.label,
+					fromSessionId: me.sessionId,
+					invite: meta.invite ?? false,
+				},
+			},
+			extensions: [],
+			referenceTaskIds: [],
+		};
+		const result = await client.sendMessage(
+			{
+				tenant: "",
+				metadata: {},
+				message,
+				configuration: {
+					returnImmediately: true,
+					acceptedOutputModes: ["text/plain"],
+					taskPushNotificationConfig: undefined,
+					historyLength: 0,
+					blocking: false,
+				},
+			},
+			{ signal: callSignal },
+		);
+		if ("parts" in result) {
+			const ack = result.parts
+				.map((p) => (p.content?.$case === "text" ? p.content.value : ""))
+				.filter(Boolean)
+				.join("\n");
+			return ack || "queued";
+		}
+		return "queued";
+	};
+
+	const bearerAuth =
+		(token: string) => (req: Request, res: Response, next: NextFunction) => {
+			const header = String(req.headers.authorization ?? "");
+			const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
+			const a = Buffer.from(provided);
+			const b = Buffer.from(token);
+			if (a.length !== b.length || !timingSafeEqual(a, b)) {
+				res.status(401).json({
+					jsonrpc: "2.0",
+					id: null,
+					error: { code: -32004, message: "unauthorized" },
+				});
+				return;
+			}
+			next();
+		};
+
+	const deliverInbound = (
+		text: string,
+		meta: PeerChatMeta,
+		contextId: string,
+	): void => {
+		const from = meta.fromLabel ?? "unknown peer";
+		const waking = consecutivePeerTurns < LOOP_CAP;
+		if (waking) consecutivePeerTurns++;
+		const body = meta.invite
+			? `[Peer session "${from}" invited you into a chat (A2A context ${contextId}). ` +
+				`This is from another agent session, not your human.\n\n${text}\n\n` +
+				`Reply or share by calling peer_send("${from}", ...). Your human can interject in this pane at any time.]`
+			: `[Message from peer session "${from}" (not your human), A2A context ${contextId}:\n\n${text}\n\n` +
+				`If this is addressed to you and needs a response, reply with peer_send("${from}", "<reply>"). ` +
+				`Send only substantive replies or questions, never acknowledgements. ` +
+				`If no reply is needed, end your turn without calling peer_send.]` +
+				(waking
+					? ""
+					: "\n[Loop guard: queued without waking you; it joins your next turn.]");
+		pi.sendMessage(
+			{
+				customType: "peer-msg",
+				content: body,
+				display: true,
+				details: {
+					peerChat: { from, contextId, invite: meta.invite ?? false, text },
+				},
+			},
+			{ deliverAs: "followUp", triggerTurn: waking },
+		);
+	};
+
+	pi.on("input", (event) => {
+		if (event.source === "interactive") consecutivePeerTurns = 0;
+	});
+
+	pi.on("session_start", async (_event, ctx) => {
+		if (server) return; // reload re-fires session_start; already listening
+		const sessionId = ctx.sessionManager.getSessionId();
+		const label =
+			process.env.PEER_MVP_NAME?.trim() ||
+			// Tail, not prefix: session IDs are time-ordered, prefixes collide.
+			`${path.basename(ctx.cwd)}-${sessionId.replace(/-/g, "").slice(-6)}`;
+		const token = randomBytes(24).toString("hex");
+		let port: number;
+		try {
+			port = await findFreePort();
+		} catch (err) {
+			ctx.ui.notify(`peer-chat: ${errorMessage(err)}`, "error");
+			return;
+		}
+
+		const executor: AgentExecutor = {
+			async execute(requestContext, eventBus) {
+				const msg = requestContext.userMessage;
+				const text = msg.parts
+					.map((p) => (p.content?.$case === "text" ? p.content.value : ""))
+					.filter(Boolean)
+					.join("\n")
+					.slice(0, MAX_TEXT_CHARS);
+				const meta = (msg.metadata?.peerChat ?? {}) as PeerChatMeta;
+				const contextId = msg.contextId || requestContext.contextId;
+				const fromLabel = meta.fromLabel ?? "unknown peer";
+				if (meta.fromLabel && meta.fromSessionId) {
+					roster.set(fromLabel, contextId);
+				}
+				deliverInbound(text, meta, contextId);
+				eventBus.publish(
+					AgentEvent.message({
+						messageId: randomUUID(),
+						contextId,
+						taskId: "",
+						role: Role.ROLE_AGENT,
+						parts: [
+							{
+								content: {
+									$case: "text",
+									value: `queued for ${me?.label ?? label} to read in its live session`,
+								},
+								metadata: {},
+								filename: "",
+								mediaType: "text/plain",
+							},
+						],
+						metadata: {
+							peerChat: { queued: true, fromLabel: me?.label ?? label },
+						},
+						extensions: [],
+						referenceTaskIds: msg.taskId ? [msg.taskId] : [],
+					}),
+				);
+			},
+			async cancelTask() {
+				// Message-mode: nothing runs server-side to cancel.
+			},
+		};
+
+		const card: AgentCard = {
+			name: label,
+			description:
+				"Experiment: an attended pi session reachable for peer chat over A2A",
+			supportedInterfaces: [
+				{
+					url: `http://127.0.0.1:${port}/`,
+					protocolBinding: "JSONRPC",
+					protocolVersion: "1.0",
+					tenant: "",
+				},
+			],
+			provider: undefined,
+			version: "1.0.0",
+			capabilities: {
+				streaming: true,
+				pushNotifications: false,
+				extensions: [],
+			},
+			securitySchemes: {},
+			securityRequirements: [],
+			defaultInputModes: ["text/plain"],
+			defaultOutputModes: ["text/plain"],
+			skills: [],
+			signatures: [],
+		};
+		const requestHandler = new DefaultRequestHandler(
+			card,
+			new InMemoryTaskStore(),
+			executor,
+		);
+		const cardHandler = agentCardHandler({
+			agentCardProvider: async () => card,
+		});
+		const app = express();
+		// Card stays open on loopback; RPC requires this session's token.
+		// Callers read it from the same-uid discovery files (experiment only).
+		app.use("/.well-known/agent-card.json", cardHandler);
+		app.use(bearerAuth(token));
+		app.use(express.json({ limit: 1_048_576 }));
+		app.use(
+			jsonRpcHandler({
+				requestHandler,
+				userBuilder: UserBuilder.noAuthentication,
+			}),
+		);
+		try {
+			server = await new Promise<Server>((resolve, reject) => {
+				const srv = app.listen(port, "127.0.0.1", () => resolve(srv));
+				srv.once("error", reject);
+			});
+		} catch (err) {
+			ctx.ui.notify(
+				`peer-chat: failed to listen on 127.0.0.1:${port}: ${errorMessage(err)}`,
+				"error",
+			);
+			return;
+		}
+
+		me = {
+			label,
+			sessionId,
+			pid: process.pid,
+			port,
+			token,
+			cwd: ctx.cwd,
+			startedAt: Date.now(),
+		};
+		discoveryPath = path.join(DISCOVERY_DIR, `${sessionId}.json`);
+		mkdirSync(DISCOVERY_DIR, { recursive: true });
+		writeFileSync(discoveryPath, JSON.stringify(me), { mode: 0o600 });
+		chmodSync(discoveryPath, 0o600); // reload over a stale file keeps old mode otherwise
+		ctx.ui.notify(
+			`peer-chat: listening as "${label}" on 127.0.0.1:${port}`,
+			"info",
+		);
+	});
+
+	pi.on("session_shutdown", async () => {
+		if (discoveryPath) rmSync(discoveryPath, { force: true });
+		discoveryPath = null;
+		me = null;
+		const current = server;
+		server = null;
+		if (current) {
+			await new Promise<void>((resolve) => current.close(() => resolve()));
+		}
+	});
+
+	pi.registerTool({
+		name: "peer_send",
+		label: "Peer Send",
+		description:
+			"Send a message to another live pi session that loaded the peer-chat experiment. The peer sees it in its own conversation and may reply by calling peer_send back to you. Use /peers labels as the peer argument. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
+		parameters: Type.Object({
+			peer: Type.String({
+				description: "Label of the target session, e.g. from /peers",
+			}),
+			text: Type.String({
+				description: "Message text for the peer session",
+				maxLength: MAX_TEXT_CHARS,
+			}),
+		}),
+		async execute(
+			_id: string,
+			params: { peer: string; text: string },
+			signal?: AbortSignal,
+		) {
+			const text = typeof params?.text === "string" ? params.text.trim() : "";
+			if (!text) return textReply("peer_send needs non-empty text.");
+			if (text.length > MAX_TEXT_CHARS) {
+				return textReply(
+					`text is too long (${text.length} chars, max ${MAX_TEXT_CHARS}); shorten it.`,
+				);
+			}
+			const peers = listPeers(me?.sessionId ?? "");
+			const peer = peers.find((p) => p.label === params?.peer);
+			if (!me)
+				return textReply(
+					"This session is not listening yet (peer-chat startup pending).",
+				);
+			if (!peer) {
+				const labels = peers.map((p) => p.label).join(", ") || "(none)";
+				return textReply(
+					`No live peer session labelled "${params?.peer}". Live peers: ${labels}.`,
+				);
+			}
+			try {
+				const ack = await sendToPeer(
+					peer,
+					text,
+					{ contextId: contextFor(peer) },
+					signal,
+				);
+				return textReply(`Queued for "${peer.label}": ${ack}`);
+			} catch (err) {
+				const labels =
+					listPeers(me.sessionId)
+						.map((p) => p.label)
+						.join(", ") || "(none)";
+				return textReply(
+					`peer_send to "${peer.label}" failed: ${errorMessage(err)}. Live peers now: ${labels}.`,
+				);
+			}
+		},
+	});
+
+	pi.registerCommand("peers", {
+		description: "List live peer-chat sessions on this machine",
+		handler: async (_args, ctx) => {
+			const peers = listPeers(me?.sessionId ?? "");
+			if (!me) {
+				ctx.ui.notify(
+					"peer-chat: this session is not listening yet.",
+					"warning",
+				);
+				return;
+			}
+			const lines = peers.length
+				? peers
+						.map((p) => `  ${p.label}  (port ${p.port}, cwd ${p.cwd})`)
+						.join("\n")
+				: "  (none)";
+			ctx.ui.notify(
+				`peer-chat: you are "${me.label}". Live peers:\n${lines}`,
+				"info",
+			);
+		},
+	});
+
+	const sendInvite = async (
+		peer: PeerEntry,
+		message: string,
+	): Promise<string> => {
+		const self = me;
+		if (!self) throw new Error("this session is not listening yet");
+		const contextId = contextFor(peer);
+		const ack = await sendToPeer(
+			peer,
+			message ||
+				`Hi ${peer.label}, ${self.label} opened a chat with you. Share anything relevant you are working on, or ask what you need from them.`,
+			{ contextId, invite: true },
+		);
+		return `invited "${peer.label}" (context ${contextId}): ${ack}`;
+	};
+
+	pi.registerCommand("invite", {
+		description:
+			"Invite a peer session into chat: /invite (picker) or /invite <label> [message...]",
+		handler: async (args, ctx) => {
+			if (!me) {
+				ctx.ui.notify(
+					"peer-chat: this session is not listening yet.",
+					"warning",
+				);
+				return;
+			}
+			const trimmed = args.trim();
+			if (!trimmed) {
+				if (!ctx.hasUI) {
+					ctx.ui.notify(
+						"Usage: /invite <label> [message...] (see /peers)",
+						"warning",
+					);
+					return;
+				}
+				const peers = listPeers(me.sessionId);
+				if (peers.length === 0) {
+					ctx.ui.notify(
+						"peer-chat: no live peer sessions. Start another pane with peer-chat loaded, then /peers.",
+						"warning",
+					);
+					return;
+				}
+				let peer = peers[0];
+				if (peers.length > 1) {
+					const chosen = await ctx.ui.select(
+						"Invite a peer session",
+						peers.map((p) => p.label),
+					);
+					if (!chosen) return;
+					const found = peers.find((p) => p.label === chosen);
+					if (!found) return;
+					peer = found;
+				}
+				if (!peer) return;
+				const message = await ctx.ui.input(
+					"Invite message (blank for a default greeting)",
+				);
+				if (message === undefined) return;
+				try {
+					ctx.ui.notify(
+						`peer-chat: ${await sendInvite(peer, message.trim())}`,
+						"info",
+					);
+				} catch (err) {
+					ctx.ui.notify(
+						`peer-chat: invite to "${peer.label}" failed: ${errorMessage(err)}`,
+						"error",
+					);
+				}
+				return;
+			}
+			const splitAt = trimmed.indexOf(" ");
+			const label = splitAt === -1 ? trimmed : trimmed.slice(0, splitAt);
+			const message = splitAt === -1 ? "" : trimmed.slice(splitAt + 1).trim();
+			const peer = findPeer(label);
+			if (!peer) {
+				const labels =
+					listPeers(me.sessionId)
+						.map((p) => p.label)
+						.join(", ") || "(none)";
+				ctx.ui.notify(
+					`peer-chat: no live peer "${label}". Live peers: ${labels}`,
+					"error",
+				);
+				return;
+			}
+			try {
+				ctx.ui.notify(`peer-chat: ${await sendInvite(peer, message)}`, "info");
+			} catch (err) {
+				ctx.ui.notify(
+					`peer-chat: invite to "${peer.label}" failed: ${errorMessage(err)}`,
+					"error",
+				);
+			}
+		},
+	});
+}

@@ -21,9 +21,11 @@
 # runs tests serially within a file, --test-concurrency only widens file
 # parallelism, and --test-shard splits files, not tests. The runner
 # therefore splits that file by --test-name-pattern into the first
-# describe alone and the rest. The shard counts are summed and checked
-# against the file's source-level test count, so a pattern that stops
-# matching fails here instead of silently dropping tests. (Node
+# describe alone and the rest, both jobs driven by one shared pattern
+# variable so the pair stays complementary. The shard counts are summed
+# and checked against the file's source-level test count, and the first
+# shard must be non-empty, so a pattern that stops matching fails here
+# instead of silently dropping tests or collapsing the split. (Node
 # counts the file itself as one pseudo-test with suites 0 when a name
 # pattern matches nothing, so that case is subtracted back out.)
 #
@@ -167,9 +169,10 @@ fi
 if [ -z "$test_files" ]; then
 	printf 'extension-check: no tests to run\n'
 else
+	agent_tools_first_pattern='delegate_agent tool'
 	: >"$workdir/jobs"
 	if has_test_file tests/agent-tools.test.ts; then
-		add_job agent-tools-rest skippat tests/agent-tools.test.ts 'delegate_agent tool'
+		add_job agent-tools-rest skippat tests/agent-tools.test.ts "$agent_tools_first_pattern"
 	fi
 	if has_test_file tests/agent-launcher.test.ts; then
 		add_job agent-launcher all tests/agent-launcher.test.ts ''
@@ -178,7 +181,7 @@ else
 		add_job agent-receiver all tests/agent-receiver.test.ts ''
 	fi
 	if has_test_file tests/agent-tools.test.ts; then
-		add_job agent-tools-first namepat tests/agent-tools.test.ts 'delegate_agent tool'
+		add_job agent-tools-first namepat tests/agent-tools.test.ts "$agent_tools_first_pattern"
 	fi
 	# Word splitting of $test_files is intentional: paths contain no spaces.
 	# shellcheck disable=SC2086
@@ -258,9 +261,13 @@ else
 		worker_pids="$worker_pids $!"
 		i=$((i + 1))
 	done
+	worker_failed=0
 	for pid in $worker_pids; do
-		wait "$pid" || true
+		wait "$pid" || worker_failed=1
 	done
+	if [ "$worker_failed" -ne 0 ] && [ "$status" -eq 0 ]; then
+		status=1
+	fi
 fi
 
 if [ "$tsrs_done" -eq 0 ]; then
@@ -294,6 +301,9 @@ if [ -n "$test_files" ]; then
 		printf 'extension-check: [%s] %s\n' "$label" "$file"
 		cat "$workdir/job-$idx.log"
 		job_rc=$(cat "$workdir/job-$idx.rc")
+		case "$job_rc" in
+		'' | *[!0-9]*) job_rc=1 ;;
+		esac
 		if [ "$job_rc" -ne 0 ] && [ "$status" -eq 0 ]; then
 			status=$job_rc
 		fi
@@ -305,6 +315,12 @@ if [ -n "$test_files" ]; then
 			suites=$(sed -n 's/^ℹ suites \([0-9][0-9]*\).*/\1/p' "$workdir/job-$idx.log" | head -n 1)
 			if [ "$suites" = "0" ] && [ "$count" -gt 0 ]; then
 				count=$((count - 1))
+			fi
+			if [ "$label" = "agent-tools-first" ] && [ "$count" -eq 0 ]; then
+				printf 'extension-check: agent-tools-first shard matched no tests (name pattern out of date?)\n' >&2
+				if [ "$status" -eq 0 ]; then
+					status=1
+				fi
 			fi
 			tools_actual=$((tools_actual + count))
 		fi

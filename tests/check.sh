@@ -31,7 +31,7 @@ fi
 # tests/extension-check.sh instead of shellcheck.
 # Word splitting of $shellcheck_cmd is intentional (optional nice prefix).
 # shellcheck disable=SC2086
-( $shellcheck_cmd \
+( rc=0; $shellcheck_cmd \
     .githooks/pre-commit \
     .githooks/prepare-commit-msg \
     agent-workspace \
@@ -47,15 +47,15 @@ fi
     bin/lib/*.sh \
     tests/*.sh \
     zellij/scripts/pick-cwd.sh \
-    >"$workdir/shellcheck.log" 2>&1; printf '%s' "$?" >"$workdir/shellcheck.rc" ) &
+    >"$workdir/shellcheck.log" 2>&1 || rc=$?; printf '%s' "$rc" >"$workdir/shellcheck.rc" ) &
 shellcheck_pid=$!
-( sh tests/portability.sh >"$workdir/portability.log" 2>&1; printf '%s' "$?" >"$workdir/portability.rc" ) &
+( rc=0; sh tests/portability.sh >"$workdir/portability.log" 2>&1 || rc=$?; printf '%s' "$rc" >"$workdir/portability.rc" ) &
 portability_pid=$!
-( sh tests/commit-provenance.sh >"$workdir/commit-provenance.log" 2>&1; printf '%s' "$?" >"$workdir/commit-provenance.rc" ) &
+( rc=0; sh tests/commit-provenance.sh >"$workdir/commit-provenance.log" 2>&1 || rc=$?; printf '%s' "$rc" >"$workdir/commit-provenance.rc" ) &
 commit_pid=$!
-( sh tests/precommit-hook.sh >"$workdir/precommit-hook.log" 2>&1; printf '%s' "$?" >"$workdir/precommit-hook.rc" ) &
+( rc=0; sh tests/precommit-hook.sh >"$workdir/precommit-hook.log" 2>&1 || rc=$?; printf '%s' "$rc" >"$workdir/precommit-hook.rc" ) &
 precommit_pid=$!
-( sh tests/docs-check.sh >"$workdir/docs-check.log" 2>&1; printf '%s' "$?" >"$workdir/docs-check.rc" ) &
+( rc=0; sh tests/docs-check.sh >"$workdir/docs-check.log" 2>&1 || rc=$?; printf '%s' "$rc" >"$workdir/docs-check.rc" ) &
 docs_pid=$!
 
 status=0
@@ -72,6 +72,9 @@ for name in shellcheck portability commit-provenance precommit-hook docs-check; 
     wait "$pid" || true
     cat "$workdir/$name.log"
     rc=$(cat "$workdir/$name.rc")
+    case "$rc" in
+    '' | *[!0-9]*) rc=1 ;;
+    esac
     if [ "$status" -eq 0 ] && [ "$rc" -ne 0 ]; then
         status=$rc
     fi

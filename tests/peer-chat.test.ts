@@ -24,8 +24,11 @@ import { after, afterEach, describe, test } from "node:test";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import type { PeerEntry } from "../experiments/peer-chat/extension.ts";
 
-// Private discovery roster, set before importing the extension: fake
-// sessions must never see or address real panes on this machine.
+// Private discovery roster and a port range disjoint from the subagent
+// launcher's (also 9921-based), set before importing the extension: fake
+// sessions must never see or address real panes, and parallel test files
+// must not race for the same ports.
+process.env.PI_PEER_PORT_BASE = "39921";
 process.env.PI_PEER_DISCOVERY_DIR = mkdtempSync(
 	path.join(tmpdir(), "peer-chat-discovery-"),
 );

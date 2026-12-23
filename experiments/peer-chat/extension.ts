@@ -82,7 +82,15 @@ import {
  */
 export const DISCOVERY_DIR =
 	process.env.PI_PEER_DISCOVERY_DIR ?? path.join(tmpdir(), "pi-peer-mvp");
-const PORT_BASE = 9921;
+// PI_PEER_PORT_BASE overrides the bind range start (tests use a range
+// disjoint from the subagent launcher's, which also probes from 9921;
+// parallel test files otherwise race for the same ports).
+const PORT_BASE = ((): number => {
+	const parsed = Number(process.env.PI_PEER_PORT_BASE);
+	return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65_435
+		? parsed
+		: 9921;
+})();
 const PORT_SPAN = 100;
 const MAX_TEXT_CHARS = 8_000;
 const LOOP_CAP = 6;

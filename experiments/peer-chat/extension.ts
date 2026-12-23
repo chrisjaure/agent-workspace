@@ -75,8 +75,13 @@ import {
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
-/** Discovery dir shared by all local sessions (exported for tests). */
-export const DISCOVERY_DIR = path.join(tmpdir(), "pi-peer-mvp");
+/**
+ * Discovery dir shared by all local sessions (exported for tests).
+ * PI_PEER_DISCOVERY_DIR overrides it so the test suite can run fake
+ * sessions against a private roster, invisible to real panes.
+ */
+export const DISCOVERY_DIR =
+	process.env.PI_PEER_DISCOVERY_DIR ?? path.join(tmpdir(), "pi-peer-mvp");
 const PORT_BASE = 9921;
 const PORT_SPAN = 100;
 const MAX_TEXT_CHARS = 8_000;

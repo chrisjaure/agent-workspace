@@ -2,7 +2,8 @@
 // ExtensionAPI/context, real loopback HTTP through the same extension
 // code) covering load gating, opt-in config/commands, the grant
 // economy, /kick, sessionId-bound identity, and discovery-file
-// posture. No real pi process, no model.
+// posture. No real pi process, no model. Fake sessions use a private
+// discovery dir (below), so they can never address real panes.
 //
 // Run: node --test tests/peer-chat.test.ts
 import assert from "node:assert/strict";
@@ -19,10 +20,21 @@ import {
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, test } from "node:test";
+import { after, afterEach, describe, test } from "node:test";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
-import factory, { DISCOVERY_DIR } from "../experiments/peer-chat/extension.ts";
 import type { PeerEntry } from "../experiments/peer-chat/extension.ts";
+
+// Private discovery roster, set before importing the extension: fake
+// sessions must never see or address real panes on this machine.
+process.env.PI_PEER_DISCOVERY_DIR = mkdtempSync(
+	path.join(tmpdir(), "peer-chat-discovery-"),
+);
+const { default: factory, DISCOVERY_DIR } =
+	await import("../experiments/peer-chat/extension.ts");
+
+after(() => {
+	rmSync(DISCOVERY_DIR, { recursive: true, force: true });
+});
 
 type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
 

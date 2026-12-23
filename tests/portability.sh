@@ -3,7 +3,7 @@
 set -eu
 
 # The launcher exports these into panes; tests establish their own values.
-unset WORKSPACE_MISE_ACTIVE WORKSPACE_PROVIDER WORKSPACE_SURFACE BENCH_PAGER GIT_PAGER LESS PAGER
+unset WORKSPACE_MISE_ACTIVE WORKSPACE_PROVIDER WORKSPACE_SURFACE WORKSPACE_AGENT_ARGS BENCH_PAGER GIT_PAGER LESS PAGER
 
 # Isolate Git config: tests set the pager/user values they need locally, so
 # they must not inherit the developer's global/system config (for example a
@@ -58,6 +58,7 @@ STUB
 cat >"$tmp/bin/zellij" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >>"$ZELLIJ_LOG"
+printf 'WORKSPACE_AGENT_ARGS_BEGIN\n%s\nWORKSPACE_AGENT_ARGS_END\n' "${WORKSPACE_AGENT_ARGS-}" >>"$ZELLIJ_LOG"
 STUB
 cat >"$tmp/bin/probe" <<'STUB'
 #!/bin/sh
@@ -233,6 +234,58 @@ ok "launcher path provider"
 grep -F -q -- "--cd $repo_root" "$mise_log" || fail "launcher activation not anchored"
 grep -q -- '--layout Agent' "$zellij_log" || fail "launcher did not start the layout"
 ok "launcher mise provider"
+
+: >"$zellij_log"
+(
+    unset AGENT_WORKSPACE_DIR WORKSPACE_MISE_ACTIVE WORKSPACE_AGENT_ARGS ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
+    env PATH="$tmp/bin:$PATH" WORKSPACE_PROVIDER=path MISE_LOG="$mise_log" \
+        ZELLIJ_LOG="$zellij_log" \
+        "$repo_root/agent-workspace" -- --auto-approve --name "my session"
+) || fail "launcher -- separator failed"
+[ "$(head -n 1 "$zellij_log")" = '--layout Agent' ] || fail "agent args leaked to zellij: $(head -n 1 "$zellij_log")"
+packed=$(sed -n '/WORKSPACE_AGENT_ARGS_BEGIN/,/WORKSPACE_AGENT_ARGS_END/p' "$zellij_log")
+[ "$packed" = "$(printf 'WORKSPACE_AGENT_ARGS_BEGIN\n--auto-approve\n--name\nmy session\nWORKSPACE_AGENT_ARGS_END')" ] ||
+    fail "agent args not packed as expected: $packed"
+ok "launcher -- separator packs agent args"
+
+: >"$zellij_log"
+(
+    unset AGENT_WORKSPACE_DIR WORKSPACE_MISE_ACTIVE ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
+    env PATH="$tmp/bin:$PATH" WORKSPACE_PROVIDER=path MISE_LOG="$mise_log" ZELLIJ_LOG="$zellij_log" WORKSPACE_AGENT_ARGS='--ambient' \
+        "$repo_root/agent-workspace"
+) || fail "launcher ambient agent args failed"
+packed=$(sed -n '/WORKSPACE_AGENT_ARGS_BEGIN/,/WORKSPACE_AGENT_ARGS_END/p' "$zellij_log")
+[ "$packed" = "$(printf 'WORKSPACE_AGENT_ARGS_BEGIN\n\nWORKSPACE_AGENT_ARGS_END')" ] ||
+    fail "ambient WORKSPACE_AGENT_ARGS leaked into the launch: $packed"
+ok "launcher clears ambient agent args"
+
+run_layout_case() {
+    expected=$1
+    shift
+    : >"$zellij_log"
+    (
+        unset AGENT_WORKSPACE_DIR WORKSPACE_MISE_ACTIVE WORKSPACE_AGENT_ARGS ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
+        env PATH="$tmp/bin:$PATH" WORKSPACE_PROVIDER=path MISE_LOG="$mise_log" ZELLIJ_LOG="$zellij_log" \
+            "$repo_root/agent-workspace" "$@"
+    ) || fail "launcher layout case failed: $*"
+    [ "$(head -n 1 "$zellij_log")" = "$expected" ] ||
+        fail "layout case '$*': got '$(head -n 1 "$zellij_log")', want '$expected'"
+}
+run_layout_case '--layout Agent --session foo' --session foo
+run_layout_case '-n Agent --session foo' -n Agent --session foo
+run_layout_case '-nAgent --session foo' -nAgent --session foo
+run_layout_case '--layout=Other --session foo' --layout=Other --session foo
+ok "launcher default layout injection"
+
+agent_args_value=$(printf -- '--auto-approve\n--name\nmy session')
+out=$(env AGENT="$tmp/bin/probe" WORKSPACE_AGENT_ARGS="$agent_args_value" "$repo_root/bin/workspace-agent" "fix the bug")
+[ "$(printf '%s\n' "$out" | tail -n 4)" = "$(printf 'arg=<fix the bug>\narg=<--auto-approve>\narg=<--name>\narg=<my session>')" ] ||
+    fail "workspace-agent arg unpacking wrong: $out"
+out=$(env -u WORKSPACE_AGENT_ARGS AGENT="$tmp/bin/probe" "$repo_root/bin/workspace-agent" "fix the bug")
+case $out in
+    *'my session'*) fail "workspace-agent applied args without the env var: $out" ;;
+esac
+ok "workspace-agent agent args"
 
 # Launcher: a missing required command is named.
 mkdir -p "$tmp/mise-only"

@@ -103,6 +103,7 @@ const SCRUB_VARS = [
 	"PI_IS_SUBAGENT",
 	"PI_SUBAGENT_CHILD",
 	"PI_SUBAGENT_NAME",
+	"WORKSPACE_AGENT_ARGS",
 ];
 
 const NAME_RE = /^[a-z0-9_-]+$/;

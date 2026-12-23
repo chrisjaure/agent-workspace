@@ -24,29 +24,47 @@ workspace_activate "$workspace_root" "$script_path" "$@"
 
 cd "$workspace_root"
 
-new_session=false
-session_name=
-if [ "${1-}" = "--new-session" ]; then
-    shift
-    if [ "$#" -eq 0 ] || [ -z "$1" ]; then
-        printf 'Usage: %s --new-session NAME [zellij options...]\n' "$script_path" >&2
-        exit 2
+# Usage: agent-workspace [zellij options...] [-- agent arguments...]
+# The first -- separates zellij options (before it, forwarded unchanged)
+# from agent arguments (after it). Agent arguments travel to every pane as
+# WORKSPACE_AGENT_ARGS, one argument per line, through the Zellij server
+# environment; newline packing preserves spaces inside an argument.
+newline='
+'
+agent_args=
+seen_separator=false
+has_agent_args=false
+arg_count=$#
+while [ "$arg_count" -gt 0 ]; do
+    arg_count=$((arg_count - 1))
+    if [ "$seen_separator" = false ] && [ "$1" = -- ]; then
+        seen_separator=true
+    elif [ "$seen_separator" = true ]; then
+        has_agent_args=true
+        agent_args="${agent_args:+$agent_args$newline}$1"
+    else
+        set -- "$@" "$1"
     fi
-    session_name=$1
     shift
-    sessions=$(zellij list-sessions --short 2>/dev/null) || sessions=
-    if printf '%s\n' "$sessions" | grep -F -x -q -e "$session_name"; then
-        printf 'Zellij session already exists: %s\n' "$session_name" >&2
-        exit 1
-    fi
-    unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
-    new_session=true
+done
+if [ "$has_agent_args" = true ]; then
+    WORKSPACE_AGENT_ARGS=$agent_args
+    export WORKSPACE_AGENT_ARGS
+else
+    unset WORKSPACE_AGENT_ARGS
 fi
+
+caller_picked_layout=false
+for arg in "$@"; do
+    case $arg in
+        -l*|--layout|--layout=*|-n*|--new-session-with-layout|--new-session-with-layout=*|--layout-string|--layout-string=*) caller_picked_layout=true ;;
+    esac
+done
 
 workspace_require zellij
 
-if [ "$new_session" = true ]; then
-    exec zellij --new-session-with-layout Agent --session "$session_name" "$@"
+if [ "$caller_picked_layout" = false ]; then
+    exec zellij --layout Agent "$@"
 fi
 
-exec zellij --layout Agent "$@"
+exec zellij "$@"

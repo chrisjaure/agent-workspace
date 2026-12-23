@@ -297,7 +297,7 @@ start_demo() {
   )
 
   title="agent-workspace demo: $slug"
-  recorded_command="./agent-workspace --new-session $session_name"
+  recorded_command="./agent-workspace --session $session_name --new-session-with-layout Agent"
   launch_started=true
   if command -v mise >/dev/null 2>&1; then
     nohup env ZELLIJ_SOCKET_DIR="$socket_dir" XDG_CACHE_HOME="$cache_dir" \

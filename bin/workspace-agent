@@ -12,5 +12,19 @@ esac
 
 # Split a simple command and its arguments, but do not evaluate shell syntax.
 set -f
+
+# Appended after "$@": Pi parses options after a prompt, and a trailing bare
+# flag cannot swallow a following prompt word as its value.
+if [ -n "${WORKSPACE_AGENT_ARGS-}" ]; then
+    saved_ifs=$IFS
+    IFS='
+'
+    # Intentional newline-only word splitting of $WORKSPACE_AGENT_ARGS (globbing off via set -f).
+    # shellcheck disable=SC2086
+    set -- "$@" $WORKSPACE_AGENT_ARGS
+    IFS=$saved_ifs
+fi
+
+# Intentional word splitting of $agent_command into command plus args (set -f, no eval).
 # shellcheck disable=SC2086
 exec $agent_command "$@"

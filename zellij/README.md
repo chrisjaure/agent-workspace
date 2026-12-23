@@ -1,6 +1,6 @@
 # Zellij Configuration
 
-From the workspace root, run `./agent-workspace`. The launcher opens the `Agent` layout. To create a separate, named Zellij session instead of using the launcher's default session behavior, run `./agent-workspace --new-session NAME [zellij options...]`. Remaining arguments are passed to `zellij`; creation fails if the name is already in use.
+From the workspace root, run `./agent-workspace`. The launcher opens the `Agent` layout unless the arguments already pick a layout. Arguments before `--` are passed to `zellij`; arguments after `--` go to every `workspace-agent` pane (see [architecture](../docs/architecture.md#components)). To create a separate, named session, run `./agent-workspace --session NAME --new-session-with-layout Agent [-- agent arguments...]`; if the name is already in use, `zellij` reports the collision.
 
 ## Layouts
 

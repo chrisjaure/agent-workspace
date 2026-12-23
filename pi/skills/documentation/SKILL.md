@@ -19,7 +19,7 @@ Posture: documentation is a maintenance liability. Every duplicated fact is a ta
 
 ### One canonical home per fact
 
-- **Don't:** state the same fact substantively in several docs (e.g. `--new-session` semantics in the README, architecture, and the Zellij README).
+- **Don't:** state the same fact substantively in several docs (e.g. provider-resolution semantics in the README, architecture, and a guide).
 - **Do instead:** state it once in the doc that owns the thing it describes, and link from everywhere else. Choose the home by document kind: `docs/architecture.md` is canonical for cross-cutting system contracts and their specifics (provider resolution, dispatcher mechanics, pager mapping); a component README owns that component's behavior (Zellij layouts in `zellij/README.md`); a script's contract lives in its `--help`. Guides own task procedures and link back to architecture or the component doc for specifications; architecture must never depend on a guide as its only source for a system contract. The only permitted extra copy is a short human entry-point overview (see _Match duplication and indexes to the reader_).
 
 ### Link, don't restate

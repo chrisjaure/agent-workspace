@@ -32,7 +32,20 @@ pi remove npm:@gotgenes/pi-permission-system
 
 This removes the package declaration from `pi/settings.json`; reload Pi's resources or start a new session for the change to take effect. The policy config files can remain on disk, but without the extension they do not enforce permissions. To restore the extension, install the same package again from that workspace environment.
 
-Removing the extension is different than `yoloMode`: yolo mode auto-approves actions that would otherwise prompt, but explicit `deny` rules still block. Removing the extension disables this permission layer altogether. Since Pi does not provide this permission system by default, tools run without these extension gates when it is removed.
+Removing the extension is different than auto-approve (below): auto-approve answers `ask` decisions without prompting, but explicit `deny` rules still block. Removing the extension disables this permission layer altogether. Since Pi does not provide this permission system by default, tools run without these extension gates when it is removed.
+
+## Auto-approve for one workspace session
+
+Pass Pi arguments after the launcher's `--` separator; see [Zellij configuration](../../zellij/README.md) for the separator contract:
+
+```sh
+./agent-workspace -- --auto-approve
+./agent-workspace --session NAME --new-session-with-layout Agent -- --auto-approve
+```
+
+In Pi, auto-approve covers this session's own asks and asks its subagents forward to it; a `deny` rule or an authorizer-chain denial still blocks, and self-protected asks (editing the permission policy itself) still reach a human. The status bar shows `auto-approve` while it is on.
+
+Auto-approve is per-session state in the extension, never read from or written to a config file; the retired `yoloMode` config key is no longer read (v55 warns if it is set). To toggle it inside a running session instead, use `/permission-system:auto-approve on`.
 
 ## Malleability scorecard
 
@@ -41,3 +54,4 @@ Removing the extension is different than `yoloMode`: yolo mode auto-approves act
 | Add workspace-only permission rules | Root `.pi/extensions/pi-permission-system/config.json` | Trusted sessions whose working directory is this workspace | `/reload`; the project must be trusted |
 | Change shared rules for this workspace's Pi setup | `pi/extensions/pi-permission-system/config.json` | Sessions using this agent directory | `/reload` |
 | Disable this permission extension | `pi remove npm:@gotgenes/pi-permission-system` | The extension is absent after Pi reloads resources or starts a new session | `/reload` or start a new Pi session |
+| Auto-approve asks for one launched session | `./agent-workspace -- --auto-approve` | Every `workspace-agent` pane in that Zellij session, including project tabs opened later (status bar shows `auto-approve`); `deny` still blocks | Launch-time only; toggle in-session with `/permission-system:auto-approve on` |

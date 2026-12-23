@@ -74,7 +74,8 @@ sources = ["**/*.md", "bin/bench", "bin/bench-commands/*", "bin/lib/bench-meta.s
 # The extension task keeps its own affected selection (tests/extension-
 # check.sh via scripts/affected.ts); sources here only gate whether it
 # runs at all. The list mirrors FULL_INPUTS in scripts/affected.ts plus
-# the TypeScript trees.
+# the TypeScript trees and tests/**, so affected.ts stays the arbiter
+# for non-TS test inputs (ADR-0010 conservative escalation).
 [tasks."check:extension"]
 run = "sh tests/extension-check.sh"
 sources = [
@@ -85,8 +86,7 @@ sources = [
 	"oxlint.config.ts",
 	"package-lock.json",
 	"package.json",
-	"tests/changed-paths.sh",
-	"tests/extension-check.sh",
+	"tests/**",
 	"tests/tsconfig.json",
 	"tsconfig.json",
 ]

@@ -10,6 +10,19 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 
 const NON_COMPONENT_INPUTS = new Set([".gitignore"]);
 
+// The leaf tasks tasks.check executes, in order. Pinned against
+// mise.toml by tests/check-audit.test.ts so the audit's claim set
+// cannot drift from the execution set.
+export const LEAF_TASKS: Array<string> = [
+	"check:shellcheck",
+	"check:portability",
+	"check:commit-provenance",
+	"check:precommit-hook",
+	"check:docs",
+	"check:extension",
+	"check:audit",
+];
+
 export interface AffectedSelection {
 	tasks?: Array<{ reasons?: Array<{ path?: string }> }>;
 }
@@ -156,7 +169,9 @@ function affectedSelection(): AffectedSelection {
 			"--affected-uncommitted",
 			"--affected-untracked",
 			"--affected-json",
-			"check:*",
+			...LEAF_TASKS.flatMap((task, index) =>
+				index === 0 ? [task] : [":::", task],
+			),
 		],
 		{ cwd: repoRoot, encoding: "utf8" },
 	);

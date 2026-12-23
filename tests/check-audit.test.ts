@@ -1,8 +1,11 @@
 // Run: sh tests/extension-check.sh, or node --test tests/check-audit.test.ts
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, test } from "node:test";
 import {
 	claimedPaths,
+	LEAF_TASKS,
 	parseAffectedSelection,
 	unclaimedPaths,
 } from "../scripts/check-audit.ts";
@@ -51,6 +54,25 @@ describe("parseAffectedSelection", () => {
 			parseAffectedSelection({ tasks: [{ reasons: [{ path: 1 }] }] }),
 			undefined,
 		);
+	});
+});
+
+describe("LEAF_TASKS", () => {
+	test("matches the leaf tasks tasks.check executes in mise.toml", () => {
+		const miseToml = readFileSync(
+			path.join(import.meta.dirname, "..", "mise.toml"),
+			"utf8",
+		);
+		const run = /run = "sh tests\/check-report\.sh mise run [^"]+"/.exec(
+			miseToml,
+		);
+		assert.ok(run !== null, "tasks.check run command not found in mise.toml");
+		const declared = (run[0] ?? "")
+			.split("--affected-untracked")[1]
+			.split(":::")
+			.map((task) => task.trim().replace(/"$/, ""))
+			.filter((task) => task.length > 0);
+		assert.deepEqual(declared, LEAF_TASKS);
 	});
 });
 

@@ -118,6 +118,19 @@ Candidates for the private local delegation transport, scored against this works
 
 Decision (confirmed 2026-12-23): loopback HTTP with a private JSON protocol (submit/cancel/result endpoints) as the first private wire. It isolates the transport swap to the server app, client construction, and executor interface, keeps every lifecycle guarantee the launcher already provides, and defers socket or queue machinery until a measured need (port scarcity, cross-user peers, restart durability) appears. The ADR superseding ADR-0002 is drafted at merge intent, per the ADR timing rule in CONTRIBUTING.
 
+## Private wire contract constraints (peer consultation, 2026-12-23)
+
+Produced by dogfooding the peer experiment itself: a second attended session (`wire-reviewer`, read-only consultant) reviewed the current transport code and returned ranked findings with file/line evidence. Accepted as design constraints for the private wire:
+
+- Submit stays ack-only (202 immediately after validation and engine submit); the caller generates the `jobId` so an abort-before-ack is recoverable and retries dedupe, instead of today's invisible orphan past the 2 s ack grace.
+- A private result store replaces the SDK task store's retention role: terminal outcomes retained for the receiver's lifetime, reads non-consumptive (blocking poll, watcher reconcile, and stop-confirm all read), and `404 unknown` distinct from `working` and mapped to a receiver-restarted error so watchers fail boundedly instead of polling forever. Exactly-once delivery stays client-side (delivered flag plus persisted watcher state).
+- Cancel delegates to engine settle and never synthesizes a terminal state in the store; queued jobs cancel immediately, running jobs return `working` until the host actually settles. Fresh-signal abort for cancel calls is preserved (never the caller's signal).
+- `GET /health` (unauthenticated, no secrets) carries `{name, protocol: "local-wire/1", instanceId}`; the launcher's reuse/readiness gate compares name and protocol, and a mismatch takes the close-and-respawn path rather than allocating a second port.
+- Structured errors survive field-for-field: result/error payloads carry `{state, reply?, errorKind?, detail?, turns?}` so caller-visible outcome kinds (cancelled, budget-exceeded, empty-reply, unauthorized, timeout) do not degrade to a generic failure. New outcome precedence after dropping `input_required`: cancelled > budget-exceeded > completed/empty-reply.
+- Attachments are validated and materialized before the ack (rejection creates no job, no watcher), chosen over today's after-ack terminal-failure parity because in `wait: false`/timeout flows a synchronous rejection reaches the turn that can still fix it. File references only (no upload endpoint), with the existing path-policy and size/file-count caps producing the same error kinds.
+
+Endpoint surface: `GET /health`, `POST /jobs` (202 `{jobId, contextId, state}`; an identical-payload duplicate jobId returns the current snapshot idempotently; 409 on jobId reuse across contexts or with a divergent payload), `GET /jobs/{jobId}` (non-consumptive snapshot; a pre-ack in-flight submit reads `working`), `POST /jobs/{jobId}/cancel` (idempotent snapshot: `cancelled` / `working` / terminal state). Client-side wait expiry is not a server outcome: the job keeps running under the completion watcher. Port/token allocation risks are pre-existing and unchanged by the wire; recorded, not solved here.
+
 ## Resolved decisions (2026-12-23, one-by-one)
 
 - Stories and grant economy confirmed (above).
@@ -135,3 +148,4 @@ Decision (confirmed 2026-12-23): loopback HTTP with a private JSON protocol (sub
 1. Peer grant ledger implemented in the experiment (above); two-pane manual TUI test still pending before promotion.
 2. Implement the private loopback wire behind the transport-independent job engine, preserving its durable exactly-once report guarantee (Roam's in-process carrier pattern does not transfer to separate pane processes). Draft the superseding ADR at merge intent. Harvesting policy and peer chat stay two separable ADRs.
 3. Peer promotion prerequisites: session-ID-bound roster, load gating off in subagent panes, picker UI test in a real TUI, in-repo tests, token/security posture, plus same-change doc updates (architecture, glossary, creating-agents guide, malleability map).
+4. Upward caller channel for subagents (the fire-and-continue half of the clarification decision): not yet built. Current interim semantics, recorded in the architecture doc, are question-in-reply-text ending the job. The channel needs its own named slice; until it lands, the interim semantics are the shipped ones and must not silently become permanent without that slice deciding so.

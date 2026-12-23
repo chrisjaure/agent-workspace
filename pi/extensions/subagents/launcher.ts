@@ -1,6 +1,6 @@
 // Subagent launcher: ensure a context-addressed subagent instance is
 // running in a visible stacked pane, or spawn it. This replaces
-// bin/bench-commands/launch; delegate_agent is the only caller, so
+// bin/bench-commands/launch; talk_to_agent is the only caller, so
 // there is no CLI surface here.
 //
 // Contracts preserved from the shell launcher:
@@ -36,10 +36,11 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
+import { connect as netConnect, createServer } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
 import { sleep } from "./async.ts";
+import { LOCAL_WIRE_PROTOCOL } from "./client.ts";
 import { compileDefinition, LauncherError } from "./definition.ts";
 import {
 	agentStateDir,
@@ -93,6 +94,8 @@ export interface EnsureOptions {
 // would make the pane believe it has a parent session to relay to.
 const SCRUB_VARS = [
 	"AGENT_A2A_PORT",
+	"AGENT_LOCAL_PORT",
+	"AGENT_INSTANCE_ID",
 	"AGENT_NAME",
 	"AGENT_DESCRIPTION",
 	"AGENT_LAST_SEEN_FILE",
@@ -110,7 +113,7 @@ const NAME_RE = /^[a-z0-9_-]+$/;
 const CONTEXT_RE = /^[A-Za-z0-9_-]+$/;
 const LOCK_POLL_INTERVAL_MS = 200;
 const READY_POLL_INTERVAL_MS = 500;
-const CARD_FETCH_TIMEOUT_MS = 2000;
+const HEALTH_FETCH_TIMEOUT_MS = 2000;
 const SURFACE_OUTPUT_PREVIEW_CHARS = 200;
 const MS_PER_SECOND = 1000;
 const EXEC_MAX_BUFFER_BYTES = 4_194_304;
@@ -130,7 +133,7 @@ function permanentError(message: string): LauncherError {
 function abortedError(): LauncherError {
 	return new LauncherError(
 		"aborted",
-		"delegate_agent aborted (caller cancelled)",
+		"talk_to_agent aborted (caller cancelled)",
 	);
 }
 
@@ -295,33 +298,92 @@ async function acquireLock(
 	}
 }
 
-async function cardMatches(
+type HealthState = "match" | "occupied" | "free";
+
+/**
+ * Whether a TCP connect to the port succeeds. Distinguishes a
+ * wedged/non-HTTP listener (accepts, never answers /health) from a
+ * refused connection: only ECONNREFUSED counts as free.
+ */
+function portOccupied(port: number, signal?: AbortSignal): Promise<boolean> {
+	if (signal?.aborted) {
+		return Promise.resolve(false);
+	}
+	return new Promise((resolve) => {
+		const socket = netConnect({ host: "127.0.0.1", port });
+		let settled = false;
+		const finish = (occupied: boolean) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			signal?.removeEventListener("abort", onAbort);
+			socket.destroy();
+			resolve(occupied);
+		};
+		const onAbort = () => finish(false);
+		signal?.addEventListener("abort", onAbort, { once: true });
+		socket.setTimeout(HEALTH_FETCH_TIMEOUT_MS, () => finish(true));
+		socket.once("connect", () => finish(true));
+		socket.once("error", (err: NodeJS.ErrnoException) =>
+			finish(err.code !== "ECONNREFUSED"),
+		);
+	});
+}
+
+/**
+ * One-shot health classification: `match` only when /health answers
+ * with this agent's local-wire identity; `occupied` when anything
+ * listens there (wrong protocol, non-HTTP, or hung); `free` when the
+ * connection is refused. A single probe, so classification cannot
+ * disagree with itself the way a responds-then-matches pair could.
+ */
+async function healthState(
 	port: number,
 	agentName: string,
+	expectedInstanceId: string | undefined,
 	signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<HealthState> {
 	try {
-		const timeoutSignal = AbortSignal.timeout(CARD_FETCH_TIMEOUT_MS);
+		const timeoutSignal = AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS);
 		const combined = signal
 			? AbortSignal.any([signal, timeoutSignal])
 			: timeoutSignal;
-		const res = await fetch(
-			`http://127.0.0.1:${port}/.well-known/agent-card.json`,
-			{ signal: combined },
-		);
-		if (!res.ok) {
-			return false;
+		const res = await fetch(`http://127.0.0.1:${port}/health`, {
+			signal: combined,
+		});
+		if (res.ok) {
+			const data: unknown = await res.json().catch(() => undefined);
+			if (
+				typeof data === "object" &&
+				data !== null &&
+				"name" in data &&
+				data.name === agentName &&
+				"protocol" in data &&
+				data.protocol === LOCAL_WIRE_PROTOCOL &&
+				"instanceId" in data &&
+				typeof data.instanceId === "string" &&
+				(expectedInstanceId === undefined ||
+					data.instanceId === expectedInstanceId)
+			) {
+				return "match";
+			}
 		}
-		const data: unknown = await res.json();
-		return (
-			typeof data === "object" &&
-			data !== null &&
-			"name" in data &&
-			data.name === agentName
-		);
+		return "occupied";
 	} catch {
-		return false;
+		return (await portOccupied(port, signal)) ? "occupied" : "free";
 	}
+}
+
+async function healthMatches(
+	port: number,
+	agentName: string,
+	expectedInstanceId: string | undefined,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	return (
+		(await healthState(port, agentName, expectedInstanceId, signal)) === "match"
+	);
 }
 
 function portFree(port: number): Promise<boolean> {
@@ -363,12 +425,27 @@ async function reapIdleInstances(
 		if (ageMs <= idleSeconds * MS_PER_SECOND) {
 			continue;
 		}
-		const paneId = readRegistry(file).paneId;
+		const reg = readRegistry(file);
+		const paneId = reg.paneId;
 		if (paneId) {
 			try {
 				await surface.closePane(paneId);
 			} catch {
 				// Reaping is best-effort; the registry removal is the point.
+			}
+		} else if (reg.port) {
+			// A pane-less registry is a reservation whose pane-id persist
+			// never landed (launcher crash after spawn). If its process
+			// still listens, deleting the registry would let allocation
+			// spawn a second pane beside the orphan; the launch gate
+			// refuses that case, so keep the registry for it to refuse.
+			const state = await healthState(
+				reg.port,
+				reg.name ?? "",
+				reg.instanceId ?? "",
+			);
+			if (state !== "free") {
+				continue;
 			}
 		}
 		rmSync(file, { force: true });
@@ -615,8 +692,12 @@ export async function ensureSubagent(
 	const registryStale = (reg: Partial<Registry>) =>
 		reg.defHash !== defHash || (reg.agentDir ?? "") !== effectiveAgentDir;
 
+	// `known` threads an already-taken health+pane classification into
+	// the under-lock reuse check so a transient second-probe failure
+	// cannot strand a live pane the gate just classified as matching.
 	const tryReuse = async (
 		checkHash: boolean,
+		known?: { health: HealthState; paneExists: boolean },
 	): Promise<LaunchInfo | undefined> => {
 		const reg = readRegistry(registryFile);
 		const port = reg.port;
@@ -629,10 +710,16 @@ export async function ensureSubagent(
 		if ((reg.agentDir ?? "") !== effectiveAgentDir) {
 			return undefined;
 		}
-		if (!(await cardMatches(port, name, signal))) {
+		const healthy = known
+			? known.health === "match"
+			: await healthMatches(port, name, reg.instanceId ?? "", signal);
+		if (!healthy) {
 			return undefined;
 		}
-		if (!(await surface.paneExists(reg.paneId ?? ""))) {
+		const exists = known
+			? known.paneExists
+			: await surface.paneExists(reg.paneId ?? "");
+		if (!exists) {
 			return undefined;
 		}
 		return infoFromRegistry(reg, true);
@@ -642,6 +729,16 @@ export async function ensureSubagent(
 		const reg = readRegistry(registryFile);
 		if (reg.paneId) {
 			await surface.closePane(reg.paneId);
+			// closePane is best-effort at the surface (a gone pane and a
+			// failed close look alike there). Verify before removing the
+			// registry: proceeding beside a survived pane would spawn a
+			// duplicate for this context.
+			if (await surface.paneExists(reg.paneId)) {
+				throw new LauncherError(
+					"launcher_error",
+					`launch: failed to close pane ${reg.paneId} for ${name}; refusing to spawn a duplicate beside it`,
+				);
+			}
 		}
 		rmSync(registryFile, { force: true });
 	};
@@ -707,7 +804,44 @@ export async function ensureSubagent(
 		if (existsSync(registryFile) && registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
 		}
-		const underLockReuse = await tryReuse(true);
+		// One health probe under the lock classifies the registered
+		// port. A live registered pane whose listener does not match
+		// this registry (wrong-protocol rollout, recycled port, wedged
+		// or dead process) is closed and respawned below, never
+		// allocated beside. A pane-less registry whose port is occupied
+		// cannot be closed by id and must not be allocated beside
+		// either: refuse the launch until the listener is gone. If the
+		// pane is gone but a foreign listener remains, drop the stale
+		// registry and let the allocation scan skip the busy port.
+		let gateKnown: { health: HealthState; paneExists: boolean } | undefined;
+		if (existsSync(registryFile) && !signal?.aborted) {
+			const reg = readRegistry(registryFile);
+			if (reg.port) {
+				const state = await healthState(
+					reg.port,
+					name,
+					reg.instanceId ?? "",
+					signal,
+				);
+				if (!reg.paneId) {
+					if (state !== "free") {
+						throw new LauncherError(
+							"launcher_error",
+							`launch: registered port ${reg.port} for ${name} is occupied by a pane-less process; refusing to spawn a duplicate beside it`,
+						);
+					}
+				} else if (await surface.paneExists(reg.paneId)) {
+					gateKnown = { health: state, paneExists: true };
+					if (state !== "match") {
+						gateKnown = undefined;
+						await closeRegisteredPane();
+					}
+				} else if (state === "occupied") {
+					rmSync(registryFile, { force: true });
+				}
+			}
+		}
+		const underLockReuse = await tryReuse(true, gateKnown);
 		if (underLockReuse) {
 			return underLockReuse;
 		}
@@ -722,6 +856,7 @@ export async function ensureSubagent(
 		// registered port when free, else scan upward.
 		let port = 0;
 		let agentToken = "";
+		let agentInstanceId = "";
 		const allocLock = await acquireLock(allocLockDir, {
 			timeoutMs: lockTimeoutMs,
 			staleMs: 30_000,
@@ -760,6 +895,7 @@ export async function ensureSubagent(
 				);
 			}
 			agentToken = randomBytes(TOKEN_BYTES).toString("hex");
+			agentInstanceId = randomUUID();
 			writeRegistry(registryFile, {
 				port,
 				paneId: null,
@@ -769,6 +905,7 @@ export async function ensureSubagent(
 				token: agentToken,
 				defHash,
 				agentDir: effectiveAgentDir,
+				instanceId: agentInstanceId,
 			});
 		} finally {
 			allocLock.release();
@@ -776,7 +913,8 @@ export async function ensureSubagent(
 
 		const paneEnv: Record<string, string> = {
 			AGENT_WORKSPACE_DIR: workspaceRoot,
-			AGENT_A2A_PORT: String(port),
+			AGENT_LOCAL_PORT: String(port),
+			AGENT_INSTANCE_ID: agentInstanceId,
 			AGENT_NAME: name,
 			AGENT_DESCRIPTION: compiled.definition.description,
 			AGENT_DEPTH: "1",
@@ -810,6 +948,7 @@ export async function ensureSubagent(
 			token: agentToken,
 			defHash,
 			agentDir: effectiveAgentDir,
+			instanceId: agentInstanceId,
 		});
 
 		let ready = false;
@@ -818,7 +957,7 @@ export async function ensureSubagent(
 			if (signal?.aborted) {
 				throw abortedError();
 			}
-			if (await cardMatches(port, name, signal)) {
+			if (await healthMatches(port, name, agentInstanceId, signal)) {
 				ready = true;
 				break;
 			}
@@ -847,6 +986,7 @@ export async function ensureSubagent(
 			token: agentToken,
 			defHash,
 			agentDir: effectiveAgentDir,
+			instanceId: agentInstanceId,
 		});
 		return {
 			name,

@@ -1,73 +1,33 @@
-// HTTP transport for subagent tasks: an Express app serving the Agent
-// Card plus the @a2a-js/sdk JSON-RPC handler over a DefaultRequestHandler
-// backed by an in-memory task store. Bearer auth (launcher-generated
-// per-instance token) gates the RPC surface; the Agent Card stays open on
-// loopback for launcher readiness checks, as before.
+// Private local-wire HTTP transport for subagent jobs: an Express app
+// serving health identity plus bearer-gated submit/result/cancel
+// endpoints over a JobService. Loopback only; the per-instance token
+// (launcher-generated) gates every route except unauthenticated health,
+// which carries identity only and no secrets.
 import { timingSafeEqual } from "node:crypto";
 import type { Server } from "node:http";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
-import type { AgentCard } from "@a2a-js/sdk";
-import { DefaultRequestHandler, InMemoryTaskStore } from "@a2a-js/sdk/server";
-import type { AgentExecutor, TaskStore } from "@a2a-js/sdk/server";
-import {
-	agentCardHandler,
-	jsonRpcHandler,
-	UserBuilder,
-} from "@a2a-js/sdk/server/express";
-
-export { AgentEvent } from "@a2a-js/sdk/server";
-export type {
-	AgentExecutor,
-	ExecutionEventBus,
-	RequestContext,
-} from "@a2a-js/sdk/server";
+import { LOCAL_WIRE_PROTOCOL, toJsonValue } from "./client.ts";
+import type { JobGateway } from "./job-service.ts";
 
 export const DEFAULT_MAX_BODY_BYTES = 1_048_576;
 
-export interface SubagentServerOptions {
+export interface LocalServerOptions {
 	name: string;
-	description: string;
-	/** Port the card's interface URL points at (launcher-allocated). */
-	port: number;
-	/** When set, RPC requests must carry `Authorization: Bearer <token>`. */
+	/** Launcher-minted identity echoed by /health and checked on reuse. */
+	instanceId: string;
+	/** When set, job routes must carry `Authorization: Bearer <token>`. */
 	authToken?: string;
 	maxBodyBytes?: number;
-	executor: AgentExecutor;
-	/** Defaults to InMemoryTaskStore (tasks do not survive host restart). */
-	taskStore?: TaskStore;
-}
-
-export function buildAgentCard(opts: {
-	name: string;
-	description: string;
-	port: number;
-}): AgentCard {
-	return {
-		name: opts.name,
-		description: opts.description,
-		supportedInterfaces: [
-			{
-				url: `http://127.0.0.1:${opts.port}/`,
-				protocolBinding: "JSONRPC",
-				protocolVersion: "1.0",
-				tenant: "",
-			},
-		],
-		provider: undefined,
-		version: "1.0.0",
-		capabilities: { streaming: true, pushNotifications: false, extensions: [] },
-		securitySchemes: {},
-		securityRequirements: [],
-		defaultInputModes: ["text/plain"],
-		defaultOutputModes: ["text/plain"],
-		skills: [],
-		signatures: [],
-	};
+	jobs: JobGateway;
 }
 
 const BEARER_PREFIX = "Bearer ";
+const HTTP_STATUS_BAD_REQUEST = 400;
 const HTTP_STATUS_UNAUTHORIZED = 401;
+const HTTP_STATUS_NOT_FOUND = 404;
+const HTTP_STATUS_PAYLOAD_TOO_LARGE = 413;
+const HTTP_STATUS_ACCEPTED = 202;
 
 function bearerAuth(token: string) {
 	return (req: Request, res: Response, next: NextFunction) => {
@@ -79,9 +39,8 @@ function bearerAuth(token: string) {
 		const b = Buffer.from(token);
 		if (a.length !== b.length || !timingSafeEqual(a, b)) {
 			res.status(HTTP_STATUS_UNAUTHORIZED).json({
-				jsonrpc: "2.0",
-				id: null,
-				error: { code: -32_004, message: "unauthorized" },
+				errorKind: "unauthorized",
+				detail: "unauthorized",
 			});
 			return;
 		}
@@ -89,35 +48,90 @@ function bearerAuth(token: string) {
 	};
 }
 
-export function createSubagentApp(
-	opts: SubagentServerOptions,
-): express.Express {
-	const card = buildAgentCard(opts);
-	const requestHandler = new DefaultRequestHandler(
-		card,
-		opts.taskStore ?? new InMemoryTaskStore(),
-		opts.executor,
-	);
+function jobNotFound(res: Response): void {
+	res.status(HTTP_STATUS_NOT_FOUND).json({
+		errorKind: "agent_error",
+		detail: "job not found (receiver may have restarted)",
+	});
+}
+
+export function createLocalApp(opts: LocalServerOptions): express.Express {
 	const app = express();
-	// Agent Card (open): canonical path plus the legacy alias the previous
-	// hand-rolled server served; launcher readiness polls the canonical one.
-	const cardHandler = agentCardHandler({ agentCardProvider: async () => card });
-	app.use("/.well-known/agent-card.json", cardHandler);
-	app.use("/.well-known/agent.json", cardHandler);
+	app.disable("x-powered-by");
+	// Health (open): identity for launcher readiness/reuse checks.
+	app.get("/health", (_req, res) => {
+		res.json({
+			name: opts.name,
+			protocol: LOCAL_WIRE_PROTOCOL,
+			instanceId: opts.instanceId,
+		});
+	});
 	if (opts.authToken) {
 		app.use(bearerAuth(opts.authToken));
 	}
 	app.use(express.json({ limit: opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES }));
-	app.use(
-		jsonRpcHandler({
-			requestHandler,
-			userBuilder: UserBuilder.noAuthentication,
-		}),
-	);
+	app.post("/jobs", async (req, res) => {
+		const result = await opts.jobs.submit(toJsonValue(req.body));
+		if ("rejection" in result) {
+			res.status(result.rejection.status).json({
+				errorKind: result.rejection.errorKind,
+				detail: result.rejection.detail,
+			});
+			return;
+		}
+		res.status(HTTP_STATUS_ACCEPTED).json(result.snapshot);
+	});
+	app.get("/jobs/:jobId", (req, res) => {
+		const snapshot = opts.jobs.snapshot(req.params.jobId);
+		if (!snapshot) {
+			jobNotFound(res);
+			return;
+		}
+		res.json(snapshot);
+	});
+	app.post("/jobs/:jobId/cancel", async (req, res) => {
+		const snapshot = await opts.jobs.cancel(req.params.jobId);
+		if (!snapshot) {
+			jobNotFound(res);
+			return;
+		}
+		res.json(snapshot);
+	});
+	// JSON body failures (malformed, over the size cap) become structured
+	// rejections instead of Express HTML error pages.
+	app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+		if (res.headersSent) {
+			next(err);
+			return;
+		}
+		const errType =
+			typeof err === "object" && err !== null && "type" in err
+				? err.type
+				: undefined;
+		const errStatus =
+			typeof err === "object" && err !== null && "status" in err
+				? err.status
+				: undefined;
+		if (errType === "entity.too.large") {
+			res.status(HTTP_STATUS_PAYLOAD_TOO_LARGE).json({
+				errorKind: "agent_error",
+				detail: "request body too large",
+			});
+			return;
+		}
+		if (err instanceof SyntaxError || errStatus === HTTP_STATUS_BAD_REQUEST) {
+			res.status(HTTP_STATUS_BAD_REQUEST).json({
+				errorKind: "agent_error",
+				detail: "malformed JSON body",
+			});
+			return;
+		}
+		next(err);
+	});
 	return app;
 }
 
-export function listenSubagentServer(
+export function listenLocalServer(
 	app: express.Express,
 	port: number,
 ): Promise<Server> {

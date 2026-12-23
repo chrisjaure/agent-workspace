@@ -6,11 +6,11 @@
 // (an aborted job holds the queue until its real settle arrives, so late
 // turn_ends/replies cannot cross into the next job), and the optional
 // per-job turn budget. There is deliberately no job deadline: how long a
-// caller waits is the caller's business (A2A client polling), and no
+// caller waits is the caller's business (local-wire client polling), and no
 // timer ever aborts a job mid-response. The turn budget is the only
 // automatic bound, and it fires at turn_end, never mid-message.
 //
-// Transport adapters (see executor.ts) translate their protocol into
+// Transport adapters (the local-wire JobService) translate their protocol into
 // submit()/cancel() calls and JobOutcome results; Pi host events are fed
 // back through handleTurnEnd()/handleAgentSettled(). Keeping the engine
 // free of HTTP/protocol types lets transports be swapped (or a background
@@ -40,7 +40,6 @@ export interface HostSession {
 
 export type JobOutcome =
 	| { kind: "completed"; reply: string }
-	| { kind: "input_required"; question: string }
 	| { kind: "cancelled" }
 	| { kind: "budget_exceeded"; turns: number }
 	| { kind: "empty_reply" };
@@ -73,7 +72,6 @@ interface InternalJob {
 	dispatched: boolean;
 	snapshotIndex: number;
 	turns: number;
-	inputRequest: string | null;
 	budgetExceeded: boolean;
 	abortReason: AbortReason | null;
 	resolveSettled: (() => void) | null;
@@ -112,6 +110,10 @@ function entryText(e: SessionEntryLike): string {
 	return content === null || content === undefined ? "" : String(content);
 }
 
+function isUserEntry(e: SessionEntryLike | undefined): boolean {
+	return e?.type === "message" && e.message?.role === "user";
+}
+
 export class HostSessionJobEngine {
 	private readonly host: HostSession;
 	private readonly maxTurns: number;
@@ -141,7 +143,6 @@ export class HostSessionJobEngine {
 			dispatched: false,
 			snapshotIndex: 0,
 			turns: 0,
-			inputRequest: null,
 			budgetExceeded: false,
 			abortReason: null,
 			resolveSettled: null,
@@ -194,25 +195,6 @@ export class HostSessionJobEngine {
 		return false;
 	}
 
-	/**
-	 * Record a subagent's request for caller input against the active job.
-	 * First call wins. Records nothing when no job is running.
-	 */
-	requestInput(question: string): {
-		recorded: boolean;
-		alreadyPending: boolean;
-	} {
-		const job = this.active;
-		if (!job) {
-			return { recorded: false, alreadyPending: false };
-		}
-		if (job.inputRequest !== null) {
-			return { recorded: false, alreadyPending: true };
-		}
-		job.inputRequest = question;
-		return { recorded: true, alreadyPending: false };
-	}
-
 	handleTurnEnd(): void {
 		if (!this.active) {
 			return;
@@ -226,10 +208,6 @@ export class HostSessionJobEngine {
 			this.active.budgetExceeded = true;
 			this.requestAbort(this.active, "budget");
 		}
-		// No host abort for a pending question: request_input's tool result
-		// instructs the model to end its turn, and the settle path maps a
-		// recorded question to input_required. Aborting here would render
-		// every pause as a generic "Operation aborted" in the pane.
 	}
 
 	handleAgentSettled(): void {
@@ -311,9 +289,6 @@ export class HostSessionJobEngine {
 		if (job.abortReason === "cancelled") {
 			return { kind: "cancelled" };
 		}
-		if (job.inputRequest !== null) {
-			return { kind: "input_required", question: job.inputRequest };
-		}
 		if (job.budgetExceeded) {
 			return { kind: "budget_exceeded", turns: job.turns };
 		}
@@ -323,13 +298,20 @@ export class HostSessionJobEngine {
 
 	private findOwnUserIndex(job: InternalJob): number {
 		const b = this.host.branch();
+		// Exact match first: a human entry between the snapshot and this
+		// job's queued entry can quote the job text, and anchoring on it
+		// would fence the window before the job's own reply. The
+		// substring pass is only the fallback for hosts that wrap the
+		// dispatched content.
 		for (let i = job.snapshotIndex; i < b.length; i++) {
 			const e = b[i];
-			if (
-				e?.type === "message" &&
-				e.message?.role === "user" &&
-				entryText(e).includes(job.text)
-			) {
+			if (isUserEntry(e) && entryText(e) === job.text) {
+				return i;
+			}
+		}
+		for (let i = job.snapshotIndex; i < b.length; i++) {
+			const e = b[i];
+			if (isUserEntry(e) && entryText(e).includes(job.text)) {
 				return i;
 			}
 		}
@@ -338,7 +320,19 @@ export class HostSessionJobEngine {
 
 	private lastAssistantAfter(index: number): string {
 		const b = this.host.branch();
-		for (let i = b.length - 1; i >= index; i--) {
+		// Bounded harvesting: this job's window ends at the next user
+		// entry after its own (for example a human interjection answered
+		// before settle); assistant replies past that fence belong to
+		// the newer entry, not to this job.
+		let end = b.length;
+		for (let i = index + 1; i < b.length; i++) {
+			const e = b[i];
+			if (e?.type === "message" && e.message?.role === "user") {
+				end = i;
+				break;
+			}
+		}
+		for (let i = end - 1; i > index; i--) {
 			const e = b[i];
 			if (e?.type !== "message" || e.message?.role !== "assistant") {
 				continue;

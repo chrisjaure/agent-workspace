@@ -3,7 +3,7 @@
 > [!NOTE]
 > Experimental. This guide may change!
 
-An [agent definition](../glossary.md) in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `delegate_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
+An [agent definition](../glossary.md) in `agents/<name>.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `talk_to_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
 
 ## The trigger
 
@@ -46,21 +46,21 @@ tools: [read, grep, find, ls]
 Instructions appended to the subagent's system prompt.
 ```
 
-Every launched subagent also gets a `request_input` tool automatically (appended to an explicit `tools` list at launch; with no `tools` field it comes from Pi's defaults): when the subagent cannot proceed without caller information, it asks one question, its task pauses (`input-required`), and the calling root agent answers by delegating again with the returned `contextId` and `taskId`. Definitions do not need to declare it, and it cannot be removed by omission.
+There is no ask tool and no pause state: when a subagent cannot proceed without caller information, it asks in its reply text and ends the turn, and the calling root agent answers by delegating again with the same `contextId` (a follow-up job in the same conversation).
 
 The frontmatter is YAML, so block lists and multiline scalars work as written. Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even as `[]`, to scope what loads; undeclared means everything loads), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly.
 
 ## Check that it works
 
-1. Delegate a trivial task to it from a root session (for example, ask the root agent to delegate “Reply with exactly: OK” to `my-agent`). There is no launch command to run by hand: the launcher inside `delegate_agent` compiles the definition on first use. Unknown skills or MCP servers, a missing model, and invalid field values fail that first delegation with a specific message.
+1. Delegate a trivial task to it from a root session (for example, ask the root agent to delegate “Reply with exactly: OK” to `my-agent`). There is no launch command to run by hand: the launcher inside `talk_to_agent` compiles the definition on first use. Unknown skills or MCP servers, a missing model, and invalid field values fail that first delegation with a specific message.
 2. Open the pane and confirm the footer model and available tools match the definition.
-3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition edit is picked up on the next launch for a context: the launcher detects the change and respawns the pane, resuming that context's previous transcript. [`delegate_agent`](../../pi/extensions/subagents/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
+3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition edit is picked up on the next launch for a context: the launcher detects the change and respawns the pane, resuming that context's previous transcript. [`talk_to_agent`](../../pi/extensions/subagents/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
 
 Callers can pass `attachments` (local file paths) so a context file lands in the subagent's first prompt without entering the caller's context; the receiver permission-checks each path and fails closed. Contract details are in [architecture](../architecture.md#agent-delegation); the decisions and rejected alternatives behind this design are in the [decision records](../adr/README.md).
 
-## Reading `delegate_agent` results
+## Reading `talk_to_agent` results
 
-Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input instead returns `{ "status": "input_required", "question", "contextId", "taskId", "endpoint" }` (not an error): answer `question` by delegating again with that `contextId` and `taskId`, which resumes the same paused task; the `contextId` alone would start a new task in the same conversation. The optional `timeout` (seconds) bounds only the post-dispatch wait (its clock starts at the dispatch ack; pane launch and dispatch are not counted): on expiry it returns `{ "status": "timeout", "contextId", "taskId", "endpoint" }` (not an error, not retryable) while the subagent keeps running, and its reply is delivered later as a message in the caller's session. `wait: false` returns `{ "status": "working", ... }` right after dispatch with the same later delivery; `stop_agent` (by `name`/`contextId`/`taskId`) cancels such a background task and suppresses its delivery. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
+Successes come back as `{ "status": "completed", "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input asks in its reply text; answer by delegating again with that `contextId`, which starts a follow-up job in the same conversation. The optional `timeout` (seconds) bounds only the post-dispatch wait (its clock starts at the dispatch ack; pane launch and dispatch are not counted): on expiry it returns `{ "status": "timeout", "contextId", "taskId", "endpoint" }` (not an error, not retryable) while the subagent keeps running, and its reply is delivered later as a message in the caller's session. `wait: false` returns `{ "status": "working", ... }` right after dispatch with the same later delivery; `stop_agent` (by `name`/`contextId`/`taskId`) cancels such a background task and suppresses its delivery. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
 
 | `kind` | Meaning | Retryable |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subag
 | `launcher_error` | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
 | `transport_error` | Endpoint refused the connection (stale subagent); re-ensuring respawns it | Yes |
 | `unauthorized` | Subagent instance token rejected (HTTP 401) | No: configuration problem |
-| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent, or an input-required task carried no question | No |
+| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent | No |
 | `aborted` | The root agent was interrupted; the subagent job was cancelled | No (deliberate cancel) |
 | `agent_error` | Any other subagent-side failure, including mid-request resets where the job may already have run | No: retry could duplicate work |
 
@@ -78,6 +78,6 @@ Successes come back as `{ "reply", "contextId", "taskId", "endpoint" }`. A subag
 
 | Customization | Where/how | Takes effect | Reload/restart? |
 | --- | --- | --- | --- |
-| Create a subagent definition | Add `agents/<name>.md` | Next launcher invocation reads the definition; `delegate_agent` catalogs are built at extension load | `/reload` or a new session before `delegate_agent` callers see it in their catalog |
+| Create a subagent definition | Add `agents/<name>.md` | Next launcher invocation reads the definition; `talk_to_agent` catalogs are built at extension load | `/reload` or a new session before `talk_to_agent` callers see it in their catalog |
 | Change a subagent definition's model, tools, or prompts | Edit `agents/<name>.md` | Next launch detects the change (checksum) and respawns the pane, resuming the old transcript | Same catalog caveat if the name or description changes |
-| Remove a subagent definition | Delete `agents/<name>.md` | The next `delegate_agent` launch fails for that name; a running pane reaps or can be closed by hand | `/reload` or a new session for `delegate_agent` catalogs |
+| Remove a subagent definition | Delete `agents/<name>.md` | The next `talk_to_agent` launch fails for that name; a running pane reaps or can be closed by hand | `/reload` or a new session for `talk_to_agent` catalogs |

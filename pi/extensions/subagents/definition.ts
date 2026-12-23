@@ -242,19 +242,10 @@ export interface CompiledDefinition {
 	skillPaths: Array<string>;
 }
 
-/**
- * Tool every launched subagent gets on top of its definition allowlist:
- * pauses the current task and asks the caller a question
- * (input-required). Registered by the receiver in launched panes only;
- * appended to any explicit allowlist at compile time so definitions do
- * not lose it, and left to Pi defaults when no allowlist is declared.
- */
-export const REQUEST_INPUT_TOOL = "request_input";
-
 // Tools a subagent never gets, regardless of definition: agent-calling
 // and tool-discovery tools (depth cap at the tool layer).
 const BASE_EXCLUDE_TOOLS =
-	"delegate_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode";
+	"talk_to_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode";
 
 const THINKING_LEVELS = new Set([
 	"",
@@ -306,6 +297,15 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 				`launch: invalid max_turns ${def.maxTurns} in definition ${agentName} (positive integer, at most 999999)`,
 			);
 		}
+	}
+
+	// The retired pause tool is never registered receiver-side, so an
+	// allowlist entry naming it would be silently dead. Fail fast
+	// instead: questions are ordinary reply text now.
+	if (def.tools.includes("request_input")) {
+		throw permanentError(
+			`launch: definition ${agentName} declares retired tool request_input (there is no pause tool; ask in reply text)`,
+		);
 	}
 
 	// Skills scoping: when the definition declares skills (even empty),
@@ -381,10 +381,7 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		}
 	}
 
-	const declaredTools =
-		def.tools.length === 0 || def.tools.includes(REQUEST_INPUT_TOOL)
-			? def.tools
-			: [...def.tools, REQUEST_INPUT_TOOL];
+	const declaredTools = def.tools;
 	const toolsCsv = [...declaredTools, ...mcpToolPatterns].join(",");
 	const excludeCsv = [BASE_EXCLUDE_TOOLS, ...mcpExcludePatterns]
 		.filter(Boolean)
@@ -423,7 +420,7 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	// No -e receiver flag: Pi auto-discovers extensions/subagents/index.ts
 	// in the pane's agent dir, which composes the receiver. Passing the
 	// receiver file explicitly too loaded it twice (duplicate tool
-	// registration once request_input existed, duplicate listen before).
+	// registration, duplicate listen before).
 
 	return { definition: def, hash, argv, toolsCsv, skillPaths };
 }

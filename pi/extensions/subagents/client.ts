@@ -1,93 +1,11 @@
-// Programmatic A2A client primitives for talking to a subagent receiver:
-// bearer-authenticated SDK client construction, user-message building, and
-// reply/failure extraction from Task/Message results. Delegation policy
-// (deadlines, polling, error-kind mapping) lives with the callers
-// (delegate-client.ts, delegate-errors.ts, and the completion watcher);
-// these helpers stay transport-level and reusable.
-import type { AgentCard, Message, Part, Task } from "@a2a-js/sdk";
-import { Role, TaskState } from "@a2a-js/sdk";
-import {
-	ClientFactory,
-	DefaultAgentCardResolver,
-	JsonRpcTransportFactory,
-	createAuthenticatingFetchWithRetry,
-} from "@a2a-js/sdk/client";
-import type {
-	AuthenticationHandler,
-	Client,
-	HttpHeaders,
-} from "@a2a-js/sdk/client";
+// Private local-wire client primitives for talking to a subagent
+// receiver: health/submit/get/cancel calls over loopback HTTP, snapshot
+// validation, and JSON helpers shared with the definition compiler.
+// Delegation policy (deadlines, polling, error-kind mapping) lives with
+// the callers (delegate-client.ts, delegate-errors.ts, completion
+// watcher); these helpers stay transport-level.
 
-export { Role, TaskState };
-export type { AgentCard, Client, Message, Part, Task };
-
-export interface SubagentClientOptions {
-	/** Receiver base URL, e.g. http://127.0.0.1:<port> (card is fetched from it). */
-	baseUrl: string;
-	/** Launcher-generated per-instance bearer token, when the receiver requires one. */
-	token?: string;
-	fetchImpl?: typeof fetch;
-	/**
-	 * Bounds client construction itself: the Agent Card fetch runs under
-	 * this signal (combined with any per-call signal the SDK supplies),
-	 * so a wedged receiver cannot hang creation past the caller's abort
-	 * or deadline. Without it, creation is unbounded.
-	 */
-	signal?: AbortSignal;
-}
-
-export interface SubagentClientFromCardOptions {
-	card: AgentCard;
-	token?: string;
-	fetchImpl?: typeof fetch;
-}
-
-function makeFactory(
-	token: string | undefined,
-	fetchImpl: typeof fetch,
-	signal?: AbortSignal,
-): ClientFactory {
-	const auth: AuthenticationHandler = {
-		headers: async (): Promise<HttpHeaders> =>
-			token ? { Authorization: `Bearer ${token}` } : {},
-		shouldRetryWithHeaders: async () => undefined,
-	};
-	const authedFetch = token
-		? createAuthenticatingFetchWithRetry(fetchImpl, auth)
-		: fetchImpl;
-	// The card download is the one construction fetch with no per-call
-	// signal from the SDK, so it alone carries the construction signal.
-	// Transport fetches keep the caller's fetchImpl untouched: wrapping
-	// them would compose the construction signal over per-call signals
-	// (and, where the SDK drops the per-call signal, substitute an
-	// already-fired caller signal for e.g. a best-effort cancel).
-	const cardFetch: typeof fetch = signal
-		? (input, init) =>
-				fetchImpl(input, { ...init, signal: init?.signal ?? signal })
-		: fetchImpl;
-	return new ClientFactory({
-		transports: [new JsonRpcTransportFactory({ fetchImpl: authedFetch })],
-		// The card endpoint is unauthenticated on our receivers, so the
-		// resolver uses the plain card fetch (no bearer retry wrapper).
-		cardResolver: new DefaultAgentCardResolver({ fetchImpl: cardFetch }),
-	});
-}
-
-/** Client created by fetching the receiver's Agent Card from baseUrl. */
-export async function createSubagentClient(
-	opts: SubagentClientOptions,
-): Promise<Client> {
-	const factory = makeFactory(opts.token, opts.fetchImpl ?? fetch, opts.signal);
-	return factory.createFromUrl(opts.baseUrl);
-}
-
-/** Client created from a locally built Agent Card (no card fetch needed). */
-export async function createSubagentClientFromCard(
-	opts: SubagentClientFromCardOptions,
-): Promise<Client> {
-	const factory = makeFactory(opts.token, opts.fetchImpl ?? fetch);
-	return factory.createFromAgentCard(opts.card);
-}
+export const LOCAL_WIRE_PROTOCOL = "local-wire/1";
 
 export interface AttachmentRef {
 	/** `file://` URL of the local file; the receiver reads and policy-checks it. */
@@ -96,57 +14,42 @@ export interface AttachmentRef {
 	mediaType: string;
 }
 
-export function userTextMessage(
-	text: string,
-	opts: {
-		contextId?: string;
-		taskId?: string;
-		attachments?: Array<AttachmentRef>;
-	} = {},
-): Message {
-	const part: Part = {
-		content: { $case: "text", value: text },
-		metadata: {},
-		filename: "",
-		mediaType: "text/plain",
-	};
-	const parts: Array<Part> = [part];
-	for (const a of opts.attachments ?? []) {
-		parts.push({
-			content: { $case: "url", value: a.url },
-			metadata: {},
-			filename: a.filename,
-			mediaType: a.mediaType,
-		});
+export type JobState = "working" | "completed" | "failed" | "cancelled";
+
+export interface JobSnapshot {
+	jobId: string;
+	contextId: string;
+	state: JobState;
+	reply?: string;
+	errorKind?: string;
+	detail?: string;
+	turns?: number;
+}
+
+export interface HealthSnapshot {
+	name: string;
+	protocol: string;
+	instanceId: string;
+}
+
+/** A non-2xx local-wire response, carrying the server's structured error. */
+export class LocalWireError extends Error {
+	readonly status?: number;
+	readonly errorKind?: string;
+	readonly detail?: string;
+	constructor(
+		message: string,
+		opts: { status?: number; errorKind?: string; detail?: string } = {},
+	) {
+		super(message);
+		this.name = "LocalWireError";
+		this.status = opts.status;
+		this.errorKind = opts.errorKind;
+		this.detail = opts.detail;
 	}
-	return {
-		messageId: crypto.randomUUID(),
-		contextId: opts.contextId ?? "",
-		taskId: opts.taskId ?? "",
-		role: Role.ROLE_USER,
-		parts,
-		metadata: {},
-		extensions: [],
-		referenceTaskIds: [],
-	};
 }
 
-function partText(part: Part): string {
-	return part.content?.$case === "text" ? part.content.value : "";
-}
-
-/** All text content of a result: message parts, or concatenated artifact parts. */
-export function replyText(result: Task | Message): string {
-	if (!("artifacts" in result)) {
-		return result.parts.map(partText).filter(Boolean).join("\n");
-	}
-	return result.artifacts
-		.map((a) => a.parts.map(partText).filter(Boolean).join(""))
-		.filter(Boolean)
-		.join("\n");
-}
-
-/** A validated JSON value (the shape A2A data parts carry on the wire). */
+/** A validated JSON value (the shape local-wire bodies carry). */
 export type JsonValue =
 	| string
 	| number
@@ -165,9 +68,8 @@ export function toJsonValue(value: unknown): JsonValue | undefined {
 	switch (typeof value) {
 		case "string":
 		case "number":
-		case "boolean": {
+		case "boolean":
 			return value;
-		}
 		case "object": {
 			if (value === null) {
 				return null;
@@ -193,9 +95,8 @@ export function toJsonValue(value: unknown): JsonValue | undefined {
 			}
 			return Object.fromEntries(entries);
 		}
-		default: {
+		default:
 			return undefined;
-		}
 	}
 }
 
@@ -206,70 +107,165 @@ export function toJsonObject(value: unknown): JsonObject | undefined {
 		: undefined;
 }
 
-export interface TaskFailure {
-	/** Structured error kind from the status message's data part, if present. */
-	errorKind?: string;
-	/** Human-readable detail from the status message's text part, if present. */
-	detail?: string;
-	/** Full structured data-part payload (errorKind plus outcome-specific fields). */
-	data?: JsonObject;
+function authHeaders(token: string | undefined): Record<string, string> {
+	return token ? { authorization: `Bearer ${token}` } : {};
 }
 
-/** Structured failure info carried on a failed/canceled task's status message. */
-export function taskFailure(task: Task): TaskFailure {
-	const parts = task.status?.message?.parts ?? [];
-	const failure: TaskFailure = {};
-	for (const part of parts) {
-		if (part.content?.$case === "text" && !failure.detail) {
-			failure.detail = part.content.value;
-		}
-		if (part.content?.$case === "data") {
-			const value = toJsonObject(part.content.value);
-			if (value) {
-				failure.data = value;
-				if (typeof value.errorKind === "string") {
-					failure.errorKind = value.errorKind;
-				}
-			}
-		}
-	}
-	return failure;
-}
-
-/**
- * The question an interrupted (input-required) task is asking its caller,
- * from the status message's text part when its data part carries
- * {kind: "input_required"}. Undefined for every other task shape.
- */
-export function inputRequest(task: Task): string | undefined {
-	if (task.status?.state !== TaskState.TASK_STATE_INPUT_REQUIRED) {
+async function parseJsonBody(res: Response): Promise<JsonValue | undefined> {
+	try {
+		const value: unknown = await res.json();
+		return toJsonValue(value);
+	} catch {
 		return undefined;
 	}
-	const parts = task.status?.message?.parts ?? [];
-	let kind: unknown;
-	let question: string | undefined;
-	for (const part of parts) {
-		if (part.content?.$case === "text" && !question) {
-			question = part.content.value;
-		}
-		if (part.content?.$case === "data") {
-			kind = toJsonObject(part.content.value)?.kind;
-		}
-	}
-	return kind === "input_required" && question ? question : undefined;
 }
 
-/**
- * States that end the caller's current wait: terminal states, plus the
- * interrupted INPUT_REQUIRED/AUTH_REQUIRED states (the task is paused,
- * not finished, and can be resumed by answering it).
- */
-export function isTaskWaitDone(state: TaskState): boolean {
+function errorFromBody(
+	status: number,
+	body: JsonValue | undefined,
+): LocalWireError {
+	const obj = toJsonObject(body);
+	const errorKind =
+		typeof obj?.errorKind === "string" ? obj.errorKind : undefined;
+	const detail = typeof obj?.detail === "string" ? obj.detail : undefined;
+	return new LocalWireError(
+		detail ?? `local wire request failed with HTTP ${status}`,
+		{ status, errorKind, detail },
+	);
+}
+
+function isJobState(value: unknown): value is JobState {
 	return (
-		state === TaskState.TASK_STATE_COMPLETED ||
-		state === TaskState.TASK_STATE_FAILED ||
-		state === TaskState.TASK_STATE_CANCELED ||
-		state === TaskState.TASK_STATE_INPUT_REQUIRED ||
-		state === TaskState.TASK_STATE_AUTH_REQUIRED
+		value === "working" ||
+		value === "completed" ||
+		value === "failed" ||
+		value === "cancelled"
+	);
+}
+
+/** Validate an untyped job snapshot; malformed shapes fail as LocalWireError. */
+export function toJobSnapshot(value: JsonValue | undefined): JobSnapshot {
+	const obj = toJsonObject(value);
+	if (
+		!obj ||
+		typeof obj.jobId !== "string" ||
+		typeof obj.contextId !== "string" ||
+		!isJobState(obj.state)
+	) {
+		throw new LocalWireError("subagent returned a malformed job snapshot");
+	}
+	const snapshot: JobSnapshot = {
+		jobId: obj.jobId,
+		contextId: obj.contextId,
+		state: obj.state,
+	};
+	if (typeof obj.reply === "string") {
+		snapshot.reply = obj.reply;
+	}
+	if (typeof obj.errorKind === "string") {
+		snapshot.errorKind = obj.errorKind;
+	}
+	if (typeof obj.detail === "string") {
+		snapshot.detail = obj.detail;
+	}
+	if (typeof obj.turns === "number") {
+		snapshot.turns = obj.turns;
+	}
+	return snapshot;
+}
+
+async function requestSnapshot(
+	url: string,
+	init: RequestInit,
+): Promise<JobSnapshot> {
+	const res = await fetch(url, init);
+	const body = await parseJsonBody(res);
+	if (!res.ok) {
+		throw errorFromBody(res.status, body);
+	}
+	return toJobSnapshot(body);
+}
+
+/** Unauthenticated health probe; undefined when unreachable or malformed. */
+export async function fetchHealth(
+	endpoint: string,
+	signal?: AbortSignal,
+): Promise<HealthSnapshot | undefined> {
+	try {
+		const res = await fetch(`${endpoint}/health`, { signal });
+		if (!res.ok) {
+			return undefined;
+		}
+		const body = toJsonObject(await parseJsonBody(res));
+		if (
+			typeof body?.name !== "string" ||
+			typeof body?.protocol !== "string" ||
+			typeof body?.instanceId !== "string"
+		) {
+			return undefined;
+		}
+		return {
+			name: body.name,
+			protocol: body.protocol,
+			instanceId: body.instanceId,
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+export interface SubmitJobInput {
+	jobId: string;
+	contextId: string;
+	text: string;
+	attachments?: Array<AttachmentRef>;
+}
+
+export async function submitJob(
+	endpoint: string,
+	token: string | undefined,
+	input: SubmitJobInput,
+	signal?: AbortSignal,
+): Promise<JobSnapshot> {
+	return requestSnapshot(`${endpoint}/jobs`, {
+		method: "POST",
+		headers: {
+			"content-type": "application/json",
+			...authHeaders(token),
+		},
+		body: JSON.stringify(input),
+		signal,
+	});
+}
+
+export async function getJob(
+	endpoint: string,
+	token: string | undefined,
+	jobId: string,
+	signal?: AbortSignal,
+): Promise<JobSnapshot> {
+	return requestSnapshot(`${endpoint}/jobs/${encodeURIComponent(jobId)}`, {
+		headers: authHeaders(token),
+		signal,
+	});
+}
+
+export async function cancelJob(
+	endpoint: string,
+	token: string | undefined,
+	jobId: string,
+	signal?: AbortSignal,
+): Promise<JobSnapshot> {
+	return requestSnapshot(
+		`${endpoint}/jobs/${encodeURIComponent(jobId)}/cancel`,
+		{
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				...authHeaders(token),
+			},
+			body: "{}",
+			signal,
+		},
 	);
 }

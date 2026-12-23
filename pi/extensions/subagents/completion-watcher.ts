@@ -1,10 +1,10 @@
-// Completion watcher for delegated tasks that outlive their call: a task
+// Completion watcher for delegated jobs that outlive their call: a job
 // dispatched with wait:false, or left running by an expired wait timeout,
-// finishes after delegate_agent has returned. The watcher consumes the A2A
-// task stream (resubscribeTask) as a notification only and reconciles every
-// hint against getTask, so completion before subscribing, stream drops, and
-// stream replays can neither lose nor duplicate the result: terminal
-// delivery injects exactly one message into the owning session. Pending
+// finishes after talk_to_agent has returned. The watcher polls the
+// retained job snapshot with bounded backoff; a terminal snapshot
+// injects exactly one message into the owning session, and repeated
+// fetch failures surface as watcher_failed instead of polling forever.
+// Pending
 // watchers persist (handles only, no endpoint/token) under the state dir
 // keyed by root session id, so a /reload or same-session restart rehydrates
 // them on session_start; shutdown only aborts the in-memory watchers. A
@@ -24,16 +24,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import {
-	createSubagentClient,
-	inputRequest,
-	isTaskWaitDone,
-	replyText,
-	taskFailure,
-	toJsonObject,
-	TaskState,
-} from "./client.ts";
-import type { Task } from "./client.ts";
+import { getJob, toJsonObject } from "./client.ts";
+import type { JobSnapshot } from "./client.ts";
 import { sleep } from "./async.ts";
 import type { RegisteredInstance } from "./delegate-instances.ts";
 import { errMessage } from "./delegate-errors.ts";
@@ -194,8 +186,11 @@ export function createCompletionWatcher(
 		}
 	}
 
-	/** Deliver a reconciled terminal task exactly once, then deregister. */
-	function deliverWatcherTask(entry: WatcherEntry, task: Task): void {
+	/** Deliver a terminal job snapshot exactly once, then deregister. */
+	function deliverWatcherTask(
+		entry: WatcherEntry,
+		snapshot: JobSnapshot,
+	): void {
 		if (entry.delivered) {
 			return;
 		}
@@ -204,37 +199,25 @@ export function createCompletionWatcher(
 			watchers.delete(entry.taskId);
 		}
 		removePersistedWatcher(entry);
-		const state = task.status?.state;
 		let headline: string;
 		let body: string;
-		if (state === TaskState.TASK_STATE_COMPLETED) {
-			const reply = replyText(task);
+		if (snapshot.state === "completed") {
+			const reply = snapshot.reply ?? "";
 			headline = reply
 				? `Subagent ${entry.name} finished`
 				: `Subagent ${entry.name} finished with an empty reply`;
 			body = reply;
-		} else if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-			const question = inputRequest(task);
-			headline = question
-				? `Subagent ${entry.name} needs your input`
-				: `Subagent ${entry.name} paused without a readable question`;
-			body = question ?? "";
 		} else {
-			const detail =
-				taskFailure(task).detail ?? `task ended in state ${String(state)}`;
+			const detail = snapshot.detail ?? `job ended in state ${snapshot.state}`;
 			headline = `Subagent ${entry.name} ended without completing`;
 			body = detail;
 		}
-		let content = `${headline} (task ${entry.taskId}, context ${entry.contextId}):\n\n${body}`;
-		if (state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-			content +=
-				"\n\nAnswer by calling delegate_agent again with that contextId AND taskId, putting your answer in the task text.";
-		}
+		const content = `${headline} (task ${entry.taskId}, context ${entry.contextId}):\n\n${body}`;
 		options.deliver({
 			name: entry.name,
 			contextId: entry.contextId,
 			taskId: entry.taskId,
-			status: String(state),
+			status: snapshot.state,
 			content,
 		});
 	}
@@ -263,67 +246,29 @@ export function createCompletionWatcher(
 		try {
 			while (!entry.controller.signal.aborted && !entry.delivered) {
 				try {
-					const client = await createSubagentClient({
-						baseUrl: entry.endpoint,
-						token: entry.token,
-						// Abort/shutdown must also bound the card fetch.
-						signal: entry.controller.signal,
-					});
-					if (entry.controller.signal.aborted) {
-						return;
-					}
-					const task = await client.getTask(
-						{ id: entry.taskId, tenant: "" },
-						{ signal: entry.controller.signal },
+					const snapshot = await getJob(
+						entry.endpoint,
+						entry.token || undefined,
+						entry.taskId,
+						entry.controller.signal,
 					);
-					const state = task.status?.state;
-					if (state !== undefined && isTaskWaitDone(state)) {
-						deliverWatcherTask(entry, task);
-						return;
-					}
-					// NOTE: failures is NOT reset on a successful getTask: a
-					// stream that always fails while getTask keeps answering
-					// "working" would otherwise loop forever without ever
-					// reaching failWatcher. Reset only after a stream that
-					// actually produced events (below).
-					let sawEvent = false;
-					for await (const event of client.resubscribeTask(
-						{ id: entry.taskId, tenant: "" },
-						{ signal: entry.controller.signal },
-					)) {
-						if (entry.controller.signal.aborted || entry.delivered) {
-							break;
-						}
-						sawEvent = true;
-						const payload = event.payload;
-						if (!payload) {
-							continue;
-						}
-						if (payload.$case === "statusUpdate" || payload.$case === "task") {
-							const s = payload.value.status?.state;
-							if (s !== undefined && isTaskWaitDone(s)) {
-								break;
-							}
-						} else if (
-							payload.$case === "artifactUpdate" &&
-							payload.value.lastChunk
-						) {
-							break;
-						}
-					}
-					if (entry.controller.signal.aborted || entry.delivered) {
-						return;
-					}
-					if (!sawEvent) {
-						// A stream ending without a single event (or a
-						// resubscribe that resolves empty) made no progress:
-						// count it like a failure via the catch below.
-						throw new Error("task stream ended without events");
-					}
 					failures = 0;
-					// Stream ended or hinted terminal: loop to reconcile via
-					// getTask. The pause also prevents a tight loop when the
-					// server closes streams immediately.
+					if (
+						snapshot.jobId !== entry.taskId ||
+						snapshot.contextId !== entry.contextId
+					) {
+						failWatcher(
+							entry,
+							new Error(
+								`snapshot identity mismatch: expected job ${entry.taskId} in context ${entry.contextId}, got job ${snapshot.jobId} in context ${snapshot.contextId}`,
+							),
+						);
+						return;
+					}
+					if (snapshot.state !== "working") {
+						deliverWatcherTask(entry, snapshot);
+						return;
+					}
 					await sleep(retryBaseMs, entry.controller.signal);
 				} catch (error) {
 					if (entry.controller.signal.aborted || entry.delivered) {

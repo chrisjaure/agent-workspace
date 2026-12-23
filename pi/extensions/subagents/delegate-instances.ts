@@ -1,7 +1,7 @@
 // Instance resolution for delegation: ensure a subagent instance is
 // running (validated launcher adapter) and resolve an already-running
 // instance from the registry without spawning (stop_agent must never
-// resurrect a pane just to cancel into it). A2A request policy lives in
+// resurrect a pane just to cancel into it). Local-wire request policy lives in
 // agent-tools.ts; error taxonomy in delegate-errors.ts.
 import {
 	ensureSubagent,
@@ -99,7 +99,7 @@ export async function ensure(
 		) {
 			throw new DelegateError(
 				"aborted",
-				"delegate_agent aborted (caller cancelled)",
+				"talk_to_agent aborted (caller cancelled)",
 			);
 		}
 		if (error instanceof LauncherError) {

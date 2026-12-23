@@ -1,6 +1,6 @@
 // Receiver semantics against a fake Pi host: no model calls, real HTTP on
 // loopback driven by the programmatic @a2a-js/sdk client (async dispatch +
-// getTask polling + cancelTask, the flow delegate_agent uses). The fake
+// getTask polling + cancelTask, the flow talk_to_agent uses). The fake
 // host owns the session branch and decides when replies, turn_end, and
 // agent_settled fire, so job binding, serialization, budgets, timeouts,
 // cancellation, auth, and the permission authorizer link are exercised
@@ -20,21 +20,17 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
 import {
-	createSubagentClient,
-	inputRequest,
-	isTaskWaitDone,
-	replyText,
-	taskFailure,
-	userTextMessage,
-	TaskState,
+	cancelJob,
+	getJob,
+	submitJob,
+	toJsonObject,
 } from "../pi/extensions/subagents/client.ts";
-import { toJsonObject } from "../pi/extensions/subagents/client.ts";
-import type { Client, Part, Task } from "../pi/extensions/subagents/client.ts";
+import type { JobSnapshot } from "../pi/extensions/subagents/client.ts";
 import {
 	materializeAttachments,
 	MAX_ATTACHMENT_BYTES,
 } from "../pi/extensions/subagents/agent-receiver.ts";
-import { HostSessionExecutor } from "../pi/extensions/subagents/executor.ts";
+import { JobService } from "../pi/extensions/subagents/job-service.ts";
 import { HostSessionJobEngine } from "../pi/extensions/subagents/job-engine.ts";
 
 type Handler = (event: unknown, ctx: Ctx) => Promise<void> | void;
@@ -67,9 +63,9 @@ interface Behavior {
 	abortSettleDelayMs?: number;
 	turnEndsOnAbort?: number;
 	abortReply?: string;
-	/** When set, the fake model calls request_input with this question
-	 * during its first reply turn (consumed once), then settles. */
-	requestInputQuestion?: string;
+	/** When set, the fake model replies with this question text on its
+	 * first turn (consumed once): question-as-message, job completes. */
+	questionReply?: string;
 }
 
 class FakeHost {
@@ -120,20 +116,17 @@ class FakeHost {
 		const runReply = async () => {
 			this.replyTimer = null;
 			this.inFlight--;
-			if (b.requestInputQuestion) {
-				const question = b.requestInputQuestion;
-				b.requestInputQuestion = undefined;
-				const tool = this.registeredTools.find(
-					(t) => t.name === "request_input",
-				);
-				assert.ok(
-					tool,
-					"receiver must register request_input in launched panes",
-				);
-				await tool.execute("call-ask", { question });
+			let replyText = `reply:${text}`;
+			if (b.questionReply) {
+				replyText = b.questionReply;
+				b.questionReply = undefined;
 			}
 			if (b.humanInterleave) {
 				this.branch.push(
+					{
+						type: "message",
+						message: { role: "assistant", content: replyText },
+					},
 					{
 						type: "message",
 						message: { role: "user", content: "human interjection" },
@@ -147,10 +140,12 @@ class FakeHost {
 			for (let i = 0; i < (b.turnEnds ?? 1); i++) {
 				this.emit("turn_end");
 			}
-			this.branch.push({
-				type: "message",
-				message: { role: "assistant", content: `reply:${text}` },
-			});
+			if (!b.humanInterleave) {
+				this.branch.push({
+					type: "message",
+					message: { role: "assistant", content: replyText },
+				});
+			}
 			this.emit("agent_settled");
 		};
 		this.replyTimer = setTimeout(() => {
@@ -234,7 +229,7 @@ interface Ctx {
 }
 
 const ENV_KEYS = [
-	"AGENT_A2A_PORT",
+	"AGENT_LOCAL_PORT",
 	"AGENT_NAME",
 	"AGENT_DESCRIPTION",
 	"AGENT_TOKEN",
@@ -248,6 +243,9 @@ async function loadReceiver(env: Record<string, string>) {
 		delete process.env[k];
 	}
 	Object.assign(process.env, env);
+	if (process.env.AGENT_LOCAL_PORT && !process.env.AGENT_INSTANCE_ID) {
+		process.env.AGENT_INSTANCE_ID = TEST_INSTANCE_ID;
+	}
 	const specifier: string = `../pi/extensions/subagents/agent-receiver.ts?v=${++importCounter}`;
 	const mod: { default: (pi: unknown) => void } = await import(specifier);
 	return mod.default;
@@ -286,7 +284,7 @@ async function startReceiver(
 	await host.emitAsync("session_start");
 	return {
 		host,
-		base: `http://127.0.0.1:${env.AGENT_A2A_PORT}`,
+		base: `http://127.0.0.1:${env.AGENT_LOCAL_PORT}`,
 		stop: async () => {
 			await host.emitAsync("session_shutdown");
 		},
@@ -294,58 +292,76 @@ async function startReceiver(
 }
 
 const TOKEN = "test-token-0123456789abcdef";
-const EMPTY_TENANT = "";
+const TEST_INSTANCE_ID = "test-instance-1";
 
-function makeClient(base: string, token?: string): Promise<Client> {
-	return createSubagentClient({ baseUrl: base, token });
+interface TestClient {
+	base: string;
+	token?: string;
 }
 
-async function sendBlocking(client: Client, text: string, contextId?: string) {
-	return client.sendMessage({
-		message: userTextMessage(text, { contextId }),
-		tenant: EMPTY_TENANT,
-		configuration: undefined,
-		metadata: undefined,
+async function makeClient(base: string, token?: string): Promise<TestClient> {
+	return { base, token };
+}
+
+let jobCounter = 0;
+function nextJobId(): string {
+	return `test-job-${++jobCounter}`;
+}
+
+async function submitRaw(
+	client: TestClient,
+	text: string,
+	contextId?: string,
+): Promise<JobSnapshot> {
+	return submitJob(client.base, client.token, {
+		jobId: nextJobId(),
+		contextId: contextId ?? `ctx-test-${jobCounter}`,
+		text,
 	});
+}
+
+async function sendBlocking(
+	client: TestClient,
+	text: string,
+	contextId?: string,
+): Promise<JobSnapshot> {
+	const ack = await submitRaw(client, text, contextId);
+	return pollTask(client, ack.jobId);
 }
 
 async function dispatchAsync(
-	client: Client,
+	client: TestClient,
 	text: string,
 	contextId?: string,
-): Promise<Task> {
-	const ack = await client.sendMessage({
-		message: userTextMessage(text, { contextId }),
-		tenant: EMPTY_TENANT,
-		configuration: {
-			returnImmediately: true,
-			acceptedOutputModes: [],
-			taskPushNotificationConfig: undefined,
-		},
-		metadata: undefined,
-	});
-	assert.ok("id" in ack, "async dispatch must acknowledge with a task");
-	return ack;
+): Promise<JobSnapshot> {
+	return submitRaw(client, text, contextId);
 }
 
 async function pollTask(
-	client: Client,
-	taskId: string,
+	client: TestClient,
+	jobId: string,
 	timeoutMs = 8000,
-): Promise<Task> {
+): Promise<JobSnapshot> {
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
-		const task = await client.getTask({ id: taskId, tenant: EMPTY_TENANT });
-		if (task.status && isTaskWaitDone(task.status.state)) {
-			return task;
+		const snapshot = await getJob(client.base, client.token, jobId);
+		if (snapshot.state !== "working") {
+			return snapshot;
 		}
 		if (Date.now() > deadline) {
-			throw new Error(`pollTask timed out waiting for ${taskId}`);
+			throw new Error(`pollTask timed out waiting for ${jobId}`);
 		}
 		await new Promise((r) => {
 			setTimeout(r, 15);
 		});
 	}
+}
+
+async function cancelTask(
+	client: TestClient,
+	jobId: string,
+): Promise<JobSnapshot> {
+	return cancelJob(client.base, client.token, jobId);
 }
 
 const waitFor = async (cond: () => boolean, ms = 3000) => {
@@ -370,7 +386,7 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 			const p = await freePort();
 			h = await startReceiver(
 				{
-					AGENT_A2A_PORT: String(p),
+					AGENT_LOCAL_PORT: String(p),
 					AGENT_NAME: "asker",
 					AGENT_DESCRIPTION: "test agent",
 					AGENT_TOKEN: TOKEN,
@@ -384,20 +400,15 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		await h?.stop();
 	});
 
-	test("agent card is open without a token and names this agent", async () => {
+	test("health is open without a token and carries identity", async () => {
 		const { base } = await start();
-		const res = await fetch(`${base}/.well-known/agent-card.json`);
+		const res = await fetch(`${base}/health`);
 		assert.equal(res.status, 200);
-		const card = toJsonObject(await res.json());
-		assert.ok(card, "agent card is a JSON object");
-		assert.equal(card.name, "asker");
-		const interfaces = card.supportedInterfaces;
-		assert.ok(Array.isArray(interfaces), "agent card lists interfaces");
-		assert.equal(toJsonObject(interfaces[0])?.protocolVersion, "1.0");
-		// Legacy alias path keeps serving the same card.
-		const alias = await fetch(`${base}/.well-known/agent.json`);
-		assert.equal(alias.status, 200);
-		assert.equal(toJsonObject(await alias.json())?.name, "asker");
+		const health = toJsonObject(await res.json());
+		assert.ok(health, "health is a JSON object");
+		assert.equal(health.name, "asker");
+		assert.equal(health.protocol, "local-wire/1");
+		assert.equal(health.instanceId, TEST_INSTANCE_ID);
 	});
 
 	test("no/wrong token is rejected; correct token round-trips with context continuity", async () => {
@@ -417,25 +428,22 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		}
 		const client = await makeClient(base, TOKEN);
 		const result = await sendBlocking(client, "hello there", "ctx-1");
-		assert.ok("status" in result, "blocking send returns a task");
-		assert.equal(result.status?.state, TaskState.TASK_STATE_COMPLETED);
+		assert.equal(result.state, "completed");
 		assert.equal(result.contextId, "ctx-1");
-		assert.equal(replyText(result), "reply:hello there");
+		assert.equal(result.reply, "reply:hello there");
 		const followUp = await sendBlocking(client, "again please", "ctx-1");
-		assert.ok("status" in followUp);
 		assert.equal(followUp.contextId, "ctx-1");
-		assert.equal(replyText(followUp), "reply:again please");
+		assert.equal(followUp.reply, "reply:again please");
 	});
 
 	test("oversize body is 413, malformed JSON 400, empty message never dispatches", async () => {
 		const { base, host } = await start();
 		const big = JSON.stringify({
-			jsonrpc: "2.0",
-			id: "big",
-			method: "message/send",
-			params: { message: userTextMessage("x".repeat(1_100_000)) },
+			jobId: "big-job",
+			contextId: "ctx-big",
+			text: "x".repeat(1_100_000),
 		});
-		const bigRes = await fetch(base, {
+		const bigRes = await fetch(`${base}/jobs`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -444,7 +452,7 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 			body: big,
 		});
 		assert.equal(bigRes.status, 413);
-		const badRes = await fetch(base, {
+		const badRes = await fetch(`${base}/jobs`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -453,23 +461,19 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 			body: "{not json",
 		});
 		assert.equal(badRes.status, 400);
-		// Empty-parts message: either the SDK validation rejects it or the
-		// executor fails it as empty_reply; either way nothing dispatches.
-		const client = await makeClient(base, TOKEN);
+		// Empty text is rejected before ack; nothing dispatches.
 		const sentBefore = host.sent.length;
+		let emptyErr: unknown;
 		try {
-			const result = await client.sendMessage({
-				message: { ...userTextMessage("x"), parts: [] },
-				tenant: EMPTY_TENANT,
-				configuration: undefined,
-				metadata: undefined,
+			await submitJob(base, TOKEN, {
+				jobId: "empty-job",
+				contextId: "ctx-empty",
+				text: "   ",
 			});
-			assert.ok("status" in result);
-			assert.equal(result.status?.state, TaskState.TASK_STATE_FAILED);
-			assert.equal(taskFailure(result).errorKind, "empty_reply");
-		} catch {
-			// SDK-side validation rejection is equally acceptable.
+		} catch (error) {
+			emptyErr = error;
 		}
+		assert.match(String(emptyErr), /no text/);
 		assert.equal(
 			host.sent.length,
 			sentBefore,
@@ -481,7 +485,6 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		const { base } = await start();
 		const client = await makeClient(base, TOKEN);
 		const result = await sendBlocking(client, "gen ctx");
-		assert.ok("status" in result);
 		assert.equal(typeof result.contextId, "string");
 		assert.ok(result.contextId.length > 0);
 	});
@@ -495,11 +498,11 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 			dispatchAsync(client, "second task"),
 		]);
 		const [a, b] = await Promise.all([
-			pollTask(client, ackA.id),
-			pollTask(client, ackB.id),
+			pollTask(client, ackA.jobId),
+			pollTask(client, ackB.jobId),
 		]);
-		assert.equal(replyText(a), "reply:first task");
-		assert.equal(replyText(b), "reply:second task");
+		assert.equal(a.reply, "reply:first task");
+		assert.equal(b.reply, "reply:second task");
 		assert.equal(host.maxInFlight, 1, "host sees one dispatched job at a time");
 		host.behavior.replyDelayMs = 10;
 	});
@@ -509,7 +512,7 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		host.behavior.humanInterleave = true;
 		const client = await makeClient(base, TOKEN);
 		const result = await sendBlocking(client, "job under interjection");
-		assert.equal(replyText(result), "reply:job under interjection");
+		assert.equal(result.reply, "reply:job under interjection");
 		host.behavior.humanInterleave = false;
 	});
 
@@ -522,30 +525,24 @@ describe("agent-receiver: SDK surface (fake host)", () => {
 		const second = await dispatchAsync(client, "queued victim");
 		// The receiver submits to the engine on receipt; cancel after that.
 		await waitFor(() => host.notices.some((n) => n.includes("task received")));
-		await client.cancelTask({
-			id: second.id,
-			tenant: EMPTY_TENANT,
-			metadata: undefined,
-		});
-		const cancelled = await pollTask(client, second.id);
-		assert.equal(cancelled.status?.state, TaskState.TASK_STATE_CANCELED);
-		const firstTask = await pollTask(client, first.id);
-		assert.equal(replyText(firstTask), "reply:slow first");
+		await cancelTask(client, second.jobId);
+		const cancelled = await pollTask(client, second.jobId);
+		assert.equal(cancelled.state, "cancelled");
+		const firstTask = await pollTask(client, first.jobId);
+		assert.equal(firstTask.reply, "reply:slow first");
 		assert.ok(
 			!host.sent.includes("queued victim"),
 			"victim never dispatched to the host",
 		);
 		// Cancelling an already-terminal task must not resurrect or break it.
-		await client
-			.cancelTask({ id: second.id, tenant: EMPTY_TENANT, metadata: undefined })
-			.catch(() => undefined);
-		const again = await pollTask(client, second.id);
-		assert.equal(again.status?.state, TaskState.TASK_STATE_CANCELED);
+		await cancelTask(client, second.jobId).catch(() => undefined);
+		const again = await pollTask(client, second.jobId);
+		assert.equal(again.state, "cancelled");
 		host.behavior.replyDelayMs = 10;
 	});
 });
 
-describe("agent-receiver: input-required (subagent asks caller)", () => {
+describe("agent-receiver: question-as-message (subagent asks caller)", () => {
 	let h: Harness;
 	let started: Promise<Harness> | null = null;
 	const start = () =>
@@ -553,12 +550,12 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 			const p = await freePort();
 			h = await startReceiver(
 				{
-					AGENT_A2A_PORT: String(p),
+					AGENT_LOCAL_PORT: String(p),
 					AGENT_NAME: "asker",
 					AGENT_DESCRIPTION: "test agent",
 					AGENT_TOKEN: TOKEN,
 				},
-				{ replyDelayMs: 10, requestInputQuestion: "Which color should I use?" },
+				{ replyDelayMs: 10, questionReply: "Which color should I use?" },
 			);
 			return h;
 		})());
@@ -567,95 +564,51 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		await h?.stop();
 	});
 
-	test("ask pauses the same task as input-required; answering by taskId resumes it to completed", async () => {
+	test("a question rides the reply as a completed message; answering is a follow-up in the same context", async () => {
 		const { base, host } = await start();
 		const client = await makeClient(base, TOKEN);
 		const ack = await dispatchAsync(client, "paint the bike", "ctx-ask-1");
 		await waitFor(() => host.sent.includes("paint the bike"));
-		const paused = await pollTask(client, ack.id);
-		assert.equal(paused.id, ack.id);
-		assert.equal(paused.status?.state, TaskState.TASK_STATE_INPUT_REQUIRED);
-		assert.equal(inputRequest(paused), "Which color should I use?");
-		assert.equal(
-			host.aborts,
-			0,
-			"pause relies on the model ending its turn; no host abort (which rendered as Operation aborted)",
-		);
-
-		// Resume: answer rides the SAME taskId (contextId alone would mint
-		// a new task and orphan the paused one).
-		const resumeAck = await client.sendMessage({
-			message: userTextMessage("blue", {
-				contextId: "ctx-ask-1",
-				taskId: ack.id,
-			}),
-			tenant: EMPTY_TENANT,
-			configuration: {
-				returnImmediately: true,
-				acceptedOutputModes: [],
-				taskPushNotificationConfig: undefined,
-			},
-			metadata: undefined,
-		});
-		assert.ok("id" in resumeAck);
-		assert.equal(resumeAck.id, ack.id, "answer resumes the original task");
-		const done = await pollTask(client, ack.id);
-		assert.equal(done.id, ack.id);
-		assert.equal(done.status?.state, TaskState.TASK_STATE_COMPLETED);
-		assert.equal(replyText(done), "reply:blue");
-		const texts = (done.history ?? []).flatMap((m) =>
-			m.parts.map((p) => (p.content?.$case === "text" ? p.content.value : "")),
-		);
-		assert.ok(
-			texts.some((t) => t.includes("paint the bike")),
-			"original task text retained in history",
-		);
-		assert.ok(
-			texts.some((t) => t.includes("blue")),
-			"answer retained in history",
+		const asked = await pollTask(client, ack.jobId);
+		assert.equal(asked.state, "completed");
+		assert.equal(asked.reply, "Which color should I use?");
+		assert.equal(host.aborts, 0, "asking needs no host abort or pause state");
+		const done = await sendBlocking(client, "blue", "ctx-ask-1");
+		assert.equal(done.state, "completed");
+		assert.equal(done.reply, "reply:blue");
+		assert.notEqual(
+			done.jobId,
+			ack.jobId,
+			"the answer is a new job in the same context",
 		);
 	});
 
-	test("cancelling a paused (input-required) task terminates it instead of hanging", async () => {
-		const { base, host } = await start();
-		host.behavior.requestInputQuestion = "Which color should I use?";
+	test("cancelling a finished question job returns its terminal snapshot", async () => {
+		const { base } = await start();
 		const client = await makeClient(base, TOKEN);
 		const ack = await dispatchAsync(
 			client,
 			"paint the fence",
 			"ctx-ask-cancel",
 		);
-		const paused = await pollTask(client, ack.id);
-		assert.equal(paused.status?.state, TaskState.TASK_STATE_INPUT_REQUIRED);
-		// Pre-fix this await hung: no live job existed to publish the
-		// terminal canceled event the SDK cancel flow waits for.
-		await Promise.race([
-			client.cancelTask({
-				id: ack.id,
-				tenant: EMPTY_TENANT,
-				metadata: undefined,
-			}),
-			new Promise((_resolve, reject) => {
-				setTimeout(() => reject(new Error("cancelTask hung")), 5000);
-			}),
-		]);
-		const cancelled = await pollTask(client, ack.id);
-		assert.equal(cancelled.status?.state, TaskState.TASK_STATE_CANCELED);
+		const done = await pollTask(client, ack.jobId);
+		assert.equal(done.state, "completed");
+		const snapshot = await cancelTask(client, ack.jobId);
+		assert.equal(snapshot.state, "completed");
+		const again = await pollTask(client, ack.jobId);
+		assert.equal(again.state, "completed");
 	});
 
-	test("request_input tool validates input and refuses when no caller waits", async () => {
+	test("receiver registers no request_input tool (questions are reply text)", async () => {
 		const { host } = await start();
-		const tool = host.registeredTools.find((t) => t.name === "request_input");
-		assert.ok(tool, "request_input registered in launched pane");
-		const empty = await tool.execute("c1", { question: "  " });
-		assert.match(empty.content[0].text, /non-empty/);
-		const idle = await tool.execute("c2", { question: "Anyone there?" });
-		assert.match(idle.content[0].text, /No caller is waiting/);
+		assert.equal(
+			host.registeredTools.some((t) => t.name === "request_input"),
+			false,
+		);
 	});
 
-	test("engine: first question wins, outcome is input_required, no stale question leaks to the next job", async () => {
+	test("engine: harvesting is bounded to the job window (a later human exchange does not become the reply)", async () => {
 		const branch: Array<Entry> = [];
-		let aborts = 0;
 		const engine = new HostSessionJobEngine({
 			host: {
 				branch: () => branch.slice(),
@@ -664,59 +617,30 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 						type: "message",
 						message: { role: "user", content: text },
 					}),
-				abort: () => {
-					aborts++;
-				},
+				abort: () => {},
 				touchActivity: () => {},
 			},
 			maxTurns: 0,
 		});
-		assert.deepEqual(engine.requestInput("too early?"), {
-			recorded: false,
-			alreadyPending: false,
-		});
-		const first = engine.submit({
-			taskId: "t1",
-			contextId: "c1",
-			text: "do it",
-		});
+		const job = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
 		await waitFor(() => branch.length === 1);
-		assert.deepEqual(engine.requestInput("first?"), {
-			recorded: true,
-			alreadyPending: false,
-		});
-		assert.deepEqual(engine.requestInput("second?"), {
-			recorded: false,
-			alreadyPending: true,
-		});
-		engine.handleTurnEnd();
-		assert.equal(
-			aborts,
-			0,
-			"turn_end with a pending question does not host-abort",
+		branch.push(
+			{ type: "message", message: { role: "assistant", content: "job reply" } },
+			{
+				type: "message",
+				message: { role: "user", content: "human interjection" },
+			},
+			{
+				type: "message",
+				message: { role: "assistant", content: "human answer" },
+			},
 		);
-		engine.handleAgentSettled();
-		assert.deepEqual(await first.done, {
-			kind: "input_required",
-			question: "first?",
-		});
-
-		const second = engine.submit({
-			taskId: "t2",
-			contextId: "c1",
-			text: "again",
-		});
-		await waitFor(() => branch.length === 2);
-		branch.push({
-			type: "message",
-			message: { role: "assistant", content: "done" },
-		});
 		engine.handleTurnEnd();
 		engine.handleAgentSettled();
-		assert.deepEqual(await second.done, { kind: "completed", reply: "done" });
+		assert.deepEqual(await job.done, { kind: "completed", reply: "job reply" });
 	});
 
-	test("engine: a question recorded on the budget-trip turn still finishes input_required", async () => {
+	test("engine: budget trip finishes budget_exceeded", async () => {
 		const branch: Array<Entry> = [];
 		const engine = new HostSessionJobEngine({
 			host: {
@@ -737,16 +661,9 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 			text: "do it",
 		});
 		await waitFor(() => branch.length === 1);
-		assert.deepEqual(engine.requestInput("color?"), {
-			recorded: true,
-			alreadyPending: false,
-		});
-		engine.handleTurnEnd(); // turns=1 trips the budget on the asking turn
+		engine.handleTurnEnd();
 		engine.handleAgentSettled();
-		assert.deepEqual(await first.done, {
-			kind: "input_required",
-			question: "color?",
-		});
+		assert.deepEqual(await first.done, { kind: "budget_exceeded", turns: 1 });
 	});
 
 	test("engine: a throwing dispatch settles cancelled and does not wedge the queue", async () => {
@@ -823,7 +740,7 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		assert.deepEqual(await job.done, { kind: "budget_exceeded", turns: 1 });
 	});
 
-	test("engine: cancel racing a pending question finishes cancelled, not input_required", async () => {
+	test("engine: cancel finishes cancelled", async () => {
 		const branch: Array<Entry> = [];
 		const engine = new HostSessionJobEngine({
 			host: {
@@ -840,10 +757,6 @@ describe("agent-receiver: input-required (subagent asks caller)", () => {
 		});
 		const job = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
 		await waitFor(() => branch.length === 1);
-		assert.deepEqual(engine.requestInput("color?"), {
-			recorded: true,
-			alreadyPending: false,
-		});
 		assert.equal(engine.cancel("t1"), true);
 		engine.handleAgentSettled();
 		assert.deepEqual(await job.done, { kind: "cancelled" });
@@ -855,7 +768,7 @@ describe("agent-receiver: turn budget", () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
-				AGENT_A2A_PORT: String(port),
+				AGENT_LOCAL_PORT: String(port),
 				AGENT_NAME: "budgeted",
 				AGENT_TOKEN: TOKEN,
 				AGENT_MAX_TURNS: "1",
@@ -865,9 +778,8 @@ describe("agent-receiver: turn budget", () => {
 		try {
 			const client = await makeClient(h.base, TOKEN);
 			const result = await sendBlocking(client, "needs two turns");
-			assert.ok("status" in result);
-			assert.equal(result.status?.state, TaskState.TASK_STATE_FAILED);
-			const failure = taskFailure(result);
+			assert.equal(result.state, "failed");
+			const failure = result;
 			assert.equal(failure.errorKind, "budget_exceeded");
 			assert.match(
 				failure.detail ?? "",
@@ -885,7 +797,7 @@ describe("agent-receiver: no job deadline", () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
-				AGENT_A2A_PORT: String(port),
+				AGENT_LOCAL_PORT: String(port),
 				AGENT_NAME: "slow",
 				AGENT_TOKEN: TOKEN,
 			},
@@ -897,10 +809,10 @@ describe("agent-receiver: no job deadline", () => {
 			const client = await makeClient(h.base, TOKEN);
 			const task = await pollTask(
 				client,
-				(await dispatchAsync(client, "slow but finishes")).id,
+				(await dispatchAsync(client, "slow but finishes")).jobId,
 			);
-			assert.equal(task.status?.state, TaskState.TASK_STATE_COMPLETED);
-			assert.equal(replyText(task), "reply:slow but finishes");
+			assert.equal(task.state, "completed");
+			assert.equal(task.reply, "reply:slow but finishes");
 			assert.equal(h.host.aborts, 0, "no abort reached the host context");
 		} finally {
 			await h.stop();
@@ -913,7 +825,7 @@ describe("agent-receiver: settle-after-abort race", () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
-				AGENT_A2A_PORT: String(port),
+				AGENT_LOCAL_PORT: String(port),
 				AGENT_NAME: "racey",
 				AGENT_TOKEN: TOKEN,
 				AGENT_MAX_TURNS: "2",
@@ -934,14 +846,9 @@ describe("agent-receiver: settle-after-abort race", () => {
 				() =>
 					h.host.notices.filter((n) => n.includes("task received")).length >= 2,
 			);
-			// The SDK handler's cancelTask awaits the terminal event, so it
-			// only returns once the aborted turn settles (~300ms). Fire it
-			// without awaiting for the timing assertion below.
-			const cancelPromise = client.cancelTask({
-				id: first.id,
-				tenant: EMPTY_TENANT,
-				metadata: undefined,
-			});
+			// The local cancel returns a working snapshot at once; the
+			// terminal state arrives once the aborted turn settles (~300ms).
+			const cancelPromise = cancelTask(client, first.jobId);
 			await waitFor(() => h.host.aborts >= 1);
 			assert.ok(
 				h.host.aborts >= 1,
@@ -962,14 +869,14 @@ describe("agent-receiver: settle-after-abort race", () => {
 				abortSettleDelayMs: undefined,
 			});
 			await cancelPromise;
-			const firstTask = await pollTask(client, first.id);
-			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_CANCELED);
-			assert.equal(taskFailure(firstTask).errorKind, "cancelled");
-			const secondTask = await pollTask(client, second.id);
+			const firstTask = await pollTask(client, first.jobId);
+			assert.equal(firstTask.state, "cancelled");
+			assert.equal(firstTask.errorKind, "cancelled");
+			const secondTask = await pollTask(client, second.jobId);
 			// Own reply, not the aborted job's partial text; the 2 wind-down
 			// turn_ends must not count against this job's max_turns=2 budget
 			// (its own single turn_end would have tripped it).
-			assert.equal(replyText(secondTask), "reply:second clean task");
+			assert.equal(secondTask.reply, "reply:second clean task");
 		} finally {
 			await h.stop();
 		}
@@ -979,7 +886,7 @@ describe("agent-receiver: settle-after-abort race", () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
-				AGENT_A2A_PORT: String(port),
+				AGENT_LOCAL_PORT: String(port),
 				AGENT_NAME: "racey3",
 				AGENT_TOKEN: TOKEN,
 				AGENT_MAX_TURNS: "2",
@@ -1016,11 +923,11 @@ describe("agent-receiver: settle-after-abort race", () => {
 				replyDelayMs: 10,
 				abortSettleDelayMs: undefined,
 			});
-			const firstTask = await pollTask(client, first.id);
-			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_FAILED);
-			assert.equal(taskFailure(firstTask).errorKind, "budget_exceeded");
-			const secondTask = await pollTask(client, second.id);
-			assert.equal(replyText(secondTask), "reply:second clean task");
+			const firstTask = await pollTask(client, first.jobId);
+			assert.equal(firstTask.state, "failed");
+			assert.equal(firstTask.errorKind, "budget_exceeded");
+			const secondTask = await pollTask(client, second.jobId);
+			assert.equal(secondTask.reply, "reply:second clean task");
 		} finally {
 			await h.stop();
 		}
@@ -1030,7 +937,7 @@ describe("agent-receiver: settle-after-abort race", () => {
 		const port = await freePort();
 		const h = await startReceiver(
 			{
-				AGENT_A2A_PORT: String(port),
+				AGENT_LOCAL_PORT: String(port),
 				AGENT_NAME: "racey2",
 				AGENT_TOKEN: TOKEN,
 			},
@@ -1048,12 +955,12 @@ describe("agent-receiver: settle-after-abort race", () => {
 				!h.host.sent.includes("late second task"),
 				"second job dispatched while the first job was still running",
 			);
-			const firstTask = await pollTask(client, first.id);
-			assert.equal(firstTask.status?.state, TaskState.TASK_STATE_COMPLETED);
-			assert.equal(replyText(firstTask), "reply:slow first task");
-			const secondTask = await pollTask(client, second.id);
-			assert.equal(secondTask.status?.state, TaskState.TASK_STATE_COMPLETED);
-			assert.equal(replyText(secondTask), "reply:late second task");
+			const firstTask = await pollTask(client, first.jobId);
+			assert.equal(firstTask.state, "completed");
+			assert.equal(firstTask.reply, "reply:slow first task");
+			const secondTask = await pollTask(client, second.jobId);
+			assert.equal(secondTask.state, "completed");
+			assert.equal(secondTask.reply, "reply:late second task");
 			assert.equal(h.host.aborts, 0, "no abort reached the host context");
 		} finally {
 			await h.stop();
@@ -1109,7 +1016,7 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 	const REPEAT_EMIT_SETTLE_MS = 50;
 	test("link registers through the permissions:ready session registry", async () => {
 		const authorizeFn = await (async () => {
-			const factory = await loadReceiver({ AGENT_A2A_PORT: "19999" });
+			const factory = await loadReceiver({ AGENT_LOCAL_PORT: "19999" });
 			const host = new FakeHost();
 			const service = {
 				registerAuthorizer: (
@@ -1215,12 +1122,12 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 	const decide = (details: unknown) => authorize(details);
 
 	test("root sessions (no launcher env) defer", async () => {
-		delete process.env.AGENT_A2A_PORT;
+		delete process.env.AGENT_LOCAL_PORT;
 		assert.deepEqual(await decide({ toolName: "read" }), { kind: "defer" });
 	});
 
 	test("launched: declared allows, undeclared and path surfaces deny fast", async () => {
-		process.env.AGENT_A2A_PORT = "19999";
+		process.env.AGENT_LOCAL_PORT = "19999";
 		process.env.AGENT_TOOLS = "read,grep*";
 		assert.deepEqual(
 			await decide({ toolName: "read", accessIntent: { surface: "tool" } }),
@@ -1254,23 +1161,16 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 		assert.match(pathAsk.reason ?? "", /fail fast/);
 	});
 
-	test("launched with no allowlist (empty AGENT_TOOLS): request_input allowed, other tools still denied", async () => {
-		process.env.AGENT_A2A_PORT = "19999";
+	test("launched with no allowlist (empty AGENT_TOOLS): undeclared tools deny fast", async () => {
+		process.env.AGENT_LOCAL_PORT = "19999";
 		process.env.AGENT_TOOLS = "";
-		assert.deepEqual(
-			await decide({
-				toolName: "request_input",
+		for (const toolName of ["request_input", "read"]) {
+			const decision = await decide({
+				toolName,
 				accessIntent: { surface: "tool" },
-			}),
-			{
-				kind: "allow",
-			},
-		);
-		const read = await decide({
-			toolName: "read",
-			accessIntent: { surface: "tool" },
-		});
-		assert.equal(read.kind, "deny");
+			});
+			assert.equal(decision.kind, "deny", toolName);
+		}
 	});
 });
 
@@ -1294,24 +1194,6 @@ function stubCheck(surface: string, value?: string) {
 
 function stubRef(p: string, mediaType = "text/plain") {
 	return { url: pathToFileURL(p).href, filename: path.basename(p), mediaType };
-}
-
-function fakeCtx(parts: Array<Part>) {
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake request context for executor tests
-	return {
-		taskId: "t1",
-		contextId: "c1",
-		userMessage: {
-			messageId: "m",
-			contextId: "c1",
-			taskId: "t1",
-			role: 0,
-			parts,
-			metadata: {},
-			extensions: [],
-			referenceTaskIds: [],
-		},
-	} as never;
 }
 
 describe("agent-receiver: attachment materialization", () => {
@@ -1419,59 +1301,53 @@ describe("agent-receiver: attachment materialization", () => {
 		}
 	});
 
-	test("executor rejects raw parts and materializer failures as agent_error", async () => {
-		const published: Array<unknown> = [];
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake bus implements only publish()
-		const bus = { publish: (e: unknown) => published.push(e) } as never;
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
+	test("job service rejects malformed attachments and materializer failures before ack", async () => {
+		let submits = 0;
 		const fakeEngine = {
-			submit: () => ({
-				done: Promise.resolve({ kind: "completed", reply: "ok" }),
-				settled: true,
-				cancel: () => false,
-			}),
-			cancel: () => false,
-		} as never;
-		const textP: Part = {
-			content: { $case: "text", value: "hi" },
-			metadata: {},
-			filename: "",
-			mediaType: "text/plain",
-		};
-		const rawExec = new HostSessionExecutor(fakeEngine);
-		await rawExec.execute(
-			fakeCtx([
-				{ ...textP },
-				{
-					content: { $case: "raw", value: Buffer.from("x") },
-					metadata: {},
-					filename: "x",
-					mediaType: "text/plain",
-				},
-			]),
-			bus,
-		);
-		assert.match(JSON.stringify(published), /unsupported part kind/);
-		published.length = 0;
-		const deniedExec = new HostSessionExecutor(fakeEngine, {
-			materializeAttachments: async () => {
-				throw new Error(
-					"attachment denied by permission policy (path_read=deny): /x/.env",
-				);
+			submit: () => {
+				submits++;
+				return {
+					done: Promise.resolve({ kind: "completed", reply: "ok" }),
+					settled: true,
+					cancel: () => false,
+				};
 			},
-		});
-		await deniedExec.execute(
-			fakeCtx([
-				{ ...textP },
-				{
-					content: { $case: "url", value: "file:///x/.env" },
-					metadata: {},
-					filename: ".env",
-					mediaType: "text/plain",
-				},
-			]),
-			bus,
+			cancel: () => false,
+		};
+		const malformed = new JobService(
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
+			fakeEngine as never,
 		);
-		assert.match(JSON.stringify(published), /denied by permission policy/);
+		const badShape = await malformed.submit({
+			jobId: "j-bad",
+			contextId: "c1",
+			text: "hi",
+			attachments: "nope",
+		});
+		assert.ok("rejection" in badShape);
+		assert.equal(badShape.rejection.errorKind, "agent_error");
+		assert.equal(submits, 0, "malformed submit never reaches the engine");
+		const denied = new JobService(
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
+			fakeEngine as never,
+			{
+				materializeAttachments: async () => {
+					throw new Error(
+						"attachment denied by permission policy (path_read=deny): /x/.env",
+					);
+				},
+			},
+		);
+		const deniedResult = await denied.submit({
+			jobId: "j-denied",
+			contextId: "c1",
+			text: "hi",
+			attachments: [
+				{ url: "file:///x/.env", filename: ".env", mediaType: "text/plain" },
+			],
+		});
+		assert.ok("rejection" in deniedResult);
+		assert.match(deniedResult.rejection.detail, /denied by permission policy/);
+		assert.equal(submits, 0, "rejected attachment never reaches the engine");
 	});
 });

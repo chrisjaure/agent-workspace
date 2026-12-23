@@ -1,6 +1,6 @@
 # 0005. Subagent questions pause at turn end and resume by taskId
 
-Status: accepted Date: 2026-12-21 (PR #13)
+Status: superseded by 0014 Date: 2026-12-21 (PR #13)
 
 Provenance: 01a298ea-82ea-7569-a0f8-4bd3a729d1dd
 

@@ -169,7 +169,7 @@ fi
 if [ -z "$test_files" ]; then
 	printf 'extension-check: no tests to run\n'
 else
-	agent_tools_first_pattern='delegate_agent tool'
+	agent_tools_first_pattern='talk_to_agent tool'
 	: >"$workdir/jobs"
 	if has_test_file tests/agent-tools.test.ts; then
 		add_job agent-tools-rest skippat tests/agent-tools.test.ts "$agent_tools_first_pattern"

@@ -22,4 +22,9 @@ Personas describe who we design for; folk describe tailoring roles anyone can oc
 
 ## User stories
 
-No user stories recorded yet. Add stories only from stated needs or decisions, one per persona, in the form: as a [persona], I want [capability] so that [outcome].
+### Agent collaboration
+
+- As a workspace maintainer, I want my agent to delegate bounded jobs to subagents and receive each result reliably (in the same turn, later if backgrounded, resuming after a clarification if needed) so that work proceeds without me relaying between panes.
+- As a workspace maintainer, I want to invite another running agent, in this framework or another, into a channel where agents exchange messages asynchronously from their own contexts over many turns while I supervise, so that collaboration happens directly instead of through me copying between sessions.
+- As a workspace maintainer, I want to control who may start a peer conversation with a session, with exchanges bounded by that permission and refusals that say why, so that sessions are not arbitrarily reachable and loops do not run on silently.
+- As a workspace maintainer, I want all agent-to-agent messages and spawning visible in the panes involved, marked by origin, with my local instructions taking precedence and the ability to pause or stop an exchange, so that I can inspect and override autonomous interaction at any time.

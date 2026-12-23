@@ -232,7 +232,7 @@ export default function (pi: ExtensionAPI) {
 	// boundary (separate uids or out-of-band per-pair secrets).
 	const kicked = new Set<string>(); // peer sessionIds a human booted from this chat
 	let inboxMode: InboxMode = "replies";
-	let uiRef: { notify: (msg: string, lvl: string) => void } | null = null;
+	let uiRef: ExtensionContext["ui"] | null = null;
 
 	const ledgerFor = (peerSessionId: string): PeerLedger => {
 		let entry = ledgers.get(peerSessionId);
@@ -317,7 +317,6 @@ export default function (pi: ExtensionAPI) {
 					acceptedOutputModes: ["text/plain"],
 					taskPushNotificationConfig: undefined,
 					historyLength: 0,
-					blocking: false,
 				},
 			},
 			{ signal: callSignal },

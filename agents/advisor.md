@@ -1,7 +1,7 @@
 ---
 name: advisor
 description: Independent second opinion on a plan, draft, or question. Attach any context files with the attachments parameter (for example a scratch file holding git diff output) because this agent cannot run git, tests, or shell commands.
-model: opencode-go/kimi-k3.1-pro
+model: opencode-go/kimi-k3.2-flash
 thinking: medium
 tools: [read]
 mcp: []

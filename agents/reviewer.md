@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Read-only reviewer for workspace code and documents.
-model: opencode-go/kimi-k3.1-pro
+model: opencode-go/kimi-k3.2-flash
 tools: [read, grep, find, ls]
 mcp: []
 # Temporary stopgap (TODO 996319e6-2685-4284-a05d-6f4485a26d16): bounds effort until real spend-based

@@ -291,6 +291,9 @@ export class JobService implements JobGateway {
 		entry.handle = handle;
 		void handle.done.then((outcome) => {
 			entry.outcome = outcome;
+			// The handle closure pins the prompt/attachment contents; the
+			// outcome (plus the fingerprint) is the retained record.
+			entry.handle = undefined;
 		});
 		this.opts.onJobReceived?.(entry.jobId, entry.contextId, text);
 		return { snapshot: this.snapshotOf(entry) };
@@ -308,20 +311,20 @@ export class JobService implements JobGateway {
 		}
 		if (entry.pending) {
 			await entry.pending;
-			if (!entry.handle) {
-				return undefined;
-			}
 		}
-		if (!entry.handle) {
-			return undefined;
-		}
-		if (entry.handle.settled) {
-			await entry.handle.done;
+		if (entry.outcome) {
 			return this.snapshotOf(entry);
 		}
+		const handle = entry.handle;
+		if (!handle) {
+			return undefined;
+		}
 		this.engine.cancel(jobId);
-		if (entry.handle.settled) {
-			await entry.handle.done;
+		// A queued job settles synchronously inside engine.cancel; awaiting
+		// its done lets the outcome handler above record the terminal
+		// snapshot (and drop the handle) before we read it back.
+		if (handle.settled) {
+			await handle.done;
 		}
 		return this.snapshotOf(entry);
 	}

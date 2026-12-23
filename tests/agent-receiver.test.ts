@@ -40,6 +40,7 @@ import {
 } from "../pi/extensions/subagents/agent-receiver.ts";
 import { JobService } from "../pi/extensions/subagents/job-service.ts";
 import { HostSessionJobEngine } from "../pi/extensions/subagents/job-engine.ts";
+import type { JobOutcome } from "../pi/extensions/subagents/job-engine.ts";
 
 type Handler = (event: unknown, ctx: Ctx) => Promise<void> | void;
 
@@ -1341,6 +1342,74 @@ describe("agent-receiver: attachment materialization", () => {
 		assert.ok("rejection" in deniedResult);
 		assert.match(deniedResult.rejection.detail, /denied by permission policy/);
 		assert.equal(submits, 0, "rejected attachment never reaches the engine");
+	});
+});
+
+describe("job service: settled retention", () => {
+	test("settled jobs answer cancel and retries from the retained outcome", async () => {
+		let resolveDone: ((outcome: JobOutcome) => void) | undefined;
+		let submits = 0;
+		let engineCancels = 0;
+		const fakeEngine = {
+			submit: () => {
+				submits++;
+				return {
+					taskId: "j1",
+					contextId: "c1",
+					done: new Promise<JobOutcome>((resolve) => {
+						resolveDone = resolve;
+					}),
+					settled: false,
+					cancel: () => false,
+				};
+			},
+			cancel: () => {
+				engineCancels++;
+				return false;
+			},
+		};
+		const service = new JobService(
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
+			fakeEngine as never,
+		);
+		const first = await service.submit({
+			jobId: "j1",
+			contextId: "c1",
+			text: "hi",
+		});
+		assert.ok("snapshot" in first && first.snapshot.state === "working");
+		assert.ok(resolveDone, "fake engine captured the done resolver");
+		resolveDone({ kind: "completed", reply: "ok" });
+		await new Promise<void>((resolve) => {
+			setImmediate(resolve);
+		});
+		assert.equal(service.snapshot("j1")?.state, "completed");
+		const afterSettle = await service.cancel("j1");
+		assert.equal(afterSettle?.state, "completed");
+		assert.equal(engineCancels, 0, "settled cancel never reaches the engine");
+		const duplicate = await service.submit({
+			jobId: "j1",
+			contextId: "c1",
+			text: "hi",
+		});
+		assert.ok(
+			"snapshot" in duplicate && duplicate.snapshot.state === "completed",
+		);
+		assert.equal(submits, 1, "identical retry is idempotent, not resubmitted");
+		const divergent = await service.submit({
+			jobId: "j1",
+			contextId: "c1",
+			text: "different",
+		});
+		assert.ok("rejection" in divergent && divergent.rejection.status === 409);
+		const crossContext = await service.submit({
+			jobId: "j1",
+			contextId: "c2",
+			text: "hi",
+		});
+		assert.ok(
+			"rejection" in crossContext && crossContext.rejection.status === 409,
+		);
 	});
 });
 

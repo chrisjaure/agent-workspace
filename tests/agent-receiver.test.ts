@@ -1300,17 +1300,19 @@ describe("agent-receiver: attachment materialization", () => {
 			submit: () => {
 				submits++;
 				return {
-					done: Promise.resolve({ kind: "completed", reply: "ok" }),
+					taskId: "j",
+					contextId: "c1",
+					done: Promise.resolve<JobOutcome>({
+						kind: "completed",
+						reply: "ok",
+					}),
 					settled: true,
 					cancel: () => false,
 				};
 			},
 			cancel: () => false,
 		};
-		const malformed = new JobService(
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
-			fakeEngine as never,
-		);
+		const malformed = new JobService(fakeEngine);
 		const badShape = await malformed.submit({
 			jobId: "j-bad",
 			contextId: "c1",
@@ -1320,17 +1322,13 @@ describe("agent-receiver: attachment materialization", () => {
 		assert.ok("rejection" in badShape);
 		assert.equal(badShape.rejection.errorKind, "agent_error");
 		assert.equal(submits, 0, "malformed submit never reaches the engine");
-		const denied = new JobService(
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
-			fakeEngine as never,
-			{
-				materializeAttachments: async () => {
-					throw new Error(
-						"attachment denied by permission policy (path_read=deny): /x/.env",
-					);
-				},
+		const denied = new JobService(fakeEngine, {
+			materializeAttachments: async () => {
+				throw new Error(
+					"attachment denied by permission policy (path_read=deny): /x/.env",
+				);
 			},
-		);
+		});
 		const deniedResult = await denied.submit({
 			jobId: "j-denied",
 			contextId: "c1",
@@ -1368,10 +1366,7 @@ describe("job service: settled retention", () => {
 				return false;
 			},
 		};
-		const service = new JobService(
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
-			fakeEngine as never,
-		);
+		const service = new JobService(fakeEngine);
 		const first = await service.submit({
 			jobId: "j1",
 			contextId: "c1",

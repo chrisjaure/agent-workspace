@@ -7,7 +7,6 @@
 
 export const LOCAL_WIRE_PROTOCOL = "local-wire/1";
 
-/** Default bound on a single /health probe (ms). */
 export const HEALTH_PROBE_TIMEOUT_MS = 2000;
 
 export interface HealthSnapshot {
@@ -16,14 +15,12 @@ export interface HealthSnapshot {
 	instanceId: string;
 }
 
-/** Identity a /health snapshot must carry to be accepted for reuse. */
 export interface HealthExpectation {
 	name: string;
 	/** When set (including ""), the snapshot instanceId must equal it. */
 	instanceId?: string;
 }
 
-/** A validated JSON value (the shape local-wire bodies carry). */
 export type JsonValue =
 	| string
 	| number
@@ -32,12 +29,10 @@ export type JsonValue =
 	| Array<JsonValue>
 	| JsonObject;
 
-/** A validated JSON object. */
 export interface JsonObject {
 	[key: string]: JsonValue;
 }
 
-/** Parse an untyped value into a JsonValue, or undefined if it is not JSON-shaped. */
 export function toJsonValue(value: unknown): JsonValue | undefined {
 	switch (typeof value) {
 		case "string":
@@ -81,7 +76,6 @@ export function toJsonObject(value: unknown): JsonObject | undefined {
 		: undefined;
 }
 
-/** Whether a health snapshot carries the expected identity. */
 export function healthMatchesSnapshot(
 	health: HealthSnapshot | undefined,
 	expected: HealthExpectation,
@@ -151,7 +145,6 @@ export async function fetchHealth(
 	return probe.kind === "responded" ? probe.health : undefined;
 }
 
-/** Probe /health and report whether it carries the expected identity. */
 export async function probeHealthMatches(
 	endpoint: string,
 	expected: HealthExpectation,

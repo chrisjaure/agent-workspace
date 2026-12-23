@@ -140,13 +140,15 @@ function payloadFingerprint(text: string, files: Array<AttachmentRef>): string {
 		.digest("hex");
 }
 
+type JobEngineSurface = Pick<HostSessionJobEngine, "submit" | "cancel">;
+
 export class JobService implements JobGateway {
-	private readonly engine: HostSessionJobEngine;
+	private readonly engine: JobEngineSurface;
 	private readonly opts: JobServiceOptions;
 	/** Retained for the receiver's lifetime; reads never consume. */
 	private readonly jobs = new Map<string, JobEntry>();
 
-	constructor(engine: HostSessionJobEngine, opts: JobServiceOptions = {}) {
+	constructor(engine: JobEngineSurface, opts: JobServiceOptions = {}) {
 		this.engine = engine;
 		this.opts = opts;
 	}

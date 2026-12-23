@@ -1,8 +1,11 @@
 // Standalone experiment: attended pi sessions chat with each other over
 // A2A. Deliberately shares no code with pi/extensions/subagents/ (no
-// launcher, registry, or job engine): each loaded session listens on
+// launcher, registry, or job engine): each loaded root session listens on
 // loopback, announces itself in a tmpdir discovery file, and exposes a
-// peer_send tool plus /invite and /peers commands. Load explicitly with
+// peer_send tool plus /invite and /peers commands. Loaded inside a
+// launched subagent pane (AGENT_LOCAL_PORT / AGENT_INSTANCE_ID set) the
+// extension registers nothing: subagents never peer sideways or down.
+// Load explicitly with
 // `pi -e experiments/peer-chat/extension.ts` (env PEER_MVP_NAME=<label>
 // per pane); delete this folder to end the experiment.
 //
@@ -180,6 +183,15 @@ function textReply(text: string) {
 }
 
 export default function (pi: ExtensionAPI) {
+	// Load gating: launched subagent panes carry the local-wire env the
+	// launcher sets; peer surface stays off there regardless of how the
+	// extension was loaded.
+	if (
+		process.env.AGENT_LOCAL_PORT !== undefined ||
+		process.env.AGENT_INSTANCE_ID !== undefined
+	) {
+		return;
+	}
 	let me: PeerEntry | null = null;
 	let server: Server | null = null;
 	let discoveryPath: string | null = null;

@@ -1082,6 +1082,41 @@ describe("default surface adapter", () => {
 		}
 	});
 
+	test("default surface opens the zellij pane unfocused and close-on-exit", async () => {
+		const ws = makeWorkspace();
+		const binDir = path.join(ws.root, "bin");
+		mkdirSync(binDir, { recursive: true });
+		const logPath = path.join(ws.root, "zellij.log");
+		writeFileSync(
+			path.join(binDir, "zellij"),
+			`#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(logPath)}\necho terminal_99\n`,
+		);
+		chmodSync(path.join(binDir, "zellij"), 0o755);
+		const savedPath = process.env.PATH;
+		process.env.PATH = `${binDir}:${savedPath ?? ""}`;
+		try {
+			const surface = defaultSurface({
+				...process.env,
+				SURFACE_BIN: "",
+				WORKSPACE_PROVIDER: "path",
+			});
+			const paneId = await surface.openStacked(
+				"tester-zellij",
+				ws.root,
+				{ AGENT_A2A_PORT: "19996", AGENT_NAME: "tester" },
+				["pi", "--version"],
+			);
+			assert.equal(paneId, "terminal_99");
+		} finally {
+			process.env.PATH = savedPath;
+		}
+		const logged = readFileSync(logPath, "utf8");
+		assert.ok(logged.includes("action new-pane"), logged);
+		assert.ok(logged.includes("--stacked"), logged);
+		assert.ok(logged.includes("--no-focus"), logged);
+		assert.ok(logged.includes("--close-on-exit"), logged);
+	});
+
 	test("openStacked fails loudly when the surface returns no pane id", async () => {
 		const ws = makeWorkspace();
 		const binDir = path.join(ws.root, "bin");

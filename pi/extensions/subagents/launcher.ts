@@ -436,6 +436,8 @@ export function defaultSurface(env: NodeJS.ProcessEnv = process.env): Surface {
 							"action",
 							"new-pane",
 							"--stacked",
+							"--no-focus",
+							"--close-on-exit",
 							"--name",
 							name,
 							"--cwd",

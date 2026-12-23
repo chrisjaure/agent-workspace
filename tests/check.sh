@@ -1,5 +1,10 @@
 #!/bin/sh
 # Run the workspace's static and behavioral checks.
+#
+# The five components are independent, so they run concurrently and their
+# logs are replayed in a fixed order afterwards. Every component runs even
+# when another fails, so one invocation reports all failures. The TS
+# extension tests run through tests/extension-check.sh instead.
 set -eu
 
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
@@ -10,10 +15,23 @@ if ! command -v shellcheck >/dev/null 2>&1; then
     exit 127
 fi
 
+workdir=$(mktemp -d "${TMPDIR:-/tmp}/check-sh-XXXXXX")
+trap 'rm -rf "$workdir"' EXIT INT TERM
+
+# The shellcheck run is pure CPU; nice it so it cannot starve the test-shaped
+# components (and, in full mode, the extension tests running beside it).
+if command -v nice >/dev/null 2>&1; then
+	shellcheck_cmd='nice -n 10 shellcheck'
+else
+	shellcheck_cmd='shellcheck'
+fi
+
 # bin/bench-commands/agents is a node entry (extensionless JS importing a
 # TS lib); it is covered by tests/agent-launcher.test.ts via
 # tests/extension-check.sh instead of shellcheck.
-shellcheck \
+# Word splitting of $shellcheck_cmd is intentional (optional nice prefix).
+# shellcheck disable=SC2086
+( $shellcheck_cmd \
     .githooks/pre-commit \
     .githooks/prepare-commit-msg \
     agent-workspace \
@@ -28,14 +46,34 @@ shellcheck \
     bin/workspace-open \
     bin/lib/*.sh \
     tests/*.sh \
-    zellij/scripts/pick-cwd.sh
+    zellij/scripts/pick-cwd.sh \
+    >"$workdir/shellcheck.log" 2>&1; printf '%s' "$?" >"$workdir/shellcheck.rc" ) &
+shellcheck_pid=$!
+( sh tests/portability.sh >"$workdir/portability.log" 2>&1; printf '%s' "$?" >"$workdir/portability.rc" ) &
+portability_pid=$!
+( sh tests/commit-provenance.sh >"$workdir/commit-provenance.log" 2>&1; printf '%s' "$?" >"$workdir/commit-provenance.rc" ) &
+commit_pid=$!
+( sh tests/precommit-hook.sh >"$workdir/precommit-hook.log" 2>&1; printf '%s' "$?" >"$workdir/precommit-hook.rc" ) &
+precommit_pid=$!
+( sh tests/docs-check.sh >"$workdir/docs-check.log" 2>&1; printf '%s' "$?" >"$workdir/docs-check.rc" ) &
+docs_pid=$!
 
-sh tests/portability.sh
-sh tests/commit-provenance.sh
-sh tests/precommit-hook.sh
-
-sh tests/docs-check.sh
-
-# The TS extension tests (including agent launcher lifecycle) run through
-# tests/extension-check.sh; they need the root node_modules, like the existing
-# session-search tests.
+status=0
+for name in shellcheck portability commit-provenance precommit-hook docs-check; do
+    case "$name" in
+    shellcheck) pid=$shellcheck_pid ;;
+    portability) pid=$portability_pid ;;
+    commit-provenance) pid=$commit_pid ;;
+    precommit-hook) pid=$precommit_pid ;;
+    docs-check) pid=$docs_pid ;;
+    esac
+    # The subshell always exits 0 (it records the component's code in the
+    # .rc file), so wait only reaps it; the recorded code decides status.
+    wait "$pid" || true
+    cat "$workdir/$name.log"
+    rc=$(cat "$workdir/$name.rc")
+    if [ "$status" -eq 0 ] && [ "$rc" -ne 0 ]; then
+        status=$rc
+    fi
+done
+exit "$status"

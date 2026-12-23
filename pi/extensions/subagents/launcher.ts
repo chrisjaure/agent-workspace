@@ -82,6 +82,8 @@ export interface EnsureOptions {
 	surface?: Surface;
 	stateDir?: string;
 	readyTimeoutMs?: number;
+	/** Ready-poll interval in ms (tests shrink it; default 500ms when unset). */
+	readyPollMs?: number;
 	lockTimeoutMs?: number;
 	idleReapSeconds?: number;
 }
@@ -505,6 +507,7 @@ export async function ensureSubagent(
 	const signal = options.signal;
 	const surface = options.surface ?? defaultSurface();
 	const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+	const readyPollMs = options.readyPollMs ?? READY_POLL_INTERVAL_MS;
 	const lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
 	const idleReapSeconds = options.idleReapSeconds ?? DEFAULT_IDLE_REAP_SECONDS;
 
@@ -813,7 +816,7 @@ export async function ensureSubagent(
 				ready = true;
 				break;
 			}
-			await sleep(READY_POLL_INTERVAL_MS, signal);
+			await sleep(readyPollMs, signal);
 		}
 		if (signal?.aborted) {
 			throw abortedError();

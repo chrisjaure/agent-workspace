@@ -243,6 +243,9 @@ export default function (pi: ExtensionAPI) {
 	// boundary (separate uids or out-of-band per-pair secrets).
 	const kicked = new Set<string>(); // peer sessionIds a human booted from this chat
 	let inboxMode: InboxMode = "replies";
+	// In-session opt-in from /peer-inbox or /invite; beats the startup
+	// default when session_start re-fires (reload) on this instance.
+	let sessionOverride: InboxSetting | null = null;
 	let uiRef: ExtensionContext["ui"] | null = null;
 
 	// peer_send registers inactive; human opt-in gestures activate it.
@@ -762,6 +765,13 @@ export default function (pi: ExtensionAPI) {
 	const resolveInboxSetting = (ctx: ExtensionContext): InboxSetting => {
 		const flag = pi.getFlag("peer-inbox");
 		if (flag === "off" || flag === "replies" || flag === "open") return flag;
+		if (typeof flag === "string" && flag !== "") {
+			uiRef?.notify(
+				`peer-chat: ignoring invalid --peer-inbox "${flag}"; treating as off.`,
+				"warning",
+			);
+			return "off";
+		}
 		if (ctx.isProjectTrusted?.()) {
 			try {
 				const raw: unknown = JSON.parse(
@@ -785,10 +795,25 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		uiRef = ctx.ui;
-		const setting = resolveInboxSetting(ctx);
-		if (setting === "off") return;
+		const setting = sessionOverride ?? resolveInboxSetting(ctx);
+		if (setting === "off") {
+			if (server) await stopListening();
+			return;
+		}
 		inboxMode = setting;
-		await startListening(ctx);
+		if (server) {
+			// Re-fire while listening: keep the discovery record in
+			// sync with the mode the executor enforces.
+			if (me && me.inbox !== inboxMode) {
+				me = { ...me, inbox: inboxMode };
+				if (discoveryPath) writeDiscoveryFile(discoveryPath, me);
+			}
+			return;
+		}
+		if (await startListening(ctx)) {
+			// A prior command opt-in survives reload with its tool.
+			if (sessionOverride !== null) setPeerSendActive(true);
+		}
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -897,6 +922,7 @@ export default function (pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			const arg = args.trim();
 			if (arg === "off") {
+				sessionOverride = "off";
 				await stopListening();
 				ctx.ui.notify(
 					"peer-chat: inbox off; not listening. /peer-inbox replies|open or /invite re-enables.",
@@ -905,10 +931,16 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 			if (arg === "open" || arg === "replies") {
+				const previousMode = inboxMode;
 				inboxMode = arg;
 				if (!server) {
-					if (!(await startListening(ctx))) return;
+					if (!(await startListening(ctx))) {
+						inboxMode = previousMode;
+						return;
+					}
+					sessionOverride = arg;
 				} else if (me) {
+					sessionOverride = arg;
 					me = { ...me, inbox: inboxMode };
 					if (discoveryPath) {
 						writeDiscoveryFile(discoveryPath, me);
@@ -1046,16 +1078,9 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Invite a peer session into chat: /invite (picker) or /invite <label> [message...]",
 		handler: async (args, ctx) => {
-			if (!server) {
-				await startListening(ctx);
-			}
-			if (!me) {
-				ctx.ui.notify(
-					"peer-chat: failed to start listening; see the error above.",
-					"warning",
-				);
-				return;
-			}
+			if (!server && !(await startListening(ctx))) return;
+			if (!me) return;
+			sessionOverride = inboxMode;
 			setPeerSendActive(true);
 			const trimmed = args.trim();
 			if (!trimmed) {

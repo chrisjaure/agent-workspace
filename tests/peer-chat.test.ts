@@ -62,9 +62,11 @@ class FakeSession {
 	cwdDir = process.cwd();
 	trusted = true;
 	readonly sessionId: string;
+	readonly label: string;
 
 	constructor(sessionId: string) {
 		this.sessionId = sessionId;
+		this.label = `test-${sessionId.slice(-6)}`;
 		// ctx.cwd was snapshotted at field-init time; keep it live so
 		// loadSession can point a session at a temp project dir.
 		const self = this;
@@ -131,10 +133,29 @@ class FakeSession {
 		},
 	};
 
-	async fire(name: string, event: unknown = {}): Promise<void> {
-		for (const cb of this.handlers.get(name) ?? []) {
-			await cb(event, this.ctx);
+	// The ambient PEER_MVP_NAME (real panes) must never label a fake
+	// session: the extension reads it lazily at first listen, which
+	// fire/command may trigger at any later point.
+	async withLabel<T>(fn: () => Promise<T>): Promise<T> {
+		const saved = process.env.PEER_MVP_NAME;
+		process.env.PEER_MVP_NAME = this.label;
+		try {
+			return await fn();
+		} finally {
+			if (saved === undefined) {
+				delete process.env.PEER_MVP_NAME;
+			} else {
+				process.env.PEER_MVP_NAME = saved;
+			}
 		}
+	}
+
+	async fire(name: string, event: unknown = {}): Promise<void> {
+		await this.withLabel(async () => {
+			for (const cb of this.handlers.get(name) ?? []) {
+				await cb(event, this.ctx);
+			}
+		});
 	}
 
 	async send(peer: string, text: string): Promise<string> {
@@ -145,9 +166,11 @@ class FakeSession {
 	}
 
 	async command(name: string, args: string): Promise<void> {
-		const cmd = this.commands.get(name);
-		assert.ok(cmd, `${name} command registered`);
-		await cmd.handler(args, this.ctx);
+		await this.withLabel(async () => {
+			const cmd = this.commands.get(name);
+			assert.ok(cmd, `${name} command registered`);
+			await cmd.handler(args, this.ctx);
+		});
 	}
 
 	entry(): PeerEntry {
@@ -207,6 +230,9 @@ function loadFactory(s: FakeSession): void {
 const live: Array<FakeSession> = [];
 afterEach(async () => {
 	for (const s of live.splice(0)) {
+		if (s.cwdDir !== process.cwd()) {
+			rmSync(s.cwdDir, { recursive: true, force: true });
+		}
 		await s.fire("session_shutdown");
 		rmSync(path.join(DISCOVERY_DIR, `${s.sessionId}.json`), { force: true });
 	}
@@ -222,6 +248,10 @@ async function loadSession(
 	const s = new FakeSession(nextId());
 	if (opts.cwdDir !== undefined) {
 		s.cwdDir = opts.cwdDir;
+	} else {
+		// Empty temp project: a stray real .pi/peer-chat.json in the
+		// repo must never flip the inert-default expectation.
+		s.cwdDir = mkdtempSync(path.join(tmpdir(), "peer-chat-session-"));
 	}
 	if (opts.trusted !== undefined) {
 		s.trusted = opts.trusted;
@@ -230,13 +260,6 @@ async function loadSession(
 		s.flagValues.set(name, value);
 	}
 	loadFactory(s);
-	// Unique label per session, held for its lifetime: the ambient
-	// PEER_MVP_NAME (set by real panes) would otherwise label every
-	// fake session "coordinator" (the label is read lazily at first
-	// listen, which commands may trigger long after session_start)
-	// and cross-talk with the real sessions on this machine. The next
-	// loadSession overwrites it; nothing else here reads it.
-	process.env.PEER_MVP_NAME = `test-${s.sessionId.slice(-6)}`;
 	await s.fire("session_start");
 	live.push(s);
 	return s;
@@ -633,5 +656,24 @@ describe("peer-chat opt-in", () => {
 		assert.equal(b.sent.length, 1);
 		assert.ok(existsSync(discoveryFile(a)));
 		assert.ok(a.activeTools.has("peer_send"));
+	});
+	test("reload re-fire keeps command opt-in without shutdown", async () => {
+		const s = await loadSession();
+		await s.command("peer-inbox", "open");
+		assert.equal(s.entry().inbox, "open");
+		await s.fire("session_start");
+		assert.ok(existsSync(discoveryFile(s)));
+		assert.equal(s.entry().inbox, "open");
+	});
+
+	test("reload after shutdown reapplies command opt-in", async () => {
+		const s = await loadSession();
+		await s.command("peer-inbox", "replies");
+		await s.fire("session_shutdown");
+		assert.ok(!existsSync(discoveryFile(s)));
+		assert.ok(!s.activeTools.has("peer_send"));
+		await s.fire("session_start");
+		assert.ok(existsSync(discoveryFile(s)));
+		assert.ok(s.activeTools.has("peer_send"));
 	});
 });

@@ -195,7 +195,7 @@ export default function (pi: ExtensionAPI) {
 	let me: PeerEntry | null = null;
 	let server: Server | null = null;
 	let discoveryPath: string | null = null;
-	const roster = new Map<string, string>(); // peer label -> contextId
+	const roster = new Map<string, string>(); // peer sessionId -> contextId
 	let consecutivePeerTurns = 0;
 	// Grant economy, local per-pair ledger derived from observed traffic
 	// (only our side is built; no counterpart cooperation required).
@@ -217,10 +217,10 @@ export default function (pi: ExtensionAPI) {
 
 	const contextFor = (peer: PeerEntry): string => {
 		if (!me) return pairContextId(peer.sessionId, peer.sessionId);
-		let ctxId = roster.get(peer.label);
+		let ctxId = roster.get(peer.sessionId);
 		if (!ctxId) {
 			ctxId = pairContextId(me.sessionId, peer.sessionId);
-			roster.set(peer.label, ctxId);
+			roster.set(peer.sessionId, ctxId);
 		}
 		return ctxId;
 	};
@@ -437,17 +437,63 @@ export default function (pi: ExtensionAPI) {
 					.slice(0, MAX_TEXT_CHARS);
 				const meta = (msg.metadata?.peerChat ?? {}) as PeerChatMeta;
 				const contextId = msg.contextId || requestContext.contextId;
-				const fromLabel = meta.fromLabel ?? "unknown peer";
-				if (meta.fromLabel && meta.fromSessionId) {
-					roster.set(fromLabel, contextId);
+				// Identity is the claimed sessionId; the display label comes
+				// from that session's discovery record, never from the
+				// sender's self-asserted fromLabel (fallback only when no
+				// live discovery entry resolves).
+				const senderId = meta.fromSessionId;
+				const senderEntry = senderId
+					? listPeers(me?.sessionId ?? "").find((p) => p.sessionId === senderId)
+					: undefined;
+				const fromLabel =
+					senderEntry?.label ?? meta.fromLabel ?? "unknown peer";
+				const identifiedMeta: PeerChatMeta = { ...meta, fromLabel };
+				if (senderId) {
+					roster.set(senderId, contextId);
 				}
 				// Receiver backstop: this ledger is authoritative over the
 				// sender's claimed start/reply. Owed grant present => this
 				// is a reply (spend it); otherwise it is a start, allowed
 				// only in open mode, by a known starter, or by /invite.
-				const senderId = meta.fromSessionId ?? fromLabel;
+				// No sessionId means no ledger identity to charge: refuse
+				// before notice handling so kicks cannot be evaded by
+				// omitting it.
+				if (!senderId) {
+					uiRef?.notify(
+						`peer-chat: dropped a message with no peer session identity (claimed "${fromLabel}")`,
+						"warning",
+					);
+					eventBus.publish(
+						AgentEvent.message({
+							messageId: randomUUID(),
+							contextId,
+							taskId: "",
+							role: Role.ROLE_AGENT,
+							parts: [
+								{
+									content: {
+										$case: "text",
+										value: `refused (unidentified): peer messages must carry the sender session id`,
+									},
+									metadata: {},
+									filename: "",
+									mediaType: "text/plain",
+								},
+							],
+							metadata: {
+								peerChat: {
+									refused: "unidentified",
+									fromLabel: me?.label ?? label,
+								},
+							},
+							extensions: [],
+							referenceTaskIds: msg.taskId ? [msg.taskId] : [],
+						}),
+					);
+					return;
+				}
 				if (meta.notice) {
-					deliverInbound(text, meta, contextId);
+					deliverInbound(text, identifiedMeta, contextId);
 					eventBus.publish(
 						AgentEvent.message({
 							messageId: randomUUID(),
@@ -522,7 +568,7 @@ export default function (pi: ExtensionAPI) {
 					);
 					return;
 				}
-				deliverInbound(text, meta, contextId);
+				deliverInbound(text, identifiedMeta, contextId);
 				eventBus.publish(
 					AgentEvent.message({
 						messageId: randomUUID(),

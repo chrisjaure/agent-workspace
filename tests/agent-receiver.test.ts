@@ -1,17 +1,16 @@
 // Receiver semantics against a fake Pi host: no model calls, real HTTP on
-// loopback driven by the programmatic @a2a-js/sdk client (async dispatch +
-// getTask polling + cancelTask, the flow talk_to_agent uses). The fake
-// host owns the session branch and decides when replies, turn_end, and
-// agent_settled fire, so job binding, serialization, budgets, timeouts,
-// cancellation, auth, and the permission authorizer link are exercised
-// deterministically.
+// loopback driven by the local-wire client.ts helpers (submitJob, getJob
+// polling, cancelJob). The fake host owns the session branch and decides
+// when replies, turn_end, and agent_settled fire, so job binding,
+// serialization, budgets, cancellation, auth, and the permission
+// authorizer link are exercised deterministically.
 //
 // Run: sh tests/extension-check.sh (needs root node_modules), or
 //      node --test tests/agent-receiver.test.ts
 //
-// Timeout/budget are module-level env constants in the extension, so each
-// scenario group re-imports it with a query-busted specifier after setting
-// env; Node evaluates a fresh module instance per distinct URL.
+// Each scenario group re-imports the extension with a query-busted
+// specifier after setting env; Node caches modules per URL, so a
+// distinct URL evaluates a fresh module instance.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -210,15 +209,6 @@ class FakeHost {
 		for (const cb of this.eventHandlers.get(event) ?? []) {
 			await cb(data, this.ctx());
 		}
-	}
-
-	/** A stray settle/reply from an earlier, already-timed-out job. */
-	lateSettle() {
-		this.branch.push({
-			type: "message",
-			message: { role: "assistant", content: "late reply" },
-		});
-		this.emit("agent_settled");
 	}
 }
 
@@ -801,8 +791,6 @@ describe("agent-receiver: no job deadline", () => {
 				AGENT_NAME: "slow",
 				AGENT_TOKEN: TOKEN,
 			},
-			// Slower than the former 300ms test deadline: with no job
-			// deadline the job simply runs to completion.
 			{ replyDelayMs: 400 },
 		);
 		try {
@@ -1042,11 +1030,6 @@ describe("agent-receiver: agent-definition authorizer link", () => {
 	});
 
 	test("link re-registers per session generation within one module instance", async () => {
-		// Regression: /new and /resume rebind extensions in the same Pi
-		// process without re-evaluating this module, while each generation
-		// gets a fresh permission registry. A process-wide latch skipped
-		// registration in every later generation (one
-		// authorizer_chain_unregistered_link warning per ask).
 		const factory = await loadReceiver({});
 		const key = Symbol.for("@gotgenes/pi-permission-system:session-services");
 		const generations: Array<FakeGeneration> = [];

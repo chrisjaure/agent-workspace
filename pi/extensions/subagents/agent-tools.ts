@@ -173,8 +173,8 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	}
 	const catalog = listAgents();
 
-	// Collapsed-by-default display for watcher deliveries; the message
-	// content the model receives is unchanged (see completion-watcher.ts).
+	// Collapsed-by-default display; model-visible content unchanged
+	// (see completion-watcher.ts).
 	pi.registerMessageRenderer?.("subagent-result", (message, options, theme) => {
 		const { expanded, outputPad } = options;
 		if (typeof message.content !== "string") {
@@ -210,9 +210,6 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		return box;
 	});
 
-	// Completion watcher (completion-watcher.ts): per-instance service for
-	// tasks that outlive their talk_to_agent call. Pi delivery is injected
-	// here; session_start/session_shutdown below drive rehydrate/shutdown.
 	const watcher = createCompletionWatcher({
 		getStateDir: watcherStateDir,
 		resolveInstance: resolveWithDeps,
@@ -254,8 +251,6 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		watcher.rehydrate(ctx.sessionManager.getSessionId());
 	});
 
-	// Shutdown aborts only the in-memory watchers: persisted entries stay
-	// so a reload (or same-session restart) rehydrates them above.
 	pi.on?.("session_shutdown", () => {
 		watcher.shutdown();
 	});
@@ -363,7 +358,6 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			content: Array<{ type: "text"; text: string }>;
 			details: DelegateDetails;
 		}> {
-			// Session id scopes persisted watcher entries (reload survival).
 			const sessionId =
 				typeof ctx?.sessionManager?.getSessionId === "function"
 					? ctx.sessionManager.getSessionId()
@@ -373,8 +367,6 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
 			let endpoint: string | undefined;
 			try {
-				// wait:false ignores timeout entirely (documented): do not
-				// validate a value that cannot affect the call.
 				const timeoutMs =
 					params.wait === false ? undefined : resolveTimeoutMs(params.timeout);
 				const refs = attachmentRefs(params.attachments ?? []);
@@ -396,9 +388,6 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						wait: params.wait,
 					},
 				);
-				// Exhaustive over DelegateOutcome: a new status must fail
-				// compilation here until it is deliberately mapped, rather
-				// rather than silently defaulting.
 				let out: DelegateDetails & { endpoint: string };
 				switch (outcome.status) {
 					case "completed":
@@ -542,7 +531,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			try {
 				const instance = resolveWithDeps(params.name, params.contextId);
 				// Suppress delivery before awaiting cancellation to narrow
-				// the completion-versus-stop race (advisor checkpoint 3).
+				// the completion-versus-stop race.
 				const suppressed = watcher.stopWatching(params.taskId);
 				let status: StopStatus;
 				try {
@@ -552,11 +541,9 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						deps.stopTimeoutMs,
 					);
 				} catch (error) {
-					// Stopping failed: restore the suppressed watcher so a
-					// still-running task's result is not silently lost. A
-					// 404 means the job is already gone receiver-side
-					// (e.g. the receiver restarted): restoring would only
-					// poll a doomed watcher into a watcher_failed notice.
+					// Restore the suppressed watcher unless a 404 means the
+					// job is already gone receiver-side (restoring would
+					// only fail it).
 					const jobGone =
 						error instanceof DelegateError &&
 						error.status === HTTP_STATUS_NOT_FOUND;

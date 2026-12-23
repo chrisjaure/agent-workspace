@@ -4,10 +4,9 @@
 // retained job snapshot with bounded backoff; a terminal snapshot
 // injects exactly one message into the owning session, and repeated
 // fetch failures surface as watcher_failed instead of polling forever.
-// Pending
-// watchers persist (handles only, no endpoint/token) under the state dir
-// keyed by root session id, so a /reload or same-session restart rehydrates
-// them on session_start; shutdown only aborts the in-memory watchers. A
+// Pending watchers persist (handles only, no endpoint/token) under the
+// state dir keyed by root session id, so a /reload or same-session
+// restart rehydrates them on session_start. A
 // different session never inherits another session's entries.
 //
 // The watcher is a per-extension-instance service created by

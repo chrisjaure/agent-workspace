@@ -1,6 +1,5 @@
 // Attachment path conversion for talk_to_agent: resolves caller-specified
-// local paths to file:// refs. Content is never read here; the receiver
-// reads and policy-checks each path. Error classification lives in
+// local paths to file:// refs. Error classification lives in
 // delegate-errors.ts.
 import { statSync } from "node:fs";
 import path from "node:path";

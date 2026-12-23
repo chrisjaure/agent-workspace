@@ -35,9 +35,6 @@ export class DelegateError extends Error {
 	}
 }
 
-// Launcher failures arrive typed (LauncherError from the launcher
-// module): permanent validation failures are not retryable, transient
-// launch failures (lock waits, readiness, spawn) stay retryable.
 /** Whether an error of this kind may be retried by the caller. */
 export function retryableFor(kind: DelegateErrorKind): boolean {
 	return (

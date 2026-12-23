@@ -299,9 +299,6 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		}
 	}
 
-	// The retired pause tool is never registered receiver-side, so an
-	// allowlist entry naming it would be silently dead. Fail fast
-	// instead: questions are ordinary reply text now.
 	if (def.tools.includes("request_input")) {
 		throw permanentError(
 			`launch: definition ${agentName} declares retired tool request_input (there is no pause tool; ask in reply text)`,
@@ -417,10 +414,8 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		argv.push(token);
 	}
 	argv.push("--exclude-tools", excludeCsv);
-	// No -e receiver flag: Pi auto-discovers extensions/subagents/index.ts
-	// in the pane's agent dir, which composes the receiver. Passing the
-	// receiver file explicitly too loaded it twice (duplicate tool
-	// registration, duplicate listen before).
+	// Pi auto-discovers extensions/subagents/index.ts in the pane's
+	// agent dir, which composes the receiver; do not also pass -e.
 
 	return { definition: def, hash, argv, toolsCsv, skillPaths };
 }

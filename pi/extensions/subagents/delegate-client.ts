@@ -18,7 +18,7 @@ import {
 
 const POLL_INTERVAL_MS = 200;
 const CANCEL_TIMEOUT_MS = 5000;
-/** How long an abort waits for the dispatch ack so the known job id can be cancelled instead of orphaned. */
+/** Grace window after abort for the dispatch ack so the job can be cancelled by id. */
 const ACK_GRACE_MS = 2000;
 /** Bounds a wedged submit fetch; the ack grace above still cancels by id if it lands late. */
 const DISPATCH_TIMEOUT_MS = 30_000;
@@ -188,10 +188,9 @@ export async function delegateViaLocalWire(
 	}
 
 	let cancelAttempted = false;
-	// True once the dispatch ack lands; transport failures before that
-	// point can still orphan a job the receiver creates late, so they
-	// cancel by the known id. Poll-phase failures never cancel here:
-	// an expired wait returns `timeout` with the job left running.
+	// True once the dispatch ack lands. Pre-ack transport failures
+	// cancel by the known id; poll-phase failures never cancel here
+	// (an expired wait returns `timeout` with the job left running).
 	let dispatched = false;
 	const cancelOnce = async () => {
 		if (cancelAttempted) {
@@ -293,11 +292,8 @@ export async function delegateViaLocalWire(
 			return timeoutOutcome();
 		}
 		if (!dispatched) {
-			// Dispatch ack never landed (dispatch timeout or lost
-			// connection), but the receiver may still create the job
-			// when its materialization unblocks. The jobId is
-			// client-known, so cancel it instead of orphaning it and
-			// inviting a duplicate retry.
+			// Pre-ack transport failure: cancel the client-known jobId
+			// in case the receiver creates it late.
 			const name = error instanceof Error ? error.name : "";
 			if (name === "TimeoutError" || error instanceof TypeError) {
 				await cancelOnce();

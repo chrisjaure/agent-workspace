@@ -1,9 +1,8 @@
 // Subagent launcher: ensure a context-addressed subagent instance is
-// running in a visible stacked pane, or spawn it. This replaces
-// bin/bench-commands/launch; talk_to_agent is the only caller, so
-// there is no CLI surface here.
+// running in a visible stacked pane, or spawn it. talk_to_agent is
+// the only caller, so there is no CLI surface here.
 //
-// Contracts preserved from the shell launcher:
+// Contracts:
 // - Registry: one `<name>--<context>.json` file per instance under the
 //   workspace state dir (keys port/paneId/name/context/label/token/
 //   defHash, mode 0600). The receiver touches the registry mtime as
@@ -18,8 +17,8 @@
 // - Allocation order: reserve the port in the registry under a global
 //   allocation lock BEFORE spawning, persist the pane id before the
 //   readiness wait (an abort mid-wait leaves a reusable pane), and
-//   verify reuse by Agent Card name + live pane (+ definition hash
-//   under the lock, matching the shell check order).
+//   verify reuse by local-wire /health identity + live pane
+//   (+ definition hash under the lock).
 // - Pane env: launcher-owned AGENT_* assignments plus scrubbed
 //   caller markers (PI_SUBAGENT_* and friends never leak into a
 //   depth-1 pane). The surface is injectable; the default shells out
@@ -594,8 +593,6 @@ export async function ensureSubagent(
 	if (signal?.aborted) {
 		throw abortedError();
 	}
-	// Depth cap: launched agents run with AGENT_DEPTH=1 and must not
-	// launch others. Registration checks this too; defense in depth.
 	if (process.env.AGENT_DEPTH === "1") {
 		throw permanentError(
 			"launch: subagents cannot launch agents (depth cap 1)",
@@ -686,8 +683,8 @@ export async function ensureSubagent(
 	});
 
 	// A registry is stale when the definition changed or the pane was
-	// launched under a different effective agent dir (including pre-fix
-	// registries with no agentDir recorded): reuse would keep serving
+	// launched under a different effective agent dir (including
+	// registries written without agentDir): reuse would keep serving
 	// under the old environment.
 	const registryStale = (reg: Partial<Registry>) =>
 		reg.defHash !== defHash || (reg.agentDir ?? "") !== effectiveAgentDir;

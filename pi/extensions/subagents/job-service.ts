@@ -240,7 +240,6 @@ export class JobService implements JobGateway {
 		const result = await entry.pending;
 		entry.pending = undefined;
 		if ("rejection" in result) {
-			// A rejected submit creates no job and retains no id.
 			if (this.jobs.get(jobId) === entry) {
 				this.jobs.delete(jobId);
 			}

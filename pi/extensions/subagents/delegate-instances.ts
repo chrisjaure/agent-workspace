@@ -1,8 +1,8 @@
 // Instance resolution for delegation: ensure a subagent instance is
 // running (validated launcher adapter) and resolve an already-running
-// instance from the registry without spawning (stop_agent must never
-// resurrect a pane just to cancel into it). Local-wire request policy lives in
-// agent-tools.ts; error taxonomy in delegate-errors.ts.
+// instance from the registry without spawning. Local-wire request
+// policy lives in delegate-client.ts; error taxonomy in
+// delegate-errors.ts.
 import {
 	ensureSubagent,
 	resolveWorkspaceRoot,

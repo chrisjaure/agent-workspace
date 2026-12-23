@@ -46,19 +46,13 @@ function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
-// --- agent-definition authorizer link (slice 4) ---
+// --- agent-definition authorizer link ---
 // Per-agent permission scoping through pi-permission-system's authorizer
 // chain (activated by `authorizerChain` in the workspace permission
 // config). Only launcher-set env counts: AGENT_TOOLS is the definition's
-// compiled tool list (patterns allowed). Every launched pane is
-// unattended (there is no attended/persona mode), so:
-//   declared tool        -> allow (config deny rules still decided first;
-//                           the chain owner caps allows on path/external
-//                           surfaces down to defer regardless)
-//   path/external asks   -> deny fast (an unattended prompt would hang
-//                           the sync caller)
-//   undeclared tool      -> deny fast with a teaching reason
-// Root sessions (no launcher env) always defer.
+// compiled tool list (patterns allowed). Launched panes are unattended
+// and cannot prompt, so path/external surfaces and undeclared tools fail
+// closed. Root sessions (no launcher env) always defer.
 function toolPatternMatches(pattern: string, toolName: string): boolean {
 	if (!pattern.includes("*")) {
 		return pattern === toolName;
@@ -128,9 +122,6 @@ async function agentDefinitionAuthorize(
 // /reload rebind extensions without re-evaluating modules). A
 // process-wide latch would therefore skip registration in every later
 // generation and log authorizer_chain_unregistered_link on each ask.
-// Track the session the link is registered in, dispose on shutdown, and
-// re-register per generation; repeat `permissions:ready` emissions
-// within one generation stay idempotent.
 let registeredSessionId: string | null = null;
 /** Serializes permissions:ready handling so overlapping emissions cannot race registration. */
 let permissionsReadyChain: Promise<void> = Promise.resolve();
@@ -197,8 +188,6 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 	if (!sessionId || registeredSessionId === sessionId) {
 		return;
 	}
-	// A stale registration from an earlier generation of this process:
-	// its registry is gone, so release it before registering anew.
 	if (registeredSessionId !== null) {
 		clearAuthorizerRegistration();
 	}
@@ -283,8 +272,7 @@ async function onPermissionsReady(data: unknown): Promise<void> {
 	}
 }
 
-// --- attachment materialization (receiver-reads-by-path) ---
-//
+// Attachment materialization (receiver reads by path):
 // Attachment `url` parts carry file:// paths, never bytes. The receiver
 // resolves symlinks FIRST (a lexical /tmp path can canonicalize outside the
 // allowed tree, and the permission layer's lexical allow would otherwise
@@ -397,7 +385,6 @@ export function materializeAttachments(
 	return parts;
 }
 
-// --- receiver wiring ---
 export default function (pi: ExtensionAPI): void {
 	registerAgentDefinitionLink(pi);
 	const port = Number(process.env.AGENT_LOCAL_PORT || 0);

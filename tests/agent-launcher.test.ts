@@ -1,6 +1,6 @@
 // Subagent launcher (subagents/launcher.ts + definition.ts)
 // against an in-process fake surface: no zellij, no real Pi. The fake
-// surface starts a tiny Agent Card HTTP server on the allocated port
+// surface starts a tiny local-wire /health HTTP server on the allocated port
 // when a pane "opens".
 //
 // Run: sh tests/extension-check.sh, or node --test tests/agent-launcher.test.ts
@@ -454,9 +454,7 @@ describe("compileDefinition validation", () => {
 		);
 		const withTools = compile(ValidDefWith("tools: [read, grep]"));
 		assert.equal(withTools.toolsCsv, "read,grep");
-		// request_input is retired (no pause tool is registered): naming
-		// it in an allowlist is a permanent definition error, not a
-		// silently dead entry.
+		// request_input is rejected as a permanent definition error.
 		assert.throws(
 			() => compile(ValidDefWith("tools: [read, request_input]")),
 			/retired tool request_input/,
@@ -548,8 +546,8 @@ describe("ensureSubagent lifecycle", () => {
 			XDG_STATE_HOME: ws.xdg,
 		};
 		delete agentsEnv.SURFACE_BIN;
-		// Async exec: the in-process fake card server must stay able to
-		// answer the child's card fetch (sync exec would starve it until
+		// Async exec: the in-process fake health server must stay able to
+		// answer the child's health fetch (sync exec would starve it until
 		// the child's 2s fetch timeout, adding ~2s to this test).
 		const { stdout: agentsOut } = await execFileAsync(
 			path.join(repoRoot, "bin", "bench-commands", "agents"),
@@ -902,12 +900,12 @@ describe("ensureSubagent lifecycle", () => {
 
 const execFileAsync = promisify(execFile);
 
-/** File-backed fake surface executable (SURFACE_BIN seam) + card server. */
+/** File-backed fake surface executable (SURFACE_BIN seam) + health server. */
 function writeFakeSurface(root: string): string {
 	const binDir = path.join(root, "bin");
 	mkdirSync(binDir, { recursive: true });
 	writeFileSync(
-		path.join(binDir, "card-server.cjs"),
+		path.join(binDir, "health-server.cjs"),
 		[
 			'const http = require("node:http");',
 			"const port = Number(process.argv[2]); const name = process.argv[3]; const instanceId = process.argv[4] || 'fake-instance';",
@@ -937,7 +935,7 @@ function writeFakeSurface(root: string): string {
 			'  fs.mkdirSync(path.join(dir, "panes"), { recursive: true });',
 			'  const id = "terminal_" + (fs.readdirSync(path.join(dir, "panes")).length + 1);',
 			String.raw`  fs.appendFileSync(path.join(dir, "surface.log"), JSON.stringify({ id, argv: process.argv.slice(2) }) + "\n");`,
-			"  const child = spawn(process.execPath, [path.join(__dirname, 'card-server.cjs'), String(env.AGENT_LOCAL_PORT), env.AGENT_NAME, env.AGENT_INSTANCE_ID], { detached: true, stdio: 'ignore' });",
+			"  const child = spawn(process.execPath, [path.join(__dirname, 'health-server.cjs'), String(env.AGENT_LOCAL_PORT), env.AGENT_NAME, env.AGENT_INSTANCE_ID], { detached: true, stdio: 'ignore' });",
 			"  child.unref();",
 			'  fs.writeFileSync(path.join(dir, "panes", id + ".json"), JSON.stringify({ pid: child.pid }));',
 			"  console.log(id); process.exit(0);",

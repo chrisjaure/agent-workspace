@@ -347,14 +347,11 @@ function parseResultObject(text: string): JsonObject {
 	return parsed;
 }
 const tools: Array<ToolDef> = [];
-// Injected stop_agent instance resolution (checkpoint 3): defaults to
-// the stub server; tests override for missing/unreachable instances.
 let stopResolveBehavior: (
 	name: string,
 	contextId: string,
 ) => { endpoint: string; token: string } = () => ({ endpoint, token: TOKEN });
 
-// Recorded pi.sendMessage injections (checkpoint 2 watcher delivery).
 interface SentMessage {
 	message: {
 		customType?: string;
@@ -514,10 +511,6 @@ after(async () => {
 		server.close(() => r());
 	});
 });
-
-/**
- * Minimal raw local-wire fake server (see startFakeLocalServer below).
- */
 
 /**
  * Minimal raw local-wire fake server: the stub job service cannot
@@ -1257,8 +1250,8 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		resetEnsure();
 		sentMessages.length = 0;
 		stopResolveBehavior = () => ({ endpoint, token: TOKEN });
-		// "hang" (not "slow"): resolving it via cancelTask publishes a
-		// canceled terminal state, matching the real receiver's abort path.
+		// "hang" (not "slow"): local-wire cancel publishes a "cancelled"
+		// terminal snapshot, matching the real receiver's abort path.
 		stubJobs.mode = "hang";
 		try {
 			const res = await tool.execute("t-stop-dispatch", {

@@ -49,7 +49,7 @@ export interface Registry {
 	defHash: string;
 	/** Launcher-minted receiver identity checked against /health on reuse. */
 	instanceId?: string;
-	/** Effective pane agent dir at launch ("" when inherited). Absent in pre-fix registries, which reuse must treat as stale. */
+	/** Effective pane agent dir at launch ("" when inherited). Absent in registries written without agentDir, which reuse must treat as stale. */
 	agentDir?: string;
 }
 

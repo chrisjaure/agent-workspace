@@ -57,11 +57,25 @@ sources = [
 
 [tasks."check:portability"]
 run = "sh tests/check.sh portability"
-sources = ["agent-workspace", "bin/bench", "bin/bench-commands/*", "bin/lib/*.sh", "bin/workspace-agent", "bin/workspace-open", "mise.toml", "tests/portability.sh"]
+sources = [
+	"agent-workspace",
+	"bin/bench",
+	"bin/bench-commands/*",
+	"bin/lib/*.sh",
+	"bin/workspace-agent",
+	"bin/workspace-open",
+	"mise.toml",
+	"tests/portability.sh",
+]
 
 [tasks."check:commit-provenance"]
 run = "sh tests/check.sh commit-provenance"
-sources = [".githooks/prepare-commit-msg", "mise.toml", "scripts/pi-session-provenance", "tests/commit-provenance.sh"]
+sources = [
+	".githooks/prepare-commit-msg",
+	"mise.toml",
+	"scripts/pi-session-provenance",
+	"tests/commit-provenance.sh",
+]
 
 [tasks."check:precommit-hook"]
 run = "sh tests/check.sh precommit-hook"
@@ -69,7 +83,15 @@ sources = [".githooks/pre-commit", "mise.toml", "tests/precommit-hook.sh"]
 
 [tasks."check:docs"]
 run = "sh tests/check.sh docs-check"
-sources = ["**/*.md", "bin/bench", "bin/bench-commands/*", "bin/lib/bench-meta.sh", "mise.toml", "pi/settings.json", "tests/docs-check.sh"]
+sources = [
+	"**/*.md",
+	"bin/bench",
+	"bin/bench-commands/*",
+	"bin/lib/bench-meta.sh",
+	"mise.toml",
+	"pi/settings.json",
+	"tests/docs-check.sh",
+]
 
 # The extension task keeps its own affected selection (tests/extension-
 # check.sh via scripts/affected.ts); sources here only gate whether it
@@ -99,7 +121,14 @@ run = "sh tests/extension-check.sh --all"
 run = "node scripts/check-audit.ts"
 
 [tasks."check:full:core"]
-depends = ["check:shellcheck", "check:portability", "check:commit-provenance", "check:precommit-hook", "check:docs", "check:extension:full"]
+depends = [
+	"check:shellcheck",
+	"check:portability",
+	"check:commit-provenance",
+	"check:precommit-hook",
+	"check:docs",
+	"check:extension:full",
+]
 
 [tasks.check]
 # Leaf tasks are named explicitly so the source-less check:full*

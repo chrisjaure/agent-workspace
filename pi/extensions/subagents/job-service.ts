@@ -6,8 +6,9 @@
 // is idempotent only for an identical payload; the same jobId with a
 // different payload is a 409, never a silent first-write-wins.
 import { createHash } from "node:crypto";
-import { toJsonObject } from "./client.ts";
-import type { AttachmentRef, JobSnapshot, JsonValue } from "./client.ts";
+import { toJsonObject } from "./wire.ts";
+import type { JsonValue } from "./wire.ts";
+import type { AttachmentRef, JobSnapshot } from "./client.ts";
 import type {
 	HostSessionJobEngine,
 	JobContentPart,
@@ -139,13 +140,15 @@ function payloadFingerprint(text: string, files: Array<AttachmentRef>): string {
 		.digest("hex");
 }
 
+type JobEngineSurface = Pick<HostSessionJobEngine, "submit" | "cancel">;
+
 export class JobService implements JobGateway {
-	private readonly engine: HostSessionJobEngine;
+	private readonly engine: JobEngineSurface;
 	private readonly opts: JobServiceOptions;
 	/** Retained for the receiver's lifetime; reads never consume. */
 	private readonly jobs = new Map<string, JobEntry>();
 
-	constructor(engine: HostSessionJobEngine, opts: JobServiceOptions = {}) {
+	constructor(engine: JobEngineSurface, opts: JobServiceOptions = {}) {
 		this.engine = engine;
 		this.opts = opts;
 	}
@@ -290,6 +293,9 @@ export class JobService implements JobGateway {
 		entry.handle = handle;
 		void handle.done.then((outcome) => {
 			entry.outcome = outcome;
+			// The handle closure pins the prompt/attachment contents; the
+			// outcome (plus the fingerprint) is the retained record.
+			entry.handle = undefined;
 		});
 		this.opts.onJobReceived?.(entry.jobId, entry.contextId, text);
 		return { snapshot: this.snapshotOf(entry) };
@@ -307,20 +313,20 @@ export class JobService implements JobGateway {
 		}
 		if (entry.pending) {
 			await entry.pending;
-			if (!entry.handle) {
-				return undefined;
-			}
 		}
-		if (!entry.handle) {
-			return undefined;
-		}
-		if (entry.handle.settled) {
-			await entry.handle.done;
+		if (entry.outcome) {
 			return this.snapshotOf(entry);
 		}
+		const handle = entry.handle;
+		if (!handle) {
+			return undefined;
+		}
 		this.engine.cancel(jobId);
-		if (entry.handle.settled) {
-			await entry.handle.done;
+		// A queued job settles synchronously inside engine.cancel; awaiting
+		// its done lets the outcome handler above record the terminal
+		// snapshot (and drop the handle) before we read it back.
+		if (handle.settled) {
+			await handle.done;
 		}
 		return this.snapshotOf(entry);
 	}

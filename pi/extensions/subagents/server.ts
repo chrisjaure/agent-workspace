@@ -7,7 +7,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Server } from "node:http";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
-import { LOCAL_WIRE_PROTOCOL, toJsonValue } from "./client.ts";
+import { LOCAL_WIRE_PROTOCOL, toJsonValue } from "./wire.ts";
 import type { JobGateway } from "./job-service.ts";
 
 export const DEFAULT_MAX_BODY_BYTES = 1_048_576;

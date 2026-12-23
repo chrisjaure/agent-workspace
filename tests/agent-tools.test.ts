@@ -21,12 +21,11 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { toJsonObject } from "../pi/extensions/subagents/client.ts";
+import { toJsonObject } from "../pi/extensions/subagents/wire.ts";
+import type { JsonValue, JsonObject } from "../pi/extensions/subagents/wire.ts";
 import type {
 	AttachmentRef,
 	JobSnapshot,
-	JsonValue,
-	JsonObject,
 } from "../pi/extensions/subagents/client.ts";
 import { LauncherError } from "../pi/extensions/subagents/launcher.ts";
 import type { LaunchInfo } from "../pi/extensions/subagents/launcher.ts";

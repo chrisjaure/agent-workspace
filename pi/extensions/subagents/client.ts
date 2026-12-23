@@ -1,11 +1,12 @@
 // Private local-wire client primitives for talking to a subagent
-// receiver: health/submit/get/cancel calls over loopback HTTP, snapshot
-// validation, and JSON helpers shared with the definition compiler.
+// receiver: submit/get/cancel calls over loopback HTTP and snapshot
+// validation. Protocol constants, JSON helpers, and the /health probe
+// shared with the server/launcher/registry live in wire.ts.
 // Delegation policy (deadlines, polling, error-kind mapping) lives with
 // the callers (delegate-client.ts, delegate-errors.ts, completion
 // watcher); these helpers stay transport-level.
-
-export const LOCAL_WIRE_PROTOCOL = "local-wire/1";
+import { toJsonObject, toJsonValue } from "./wire.ts";
+import type { JsonValue } from "./wire.ts";
 
 export interface AttachmentRef {
 	/** `file://` URL of the local file; the receiver reads and policy-checks it. */
@@ -26,12 +27,6 @@ export interface JobSnapshot {
 	turns?: number;
 }
 
-export interface HealthSnapshot {
-	name: string;
-	protocol: string;
-	instanceId: string;
-}
-
 /** A non-2xx local-wire response, carrying the server's structured error. */
 export class LocalWireError extends Error {
 	readonly status?: number;
@@ -47,64 +42,6 @@ export class LocalWireError extends Error {
 		this.errorKind = opts.errorKind;
 		this.detail = opts.detail;
 	}
-}
-
-/** A validated JSON value (the shape local-wire bodies carry). */
-export type JsonValue =
-	| string
-	| number
-	| boolean
-	| null
-	| Array<JsonValue>
-	| JsonObject;
-
-/** A validated JSON object. */
-export interface JsonObject {
-	[key: string]: JsonValue;
-}
-
-/** Parse an untyped value into a JsonValue, or undefined if it is not JSON-shaped. */
-export function toJsonValue(value: unknown): JsonValue | undefined {
-	switch (typeof value) {
-		case "string":
-		case "number":
-		case "boolean":
-			return value;
-		case "object": {
-			if (value === null) {
-				return null;
-			}
-			if (Array.isArray(value)) {
-				const out: Array<JsonValue> = [];
-				for (const item of value) {
-					const parsed = toJsonValue(item);
-					if (parsed === undefined) {
-						return undefined;
-					}
-					out.push(parsed);
-				}
-				return out;
-			}
-			const entries: Array<[string, JsonValue]> = [];
-			for (const [key, entry] of Object.entries(value)) {
-				const parsed = toJsonValue(entry);
-				if (parsed === undefined) {
-					return undefined;
-				}
-				entries.push([key, parsed]);
-			}
-			return Object.fromEntries(entries);
-		}
-		default:
-			return undefined;
-	}
-}
-
-export function toJsonObject(value: unknown): JsonObject | undefined {
-	const parsed = toJsonValue(value);
-	return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-		? parsed
-		: undefined;
 }
 
 function authHeaders(token: string | undefined): Record<string, string> {
@@ -184,34 +121,6 @@ async function requestSnapshot(
 		throw errorFromBody(res.status, body);
 	}
 	return toJobSnapshot(body);
-}
-
-/** Unauthenticated health probe; undefined when unreachable or malformed. */
-export async function fetchHealth(
-	endpoint: string,
-	signal?: AbortSignal,
-): Promise<HealthSnapshot | undefined> {
-	try {
-		const res = await fetch(`${endpoint}/health`, { signal });
-		if (!res.ok) {
-			return undefined;
-		}
-		const body = toJsonObject(await parseJsonBody(res));
-		if (
-			typeof body?.name !== "string" ||
-			typeof body?.protocol !== "string" ||
-			typeof body?.instanceId !== "string"
-		) {
-			return undefined;
-		}
-		return {
-			name: body.name,
-			protocol: body.protocol,
-			instanceId: body.instanceId,
-		};
-	} catch {
-		return undefined;
-	}
 }
 
 export interface SubmitJobInput {

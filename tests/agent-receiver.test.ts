@@ -13,6 +13,8 @@
 // distinct URL evaluates a fresh module instance.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import type { Server as HttpServer, ServerResponse } from "node:http";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -22,8 +24,15 @@ import {
 	cancelJob,
 	getJob,
 	submitJob,
-	toJsonObject,
 } from "../pi/extensions/subagents/client.ts";
+import {
+	LOCAL_WIRE_PROTOCOL,
+	fetchHealth,
+	healthMatchesSnapshot,
+	probeHealth,
+	probeHealthMatches,
+	toJsonObject,
+} from "../pi/extensions/subagents/wire.ts";
 import type { JobSnapshot } from "../pi/extensions/subagents/client.ts";
 import {
 	materializeAttachments,
@@ -31,6 +40,7 @@ import {
 } from "../pi/extensions/subagents/agent-receiver.ts";
 import { JobService } from "../pi/extensions/subagents/job-service.ts";
 import { HostSessionJobEngine } from "../pi/extensions/subagents/job-engine.ts";
+import type { JobOutcome } from "../pi/extensions/subagents/job-engine.ts";
 
 type Handler = (event: unknown, ctx: Ctx) => Promise<void> | void;
 
@@ -1290,17 +1300,19 @@ describe("agent-receiver: attachment materialization", () => {
 			submit: () => {
 				submits++;
 				return {
-					done: Promise.resolve({ kind: "completed", reply: "ok" }),
+					taskId: "j",
+					contextId: "c1",
+					done: Promise.resolve<JobOutcome>({
+						kind: "completed",
+						reply: "ok",
+					}),
 					settled: true,
 					cancel: () => false,
 				};
 			},
 			cancel: () => false,
 		};
-		const malformed = new JobService(
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
-			fakeEngine as never,
-		);
+		const malformed = new JobService(fakeEngine);
 		const badShape = await malformed.submit({
 			jobId: "j-bad",
 			contextId: "c1",
@@ -1310,17 +1322,13 @@ describe("agent-receiver: attachment materialization", () => {
 		assert.ok("rejection" in badShape);
 		assert.equal(badShape.rejection.errorKind, "agent_error");
 		assert.equal(submits, 0, "malformed submit never reaches the engine");
-		const denied = new JobService(
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fake engine implements only submit/cancel used here
-			fakeEngine as never,
-			{
-				materializeAttachments: async () => {
-					throw new Error(
-						"attachment denied by permission policy (path_read=deny): /x/.env",
-					);
-				},
+		const denied = new JobService(fakeEngine, {
+			materializeAttachments: async () => {
+				throw new Error(
+					"attachment denied by permission policy (path_read=deny): /x/.env",
+				);
 			},
-		);
+		});
 		const deniedResult = await denied.submit({
 			jobId: "j-denied",
 			contextId: "c1",
@@ -1332,5 +1340,178 @@ describe("agent-receiver: attachment materialization", () => {
 		assert.ok("rejection" in deniedResult);
 		assert.match(deniedResult.rejection.detail, /denied by permission policy/);
 		assert.equal(submits, 0, "rejected attachment never reaches the engine");
+	});
+});
+
+describe("job service: settled retention", () => {
+	test("settled jobs answer cancel and retries from the retained outcome", async () => {
+		let resolveDone: ((outcome: JobOutcome) => void) | undefined;
+		let submits = 0;
+		let engineCancels = 0;
+		const fakeEngine = {
+			submit: () => {
+				submits++;
+				return {
+					taskId: "j1",
+					contextId: "c1",
+					done: new Promise<JobOutcome>((resolve) => {
+						resolveDone = resolve;
+					}),
+					settled: false,
+					cancel: () => false,
+				};
+			},
+			cancel: () => {
+				engineCancels++;
+				return false;
+			},
+		};
+		const service = new JobService(fakeEngine);
+		const first = await service.submit({
+			jobId: "j1",
+			contextId: "c1",
+			text: "hi",
+		});
+		assert.ok("snapshot" in first && first.snapshot.state === "working");
+		assert.ok(resolveDone, "fake engine captured the done resolver");
+		resolveDone({ kind: "completed", reply: "ok" });
+		await new Promise<void>((resolve) => {
+			setImmediate(resolve);
+		});
+		assert.equal(service.snapshot("j1")?.state, "completed");
+		const afterSettle = await service.cancel("j1");
+		assert.equal(afterSettle?.state, "completed");
+		assert.equal(engineCancels, 0, "settled cancel never reaches the engine");
+		const duplicate = await service.submit({
+			jobId: "j1",
+			contextId: "c1",
+			text: "hi",
+		});
+		assert.ok(
+			"snapshot" in duplicate && duplicate.snapshot.state === "completed",
+		);
+		assert.equal(submits, 1, "identical retry is idempotent, not resubmitted");
+		const divergent = await service.submit({
+			jobId: "j1",
+			contextId: "c1",
+			text: "different",
+		});
+		assert.ok("rejection" in divergent && divergent.rejection.status === 409);
+		const crossContext = await service.submit({
+			jobId: "j1",
+			contextId: "c2",
+			text: "hi",
+		});
+		assert.ok(
+			"rejection" in crossContext && crossContext.rejection.status === 409,
+		);
+	});
+});
+
+async function startHealthServer(
+	handler: (res: ServerResponse) => void,
+): Promise<{ base: string; close: () => Promise<void> }> {
+	const server: HttpServer = createHttpServer((_req, res) => handler(res));
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", resolve);
+	});
+	const address = server.address();
+	assert.ok(address && typeof address === "object");
+	return {
+		base: `http://127.0.0.1:${address.port}`,
+		close: () =>
+			new Promise<void>((resolve) => {
+				server.close(() => resolve());
+			}),
+	};
+}
+
+describe("local-wire health probe (shared wire.ts)", () => {
+	const goodHealth = {
+		name: "asker",
+		protocol: LOCAL_WIRE_PROTOCOL,
+		instanceId: "inst-1",
+	};
+
+	test("matched, responded-but-unmatched, and unreachable stay distinct", async () => {
+		const server = await startHealthServer((res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify(goodHealth));
+		});
+		try {
+			assert.deepEqual(await probeHealth(server.base), {
+				kind: "responded",
+				health: goodHealth,
+			});
+			assert.deepEqual(await fetchHealth(server.base), goodHealth);
+			assert.equal(
+				await probeHealthMatches(server.base, {
+					name: "asker",
+					instanceId: "inst-1",
+				}),
+				true,
+			);
+			assert.equal(
+				await probeHealthMatches(server.base, { name: "asker" }),
+				true,
+				"no expected instance accepts any instance",
+			);
+			assert.equal(
+				await probeHealthMatches(server.base, {
+					name: "asker",
+					instanceId: "other",
+				}),
+				false,
+			);
+			assert.equal(
+				healthMatchesSnapshot(
+					{ ...goodHealth, protocol: "local-wire/999" },
+					{ name: "asker", instanceId: "inst-1" },
+				),
+				false,
+				"a future protocol bump must not match the old constant",
+			);
+			assert.equal(healthMatchesSnapshot(undefined, { name: "asker" }), false);
+		} finally {
+			await server.close();
+		}
+
+		for (const respond of [
+			(res: ServerResponse) => {
+				res.writeHead(500);
+				res.end("boom");
+			},
+			(res: ServerResponse) => {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end("not json");
+			},
+			(res: ServerResponse) => {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ name: "asker" }));
+			},
+		]) {
+			const bad = await startHealthServer(respond);
+			try {
+				assert.deepEqual(await probeHealth(bad.base), {
+					kind: "responded",
+					health: undefined,
+				});
+				assert.equal(await fetchHealth(bad.base), undefined);
+				assert.equal(
+					await probeHealthMatches(bad.base, { name: "asker" }),
+					false,
+				);
+			} finally {
+				await bad.close();
+			}
+		}
+
+		const gone = await startHealthServer((res) => res.end());
+		const goneBase = gone.base;
+		await gone.close();
+		assert.deepEqual(await probeHealth(goneBase), { kind: "unreachable" });
+		assert.equal(await fetchHealth(goneBase), undefined);
+		assert.equal(await probeHealthMatches(goneBase, { name: "asker" }), false);
 	});
 });

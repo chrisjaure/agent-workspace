@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { HEALTH_PROBE_TIMEOUT_MS, probeHealthMatches } from "./wire.ts";
 
 export const REGISTRY_SUFFIX = ".json";
 
@@ -37,7 +38,6 @@ const REGISTRY_FILE_MODE = 0o600;
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
-const HEALTH_FETCH_TIMEOUT_MS = 2000;
 
 export interface Registry {
 	port: number;
@@ -174,33 +174,11 @@ async function healthMatches(
 	if (!port) {
 		return false;
 	}
-	try {
-		const res = await fetch(`http://127.0.0.1:${port}/health`, {
-			signal: AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS),
-		});
-		if (!res.ok) {
-			return false;
-		}
-		const health: unknown = await res.json();
-		if (
-			typeof health !== "object" ||
-			health === null ||
-			!("name" in health) ||
-			health.name !== expectedName ||
-			!("protocol" in health) ||
-			health.protocol !== "local-wire/1" ||
-			!("instanceId" in health) ||
-			typeof health.instanceId !== "string"
-		) {
-			return false;
-		}
-		return (
-			expectedInstanceId === undefined ||
-			health.instanceId === expectedInstanceId
-		);
-	} catch {
-		return false;
-	}
+	return probeHealthMatches(
+		`http://127.0.0.1:${port}`,
+		{ name: expectedName, instanceId: expectedInstanceId },
+		AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
+	);
 }
 
 /** Registered instances with display status, for `bench agents`. Pane ids come from listVisiblePanes. */

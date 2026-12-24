@@ -58,7 +58,7 @@ Pause after each checkpoint. Do not proceed to the next without confirmation. </
 </important>
 
 <important if="the user proposes an idea, experiment, or feature request">
-  Don't immediately build: refine first (see the [mode-clarify skill](skills/mode-clarify/SKILL.md)), define the MVP as **vertical slices**, and when finalized get a second opinion from the `advisor` subagent (mechanics: `agents/advisor.md`).
+  Don't immediately build: refine first (see the [mode-clarify skill](skills/mode-clarify/SKILL.md)), define the MVP as **vertical slices**, and when finalized get a second opinion from the `advisor` subagent (mechanics: `agents/advisor/AGENT.md`).
 </important>
 
 <important if="you want to get the user's opinion on different options or explain something to them">

@@ -69,11 +69,23 @@ export function agentStateDir(
 // partial record) reads as empty: callers then skip reuse and
 // allocation rewrites the file, instead of acting on corrupt values
 // (for example a negative port reaching the bind check).
+const REGISTRY_KEYS = new Set([
+	"port",
+	"paneId",
+	"name",
+	"context",
+	"label",
+	"token",
+	"agentDir",
+	"instanceId",
+]);
+
 function isValidRegistry(value: unknown): value is Registry {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		return false;
 	}
 	return (
+		Object.keys(value).every((key) => REGISTRY_KEYS.has(key)) &&
 		"port" in value &&
 		typeof value.port === "number" &&
 		Number.isInteger(value.port) &&

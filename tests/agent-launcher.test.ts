@@ -594,7 +594,6 @@ describe("ensureSubagent lifecycle", () => {
 		const reg = parseJsonObject(readFileSync(regFile, "utf8"));
 		assert.equal(typeof reg.port, "number");
 		assert.equal(reg.paneId, "terminal_1");
-		assert.ok(!("defHash" in reg));
 		assert.equal(reg.name, "tester");
 		assert.equal(reg.context, "ctx-spawn");
 		assert.ok(
@@ -889,7 +888,7 @@ describe("ensureSubagent lifecycle", () => {
 		}
 	});
 
-	test("readRegistry ignores unknown extra fields", () => {
+	test("readRegistry rejects unknown extra fields", () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "registry-test-"));
 		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 		const file = path.join(dir, "x.json");
@@ -902,10 +901,10 @@ describe("ensureSubagent lifecycle", () => {
 				context: "c",
 				label: "l",
 				token: "tok",
-				defHash: "legacy",
+				mystery: "x",
 			}),
 		);
-		assert.equal(readRegistry(file).port, 9921);
+		assert.deepEqual(readRegistry(file), {});
 	});
 
 	test("validation: depth cap, invalid name/context are permanent", async () => {

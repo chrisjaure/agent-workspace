@@ -175,7 +175,7 @@ after(async () => {
 
 function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: unknown) {
 	const root = mkdtempSync(path.join(tmpdir(), "agent-launcher-test-"));
-	mkdirSync(path.join(root, "agents"), { recursive: true });
+	mkdirSync(path.join(root, "agents", "tester"), { recursive: true });
 	mkdirSync(path.join(root, "pi", "extensions", "subagents"), {
 		recursive: true,
 	});
@@ -184,7 +184,10 @@ function makeWorkspace(definitionText = VALID_DEF, mcpConfig?: unknown) {
 		"// dummy receiver\n",
 	);
 	writeFileSync(path.join(root, "pi", "auth.json"), "{}\n");
-	writeFileSync(path.join(root, "agents", "tester.md"), definitionText);
+	writeFileSync(
+		path.join(root, "agents", "tester", "AGENT.md"),
+		definitionText,
+	);
 	if (mcpConfig !== undefined) {
 		writeFileSync(path.join(root, "pi", "mcp.json"), JSON.stringify(mcpConfig));
 	}
@@ -373,7 +376,7 @@ describe("compileDefinition validation", () => {
 	test("name mismatch is permanent", () => {
 		throwsPermanent(
 			() => compile(VALID_DEF.replace("name: tester", "name: other")),
-			/does not match filename/,
+			/does not match folder/,
 		);
 	});
 
@@ -388,7 +391,6 @@ describe("compileDefinition validation", () => {
 		const compiled = compile(
 			VALID_DEF.replace("model:", "mode: ephemeral\nmodel:"),
 		);
-		assert.ok(compiled.hash);
 	});
 
 	test("invalid thinking is permanent", () => {
@@ -445,7 +447,6 @@ describe("compileDefinition validation", () => {
 			!compiled.argv.includes("-e"),
 			"receiver loads via extension auto-discovery, not an explicit -e flag (which double-loaded it)",
 		);
-		assert.equal(compiled.hash.length, 32);
 	});
 
 	test("explicit allowlists compile as declared; no allowlist keeps Pi defaults", () => {
@@ -487,11 +488,54 @@ describe("compileDefinition validation", () => {
 		assert.ok(!compiled.argv.includes("--skill"));
 	});
 
+	test("private skills load additively, sorted, alongside discovery", () => {
+		const ws = makeWorkspace();
+		for (const skill of ["beta", "alpha"]) {
+			const dir = path.join(ws.root, "agents", "tester", "skills", skill);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(path.join(dir, "SKILL.md"), `# ${skill}\n`);
+		}
+		writeFileSync(
+			path.join(ws.root, "agents", "tester", "skills", "stray.txt"),
+			"not a skill\n",
+		);
+		const compiled = compile(VALID_DEF, ws.root);
+		const expected = ["alpha", "beta"].map((skill) =>
+			path.join(ws.root, "agents", "tester", "skills", skill),
+		);
+		assert.deepEqual(compiled.skillPaths, expected);
+		assert.ok(!compiled.argv.includes("--no-skills"));
+		assert.deepEqual(
+			compiled.argv.filter((token) =>
+				token.includes(path.join("skills", "alpha")),
+			),
+			[expected[0]],
+		);
+	});
+
+	test("private skills still load when skills: disables discovery", () => {
+		const ws = makeWorkspace();
+		const dir = path.join(ws.root, "agents", "tester", "skills", "alpha");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(path.join(dir, "SKILL.md"), "# alpha\n");
+		const compiled = compile(
+			VALID_DEF.replace("tools:", "skills: []\ntools:"),
+			ws.root,
+		);
+		assert.ok(compiled.argv.includes("--no-skills"));
+		assert.deepEqual(compiled.skillPaths, [dir]);
+		const skillIdx = compiled.argv.indexOf("--skill");
+		assert.equal(compiled.argv[skillIdx + 1], dir);
+	});
+
 	test("mcp empty disables servers; selected server augments tools; unknown server is permanent", () => {
 		const ws = makeWorkspace(VALID_DEF.replace("tools:", "mcp: []\ntools:"));
 		const noMcp = compileDefinition({
 			agentName: "tester",
-			text: readFileSync(path.join(ws.root, "agents", "tester.md"), "utf8"),
+			text: readFileSync(
+				path.join(ws.root, "agents", "tester", "AGENT.md"),
+				"utf8",
+			),
 			workspaceRoot: ws.root,
 			sessionId: "s",
 		});
@@ -504,7 +548,7 @@ describe("compileDefinition validation", () => {
 			},
 		);
 		const text2 = readFileSync(
-			path.join(ws2.root, "agents", "tester.md"),
+			path.join(ws2.root, "agents", "tester", "AGENT.md"),
 			"utf8",
 		);
 		const compiled2 = compileDefinition({
@@ -550,7 +594,7 @@ describe("ensureSubagent lifecycle", () => {
 		const reg = parseJsonObject(readFileSync(regFile, "utf8"));
 		assert.equal(typeof reg.port, "number");
 		assert.equal(reg.paneId, "terminal_1");
-		assert.match(String(reg.defHash), /^[0-9a-f]{32}$/);
+		assert.ok(!("defHash" in reg), "definition hash no longer recorded");
 		assert.equal(reg.name, "tester");
 		assert.equal(reg.context, "ctx-spawn");
 		assert.ok(
@@ -594,7 +638,7 @@ describe("ensureSubagent lifecycle", () => {
 		assert.equal(ws.surface.panes.size, 1);
 	});
 
-	test("definition change closes the old pane and respawns on the same port", async () => {
+	test("definition change reuses the live pane (applies at next fresh launch)", async () => {
 		const ws = makeWorkspace();
 		const opts = {
 			workspaceRoot: ws.root,
@@ -603,51 +647,15 @@ describe("ensureSubagent lifecycle", () => {
 		};
 		const first = await ensureSubagent("tester", "ctx-defchange", opts);
 		writeFileSync(
-			path.join(ws.root, "agents", "tester.md"),
+			path.join(ws.root, "agents", "tester", "AGENT.md"),
 			VALID_DEF.replace("model: test/model", "model: other/model"),
 		);
 		const second = await ensureSubagent("tester", "ctx-defchange", opts);
-		assert.equal(second.reused, false);
+		assert.equal(second.reused, true);
 		assert.equal(second.endpoint, first.endpoint);
-		assert.notEqual(second.pane, first.pane);
-		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
+		assert.equal(second.pane, first.pane);
+		assert.deepEqual(ws.surface.closed, []);
 		assert.equal(ws.surface.panes.size, 1);
-		assert.ok(
-			ws.surface.panes
-				.get(second.pane!)!
-				.argv.join(" ")
-				.includes("other/model"),
-		);
-	});
-
-	test("definition change with a stale lock respawns instead of reusing the old pane", async () => {
-		const ws = makeWorkspace();
-		const opts = {
-			workspaceRoot: ws.root,
-			surface: ws.surface,
-			stateDir: ws.stateDir,
-		};
-		const first = await ensureSubagent("tester", "ctx-deflock", opts);
-		writeFileSync(
-			path.join(ws.root, "agents", "tester.md"),
-			VALID_DEF.replace("model: test/model", "model: other/model"),
-		);
-		const lockDir = path.join(ws.stateDir, "tester--ctx-deflock.lock.d");
-		mkdirSync(lockDir, { recursive: true });
-		const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
-		writeFileSync(path.join(lockDir, "owner"), `${deadPid} stale-token\n`);
-		const past = new Date(Date.now() - 300_000);
-		utimesSync(lockDir, past, past);
-		const second = await ensureSubagent("tester", "ctx-deflock", opts);
-		assert.equal(second.reused, false);
-		assert.ok(ws.surface.closed.includes(first.pane!), "old pane closed");
-		assert.equal(ws.surface.panes.size, 1);
-		assert.ok(
-			ws.surface.panes
-				.get(second.pane!)!
-				.argv.join(" ")
-				.includes("other/model"),
-		);
 	});
 
 	test("workspace pi/ with auth.json becomes the pane agent dir and is recorded", async () => {
@@ -837,7 +845,6 @@ describe("ensureSubagent lifecycle", () => {
 				context: "ctx-corrupt",
 				label: "x",
 				token: "t",
-				defHash: "0".repeat(32),
 			}),
 		);
 		const info = await ensureSubagent("tester", "ctx-corrupt", {
@@ -864,10 +871,12 @@ describe("ensureSubagent lifecycle", () => {
 			context: "c",
 			label: "l",
 			token: "tok",
-			defHash: "d".repeat(32),
 		};
 		writeRegistry(file, valid);
 		assert.deepEqual(readRegistry(file), valid);
+		// Registries written before defHash was removed remain readable.
+		writeFileSync(file, JSON.stringify({ ...valid, defHash: "legacy" }));
+		assert.equal(readRegistry(file).port, valid.port);
 		for (const bad of [
 			"not json",
 			JSON.stringify({ ...valid, port: -1 }),
@@ -1090,7 +1099,6 @@ describe("extracted launcher helpers", () => {
 	test("loadLaunchTarget compiles and gates on workspace auth.json", () => {
 		const ws = makeWorkspace();
 		const target = loadLaunchTarget("tester", "ctx-load", ws.root);
-		assert.equal(target.defHash, target.compiled.hash);
 		assert.equal(target.effectiveAgentDir, path.join(ws.root, "pi"));
 		throwsPermanent(
 			() => loadLaunchTarget("missing-agent", "ctx-load", ws.root),
@@ -1115,7 +1123,6 @@ describe("extracted launcher helpers", () => {
 				context: "alloc",
 				label: "tester-alloc",
 				token: "old-token",
-				defHash: "deadbeef",
 			});
 			const alloc = await allocatePort({
 				stateDir: ws.stateDir,
@@ -1126,7 +1133,6 @@ describe("extracted launcher helpers", () => {
 					name: "tester",
 					context: "alloc",
 					label: "tester-alloc",
-					defHash: "deadbeef",
 					agentDir: "",
 				},
 			});
@@ -1156,7 +1162,6 @@ describe("extracted launcher helpers", () => {
 						name: "tester",
 						context: "alloc-none",
 						label: "tester-alloc-none",
-						defHash: "deadbeef",
 						agentDir: "",
 					},
 				}),
@@ -1242,7 +1247,6 @@ describe("extracted launcher helpers", () => {
 				context: "ctx-paneless",
 				label: "tester-ctx-paneless",
 				token: "tok",
-				defHash: target.defHash,
 				agentDir: target.effectiveAgentDir,
 				instanceId: "inst-paneless",
 			});

@@ -4,8 +4,8 @@
 //
 // Contracts:
 // - Registry: one `<name>--<context>.json` file per instance under the
-//   workspace state dir (keys port/paneId/name/context/label/token/
-//   defHash, mode 0600). The receiver touches the registry mtime as
+//   workspace state dir (keys port/paneId/name/context/label/token,
+//   mode 0600). The receiver touches the registry mtime as
 //   its last-seen heartbeat, the lazy reaper reads that mtime, and
 //   `bench agents` parses the same files. The format is an interface,
 //   not a private detail.
@@ -18,7 +18,7 @@
 //   allocation lock BEFORE spawning, persist the pane id before the
 //   readiness wait (an abort mid-wait leaves a reusable pane), and
 //   verify reuse by local-wire /health identity + live pane
-//   (+ definition hash under the lock).
+//   (+ effective agent dir under the lock).
 // - Pane env: launcher-owned AGENT_* assignments plus scrubbed
 //   caller markers (PI_SUBAGENT_* and friends never leak into a
 //   depth-1 pane). The surface is injectable; the default shells out
@@ -630,7 +630,6 @@ export async function allocatePort(args: {
 			context: args.reservation.context,
 			label: args.reservation.label,
 			token,
-			defHash: args.reservation.defHash,
 			agentDir: args.reservation.agentDir,
 			instanceId,
 		});
@@ -732,7 +731,6 @@ export async function waitUntilReady(args: {
 export interface LaunchTarget {
 	workspaceRoot: string;
 	compiled: ReturnType<typeof compileDefinition>;
-	defHash: string;
 	effectiveAgentDir: string;
 }
 
@@ -752,11 +750,13 @@ export function loadLaunchTarget(
 			"launch: cannot resolve workspace root (no agents/ directory found from AGENT_WORKSPACE_DIR or cwd)",
 		);
 	}
-	const definitionPath = path.join(workspaceRoot, "agents", `${name}.md`);
+	const definitionPath = path.join(workspaceRoot, "agents", name, "AGENT.md");
 	if (!existsSync(definitionPath)) {
-		throw permanentError(`launch: no agent definition at agents/${name}.md`);
+		throw permanentError(
+			`launch: no agent definition at agents/${name}/AGENT.md`,
+		);
 	}
-	// Read once: parse, hash, and compile all see the same bytes.
+	// Read once: parse and compile see the same bytes.
 	const definitionText = readFileSync(definitionPath, "utf8");
 	const sessionId = `agent-${name}-${contextId}`;
 	const compiled = compileDefinition({
@@ -783,7 +783,7 @@ export function loadLaunchTarget(
 			`launch: ${workspacePiDir} has no auth.json; subagent panes use the workspace agent dir and need credentials there (run pi /login with PI_CODING_AGENT_DIR=${workspacePiDir}, or link/copy auth.json into it)`,
 		);
 	}
-	return { workspaceRoot, compiled, defHash: compiled.hash, effectiveAgentDir };
+	return { workspaceRoot, compiled, effectiveAgentDir };
 }
 
 /**
@@ -831,8 +831,11 @@ export async function ensureSubagent(
 		);
 	}
 
-	const { workspaceRoot, compiled, defHash, effectiveAgentDir } =
-		loadLaunchTarget(name, contextId, options.workspaceRoot);
+	const { workspaceRoot, compiled, effectiveAgentDir } = loadLaunchTarget(
+		name,
+		contextId,
+		options.workspaceRoot,
+	);
 
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
@@ -859,26 +862,24 @@ export async function ensureSubagent(
 		token: reg.token ?? "",
 	});
 
-	// A registry is stale when the definition changed or the pane was
-	// launched under a different effective agent dir (including
-	// registries written without agentDir): reuse would keep serving
-	// under the old environment.
+	// A registry is stale when the pane was launched under a different
+	// effective agent dir (including registries written without
+	// agentDir): reuse would keep serving under the old environment.
+	// Definition content changes do not stale a registry; they apply
+	// at the next fresh pane launch.
 	const registryStale = (reg: Partial<Registry>) =>
-		reg.defHash !== defHash || (reg.agentDir ?? "") !== effectiveAgentDir;
+		(reg.agentDir ?? "") !== effectiveAgentDir;
 
 	// `known` threads an already-taken health+pane classification into
 	// the under-lock reuse check so a transient second-probe failure
 	// cannot strand a live pane the gate just classified as matching.
-	const tryReuse = async (
-		checkHash: boolean,
-		known?: { health: HealthState; paneExists: boolean },
-	): Promise<LaunchInfo | undefined> => {
+	const tryReuse = async (known?: {
+		health: HealthState;
+		paneExists: boolean;
+	}): Promise<LaunchInfo | undefined> => {
 		const reg = readRegistry(registryFile);
 		const port = reg.port;
 		if (!port) {
-			return undefined;
-		}
-		if (checkHash && reg.defHash !== defHash) {
 			return undefined;
 		}
 		if ((reg.agentDir ?? "") !== effectiveAgentDir) {
@@ -917,20 +918,20 @@ export async function ensureSubagent(
 		rmSync(registryFile, { force: true });
 	};
 
-	// Definition change, pre-lock: a registry written for different
-	// definition content must not be reused, even when a foreign lock
-	// dir exists (a stale lock over a live old-definition pane would
-	// otherwise serve the old instance indefinitely). With no lock we
-	// close and respawn right away; with a lock held, reuse is refused
-	// here and the lock loop below serializes the respawn (closing the
-	// pane under the lock).
+	// Environment change, pre-lock: a registry written under a
+	// different effective agent dir must not be reused, even when a
+	// foreign lock dir exists (a stale lock over a live pane in the
+	// wrong environment would otherwise serve indefinitely). With no
+	// lock we close and respawn right away; with a lock held, reuse is
+	// refused here and the lock loop below serializes the respawn
+	// (closing the pane under the lock).
 	if (!existsSync(lockDir) && existsSync(registryFile)) {
 		if (registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
 		}
 	}
 
-	const preLockReuse = await tryReuse(true);
+	const preLockReuse = await tryReuse();
 	if (preLockReuse) {
 		return preLockReuse;
 	}
@@ -956,7 +957,7 @@ export async function ensureSubagent(
 			if (tryStaleTakeover(lockDir, STALE_LOCK_MS)) {
 				continue;
 			}
-			const raced = await tryReuse(true);
+			const raced = await tryReuse();
 			if (raced) {
 				return raced;
 			}
@@ -974,7 +975,7 @@ export async function ensureSubagent(
 	}
 
 	try {
-		// Definition-change and reuse re-checks under the lock.
+		// Environment-change and reuse re-checks under the lock.
 		if (existsSync(registryFile) && registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
 		}
@@ -985,7 +986,7 @@ export async function ensureSubagent(
 			surface,
 			closeRegisteredPane,
 		});
-		const underLockReuse = await tryReuse(true, gateKnown);
+		const underLockReuse = await tryReuse(gateKnown);
 		if (underLockReuse) {
 			return underLockReuse;
 		}
@@ -1012,7 +1013,6 @@ export async function ensureSubagent(
 				name,
 				context: contextId,
 				label: paneLabel,
-				defHash,
 				agentDir: effectiveAgentDir,
 			},
 		});
@@ -1052,7 +1052,6 @@ export async function ensureSubagent(
 			context: contextId,
 			label: paneLabel,
 			token: agentToken,
-			defHash,
 			agentDir: effectiveAgentDir,
 			instanceId: agentInstanceId,
 		});
@@ -1083,7 +1082,6 @@ export async function ensureSubagent(
 			context: contextId,
 			label: paneLabel,
 			token: agentToken,
-			defHash,
 			agentDir: effectiveAgentDir,
 			instanceId: agentInstanceId,
 		});

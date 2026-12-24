@@ -46,7 +46,6 @@ export interface Registry {
 	context: string;
 	label: string;
 	token: string;
-	defHash: string;
 	/** Launcher-minted receiver identity checked against /health on reuse. */
 	instanceId?: string;
 	/** Effective pane agent dir at launch ("" when inherited). Absent in registries written without agentDir, which reuse must treat as stale. */
@@ -94,9 +93,6 @@ function isValidRegistry(value: unknown): value is Registry {
 		"token" in value &&
 		typeof value.token === "string" &&
 		value.token.length > 0 &&
-		"defHash" in value &&
-		typeof value.defHash === "string" &&
-		value.defHash.length > 0 &&
 		(!("agentDir" in value) ||
 			value.agentDir === undefined ||
 			typeof value.agentDir === "string") &&

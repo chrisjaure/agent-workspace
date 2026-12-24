@@ -10,7 +10,7 @@
 // AGENT_DEPTH=1) the extension registers
 // nothing: subagents never peer sideways or down.
 // Security posture: loopback only; discovery files are 0600 in a 0700
-// tmpdir subdir and carry that session's bearer token, so the trust
+// state-dir subdir and carry that session's bearer token, so the trust
 // boundary is the local uid. The agent card is unauthenticated and
 // reveals only the label (default labels embed the cwd basename).
 // SessionId binding keys ledgers and resolves labels from live
@@ -23,7 +23,6 @@
 // SendMessage in the same contextId.
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
-import type { Server } from "node:http";
 import path from "node:path";
 import { Type } from "typebox";
 import type {
@@ -34,14 +33,13 @@ import type { InboxSetting, PeerEntry } from "./discovery.ts";
 import { DISCOVERY_DIR, listPeers, writeDiscoveryFile } from "./discovery.ts";
 import type { PeerChatMeta } from "./peer-client.ts";
 import { pairContextId, sendToPeer } from "./peer-client.ts";
-import type { PeerState } from "./peer-app.ts";
+import type { PeerListening, PeerState } from "./peer-app.ts";
 import {
 	MAX_TEXT_CHARS,
 	clearPeer,
 	contextFor,
-	createPeerApp,
 	createPeerState,
-	findFreePort,
+	listenPeerApp,
 	sendWithGrants,
 } from "./peer-app.ts";
 
@@ -66,6 +64,9 @@ function textReply(text: string): TextReply {
 }
 
 // One peer needs no list to pick from; several get a select dialog.
+// The dialog returns the chosen string, so duplicate labels are
+// disambiguated with cwd:port in the option text and the pick maps
+// back by index, never by label lookup.
 async function pickPeer(
 	ctx: ExtensionContext,
 	title: string,
@@ -74,11 +75,25 @@ async function pickPeer(
 	if (peers.length <= 1) {
 		return peers[0];
 	}
-	const chosen = await ctx.ui.select(
-		title,
-		peers.map((p) => p.label),
+	const labels = peers.map((p) => p.label);
+	const options = peers.map((p) =>
+		labels.filter((l) => l === p.label).length > 1
+			? `${p.label} (${p.cwd}:${p.port})`
+			: p.label,
 	);
-	return chosen ? peers.find((p) => p.label === chosen) : undefined;
+	const chosen = await ctx.ui.select(title, options);
+	const index = chosen === undefined ? -1 : options.indexOf(chosen);
+	return index >= 0 ? peers[index] : undefined;
+}
+
+// Label fallback when the session has no /name: cwd basename plus ID
+// tail. Session IDs are time-ordered, so take the tail, not the
+// prefix (prefixes collide).
+function fallbackLabel(ctx: ExtensionContext): string {
+	return `${path.basename(ctx.cwd)}-${ctx.sessionManager
+		.getSessionId()
+		.replaceAll("-", "")
+		.slice(-LABEL_TAIL_CHARS)}`;
 }
 
 export default function (pi: ExtensionAPI): void {
@@ -97,7 +112,7 @@ export default function (pi: ExtensionAPI): void {
 		type: "string",
 	});
 	const state: PeerState = createPeerState();
-	let server: Server | null = null;
+	let listening: PeerListening | null = null;
 	let discoveryPath: string | null = null;
 	// In-session opt-in from /peer-inbox or /invite; beats the startup
 	// default when session_start re-fires (reload) on this instance.
@@ -120,9 +135,6 @@ export default function (pi: ExtensionAPI): void {
 			// Hosts without tool-registry access simply never activate it.
 		}
 	};
-
-	const findPeer = (label: string): PeerEntry | undefined =>
-		listPeers(state.me?.sessionId ?? "").find((p) => p.label === label);
 
 	const deliverInbound = (
 		text: string,
@@ -167,40 +179,26 @@ export default function (pi: ExtensionAPI): void {
 		}
 	});
 
+	const labelFor = (ctx: ExtensionContext): string =>
+		pi.getSessionName()?.trim() || fallbackLabel(ctx);
+
 	const startListening = async (ctx: ExtensionContext): Promise<boolean> => {
-		if (server) {
+		if (listening) {
 			return true;
 		} // already listening
 		const sessionId = ctx.sessionManager.getSessionId();
-		const label =
-			process.env.PEER_MVP_NAME?.trim() ||
-			// Tail, not prefix: session IDs are time-ordered, prefixes collide.
-			`${path.basename(ctx.cwd)}-${sessionId.replaceAll("-", "").slice(-LABEL_TAIL_CHARS)}`;
+		const label = labelFor(ctx);
 		const token = randomBytes(TOKEN_BYTES).toString("hex");
-		let port: number;
 		try {
-			port = await findFreePort();
+			listening = await listenPeerApp(label, token, state, {
+				onDeliver: deliverInbound,
+				onDrop: (message) => uiRef?.notify(message, "warning"),
+			});
 		} catch (error) {
 			ctx.ui.notify(`peer-chat: ${errorMessage(error)}`, "error");
 			return false;
 		}
-
-		const app = createPeerApp(label, port, token, state, {
-			onDeliver: deliverInbound,
-			onDrop: (message) => uiRef?.notify(message, "warning"),
-		});
-		try {
-			server = await new Promise<Server>((resolve, reject) => {
-				const srv = app.listen(port, "127.0.0.1", () => resolve(srv));
-				srv.once("error", reject);
-			});
-		} catch (error) {
-			ctx.ui.notify(
-				`peer-chat: failed to listen on 127.0.0.1:${port}: ${errorMessage(error)}`,
-				"error",
-			);
-			return false;
-		}
+		const { port } = listening;
 
 		state.me = {
 			label,
@@ -213,7 +211,22 @@ export default function (pi: ExtensionAPI): void {
 			inbox: state.inboxMode,
 		};
 		discoveryPath = path.join(DISCOVERY_DIR, `${sessionId}.json`);
-		writeDiscoveryFile(discoveryPath, state.me);
+		try {
+			writeDiscoveryFile(discoveryPath, state.me);
+		} catch (error) {
+			// Listening with no discovery record is a half-started state
+			// (invisible, uninvitable): tear the listener back down.
+			const started = listening;
+			listening = null;
+			state.me = null;
+			discoveryPath = null;
+			started.server.close();
+			ctx.ui.notify(
+				`peer-chat: failed to write discovery record: ${errorMessage(error)}`,
+				"error",
+			);
+			return false;
+		}
 		ctx.ui.notify(
 			`peer-chat: listening as "${label}" on 127.0.0.1:${port}`,
 			"info",
@@ -221,14 +234,30 @@ export default function (pi: ExtensionAPI): void {
 		return true;
 	};
 
+	// /name edits rewrite the live discovery record and the card, or
+	// peers keep addressing the session by its old label.
+	pi.on("session_info_changed", async (event, ctx) => {
+		if (!state.me || !discoveryPath) {
+			return;
+		}
+		const label = event.name?.trim() || fallbackLabel(ctx);
+		if (label === state.me.label) {
+			return;
+		}
+		const next = { ...state.me, label };
+		writeDiscoveryFile(discoveryPath, next);
+		state.me = next;
+		listening?.rename(label);
+	});
+
 	const stopListening = async (): Promise<void> => {
 		if (discoveryPath) {
 			rmSync(discoveryPath, { force: true });
 		}
 		discoveryPath = null;
 		state.me = null;
-		const current = server;
-		server = null;
+		const current = listening?.server ?? null;
+		listening = null;
 		if (current) {
 			await new Promise<void>((resolve) => {
 				current.close(() => resolve());
@@ -243,8 +272,7 @@ export default function (pi: ExtensionAPI): void {
 	// project settings for untrusted projects, so no trust check here).
 	// The /peer-inbox and /invite commands override it for the session
 	// and never write back. Unset everywhere means off (inert).
-	const resolveInboxSetting = (ctx: ExtensionContext): InboxSetting => {
-		void ctx;
+	const resolveInboxSetting = (): InboxSetting => {
 		const flag = pi.getFlag("peer-inbox");
 		if (flag === "off" || flag === "replies" || flag === "open") {
 			return flag;
@@ -281,15 +309,15 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.on("session_start", async (_event, ctx) => {
 		uiRef = ctx.ui;
-		const setting = sessionOverride ?? resolveInboxSetting(ctx);
+		const setting = sessionOverride ?? resolveInboxSetting();
 		if (setting === "off") {
-			if (server) {
+			if (listening) {
 				await stopListening();
 			}
 			return;
 		}
 		state.inboxMode = setting;
-		if (server) {
+		if (listening) {
 			// Re-fire while listening: keep the discovery record in
 			// sync with the mode the executor enforces.
 			if (state.me && state.me.inbox !== state.inboxMode) {
@@ -343,13 +371,21 @@ export default function (pi: ExtensionAPI): void {
 					`text is too long (${text.length} chars, max ${MAX_TEXT_CHARS}); shorten it.`,
 				);
 			}
-			const peers = listPeers(state.me?.sessionId ?? "");
-			const peer = peers.find((p) => p.label === params?.peer);
+			// Off-mode sessions never scan the roster (scanning prunes
+			// other sessions' stale entries as a side effect).
 			if (!state.me) {
 				return textReply(
-					"This session is not listening yet (peer-chat startup pending).",
+					"This session is not listening (peer-chat off). A human enables it with /peer-inbox or /invite.",
 				);
 			}
+			const peers = listPeers(state.me.sessionId);
+			const matches = peers.filter((p) => p.label === params?.peer);
+			if (matches.length > 1) {
+				return textReply(
+					`peer_send to "${params?.peer}" refused (ambiguous): ${matches.length} live peer sessions share that label. Ask your human to disambiguate (for example /name one pane, or /kick the spare), then retry.`,
+				);
+			}
+			const peer = matches[0];
 			if (!peer) {
 				const labels = peers.map((p) => p.label).join(", ") || "(none)";
 				return textReply(
@@ -386,7 +422,6 @@ export default function (pi: ExtensionAPI): void {
 	pi.registerCommand("peers", {
 		description: "List live peer-chat sessions on this machine",
 		handler: async (_args, ctx) => {
-			const peers = listPeers(state.me?.sessionId ?? "");
 			if (!state.me) {
 				ctx.ui.notify(
 					"peer-chat: not listening; /peer-inbox replies|open or /invite enables it.",
@@ -394,6 +429,7 @@ export default function (pi: ExtensionAPI): void {
 				);
 				return;
 			}
+			const peers = listPeers(state.me.sessionId);
 			const lines = peers.length
 				? peers
 						.map((p) => {
@@ -430,7 +466,7 @@ export default function (pi: ExtensionAPI): void {
 			if (arg === "open" || arg === "replies") {
 				const previousMode = state.inboxMode;
 				state.inboxMode = arg;
-				if (!server) {
+				if (!listening) {
 					if (!(await startListening(ctx))) {
 						state.inboxMode = previousMode;
 						return;
@@ -457,7 +493,7 @@ export default function (pi: ExtensionAPI): void {
 				);
 				return;
 			}
-			if (!server) {
+			if (!listening) {
 				ctx.ui.notify(
 					"peer-chat: not listening (startup default off). /peer-inbox replies|open enables listening; /invite does too.",
 					"info",
@@ -476,10 +512,24 @@ export default function (pi: ExtensionAPI): void {
 			"Boot a peer out of this chat: /kick (picker) or /kick <label>. Cuts both directions until a human re-invites them.",
 		handler: async (args, ctx) => {
 			const label = args.trim();
-			const peers = listPeers(state.me?.sessionId ?? "");
+			if (!state.me) {
+				ctx.ui.notify(
+					"peer-chat: not listening; /peer-inbox replies|open or /invite enables it (see /peers).",
+					"warning",
+				);
+				return;
+			}
+			const peers = listPeers(state.me.sessionId);
 			let peer = label ? peers.find((p) => p.label === label) : undefined;
+			if (label && peers.filter((p) => p.label === label).length > 1) {
+				ctx.ui.notify(
+					`peer-chat: "${label}" matches several live peers; run /kick with no args and pick from the list.`,
+					"warning",
+				);
+				return;
+			}
 			if (!label) {
-				if (!state.me || !ctx.hasUI) {
+				if (!ctx.hasUI) {
 					ctx.ui.notify(
 						"peer-chat: usage /kick <label> (see /peers)",
 						"warning",
@@ -559,7 +609,7 @@ export default function (pi: ExtensionAPI): void {
 		description:
 			"Invite a peer session into chat: /invite (picker) or /invite <label> [message...]",
 		handler: async (args, ctx) => {
-			if (!server && !(await startListening(ctx))) {
+			if (!listening && !(await startListening(ctx))) {
 				return;
 			}
 			if (!state.me) {
@@ -611,12 +661,23 @@ export default function (pi: ExtensionAPI): void {
 			const splitAt = trimmed.indexOf(" ");
 			const label = splitAt === -1 ? trimmed : trimmed.slice(0, splitAt);
 			const message = splitAt === -1 ? "" : trimmed.slice(splitAt + 1).trim();
-			const peer = findPeer(label);
+			// Labels may contain spaces (/name is verbatim) or collide.
+			// A typed first token that is a label prefix, or that matches
+			// several peers, cannot be resolved honestly: refuse and
+			// send the human to the picker instead of guessing.
+			const rosterNow = listPeers(state.me.sessionId);
+			const exact = rosterNow.filter((p) => p.label === label);
+			const spaced = rosterNow.filter((p) => p.label.startsWith(`${label} `));
+			if (exact.length > 1 || spaced.length > 0) {
+				ctx.ui.notify(
+					`peer-chat: "${label}" is ambiguous (labels can contain spaces or collide); run /invite with no args and pick from the list.`,
+					"warning",
+				);
+				return;
+			}
+			const peer = exact.length === 1 ? exact[0] : undefined;
 			if (!peer) {
-				const labels =
-					listPeers(state.me.sessionId)
-						.map((p) => p.label)
-						.join(", ") || "(none)";
+				const labels = rosterNow.map((p) => p.label).join(", ") || "(none)";
 				ctx.ui.notify(
 					`peer-chat: no live peer "${label}". Live peers: ${labels}`,
 					"error",

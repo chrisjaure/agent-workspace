@@ -9,19 +9,28 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 
 /**
- * Discovery dir shared by all local sessions (exported for tests).
- * PI_PEER_DISCOVERY_DIR overrides it so the test suite can run fake
- * sessions against a private roster, invisible to real panes.
+ * Discovery dir shared by all local sessions (exported for tests):
+ * <XDG_STATE_HOME|~/.local/state>/agent-workspace/peers, the same
+ * state-base resolution as subagents/registry.ts (machine-wide, not
+ * per-workspace), deliberately duplicated locally: extensions do not
+ * import each other (M5 amended by the maintainer on this point).
+ * PI_PEER_DISCOVERY_DIR overrides it so the test suite
+ * can run fake sessions against a private roster, invisible to panes.
  */
 const DISCOVERY_DIR_MODE = 0o700;
 const HIGHEST_PORT = 65_535;
 
 export const DISCOVERY_DIR =
-	process.env.PI_PEER_DISCOVERY_DIR ?? path.join(tmpdir(), "pi-peer-mvp");
+	process.env.PI_PEER_DISCOVERY_DIR ??
+	path.join(
+		process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
+		"agent-workspace",
+		"peers",
+	);
 
 export type InboxMode = "open" | "replies";
 /** Startup inbox setting: a mode, or off (do not listen). */
@@ -35,7 +44,7 @@ export interface PeerEntry {
 	token: string;
 	cwd: string;
 	startedAt: number;
-	/** Who may start a conversation with this session. Legacy files: replies. */
+	/** Who may start a conversation with this session. Undefined reads as replies. */
 	inbox?: InboxMode;
 }
 

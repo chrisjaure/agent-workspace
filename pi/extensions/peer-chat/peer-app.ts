@@ -3,7 +3,7 @@
 // per extension instance (no module globals), so concurrent sessions
 // in one process stay independent.
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { createServer as createNetServer } from "node:net";
+import type { Server } from "node:http";
 import express from "express";
 import type { Express, NextFunction, Request, Response } from "express";
 import { Role } from "@a2a-js/sdk";
@@ -26,8 +26,10 @@ import { pairContextId, parsePeerChatMeta, sendToPeer } from "./peer-client.ts";
 
 // PI_PEER_PORT_BASE overrides the bind range start (tests use a range
 // disjoint from the subagent launcher's, which also probes from 9921;
-// parallel test files otherwise race for the same ports).
-const FALLBACK_PORT_BASE = 9921;
+// parallel test files otherwise race for the same ports). The default
+// range is disjoint from the launcher's 9921..9999: a peer listener
+// squatting on a launcher port would look like a foreign pane there.
+const FALLBACK_PORT_BASE = 10_021;
 const HIGHEST_PORT = 65_535;
 const HTTP_STATUS_UNAUTHORIZED = 401;
 const PORT_BASE = ((): number => {
@@ -107,34 +109,6 @@ export function clearPeer(state: PeerState, peerSessionId: string): void {
 	state.startedBefore.delete(peerSessionId);
 	state.knownStarters.delete(peerSessionId);
 	state.roster.delete(peerSessionId);
-}
-
-export function findFreePort(): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const tryPort = (port: number): void => {
-			if (port >= PORT_BASE + PORT_SPAN) {
-				reject(
-					new Error(
-						`no free port in ${PORT_BASE}..${PORT_BASE + PORT_SPAN - 1}`,
-					),
-				);
-				return;
-			}
-			const probe = createNetServer();
-			probe.once("error", (err: NodeJS.ErrnoException) => {
-				if (err.code === "EADDRINUSE") {
-					tryPort(port + 1);
-				} else {
-					reject(err);
-				}
-			});
-			// Probe-and-reuse has a small race window; fine for this experiment.
-			probe.listen(port, "127.0.0.1", () => {
-				probe.close(() => resolve(port));
-			});
-		};
-		tryPort(PORT_BASE);
-	});
 }
 
 function bearerAuth(token: string) {
@@ -228,13 +202,12 @@ export interface PeerServerHooks {
 	onDrop: (message: string) => void;
 }
 
-export function createPeerApp(
+function createPeerApp(
 	label: string,
-	port: number,
 	token: string,
 	state: PeerState,
 	hooks: PeerServerHooks,
-): Express {
+): { app: Express; card: AgentCard } {
 	const selfLabel = (): string => state.me?.label ?? label;
 	const executor: AgentExecutor = {
 		async execute(requestContext, eventBus) {
@@ -356,11 +329,12 @@ export function createPeerApp(
 
 	const card: AgentCard = {
 		name: label,
-		description:
-			"Experiment: an attended pi session reachable for peer chat over A2A",
+		description: "An attended pi session reachable for peer chat over A2A",
 		supportedInterfaces: [
 			{
-				url: `http://127.0.0.1:${port}/`,
+				// Placeholder: listenPeerApp stamps the bound port before
+				// the server can answer, so the card never misadvertises.
+				url: "http://127.0.0.1:0/",
 				protocolBinding: "JSONRPC",
 				protocolVersion: "1.0",
 				tenant: "",
@@ -390,7 +364,7 @@ export function createPeerApp(
 	});
 	const app = express();
 	// Card stays open on loopback; RPC requires this session's token.
-	// Callers read it from the same-uid discovery files (experiment only).
+	// Callers read it from the same-uid discovery files.
 	app.use("/.well-known/agent-card.json", cardHandler);
 	app.use(bearerAuth(token));
 	app.use(express.json({ limit: 1_048_576 }));
@@ -400,5 +374,74 @@ export function createPeerApp(
 			userBuilder: UserBuilder.noAuthentication,
 		}),
 	);
-	return app;
+	return { app, card };
+}
+
+export interface PeerListening {
+	server: Server;
+	port: number;
+	/** Reflect a /name change in the advertised AgentCard. */
+	rename: (label: string) => void;
+}
+
+function listenOnce(app: Express, port: number): Promise<Server> {
+	return new Promise<Server>((resolve, reject) => {
+		// Not app.listen's callback: express fires it even when the bind
+		// then fails EADDRINUSE, which would resolve onto an occupied port.
+		// Detach the opposite listener on settle: a leftover once-error
+		// would swallow the first post-listen error and leave the next
+		// one with no listener (process crash).
+		const srv = app.listen(port, "127.0.0.1");
+		const onError = (err: Error): void => {
+			srv.off("listening", onListening);
+			reject(err);
+		};
+		const onListening = (): void => {
+			srv.off("error", onError);
+			resolve(srv);
+		};
+		srv.once("listening", onListening);
+		srv.once("error", onError);
+	});
+}
+
+// Bind-retry: try each port in the range in turn, stamping the card
+// URL with the port that actually bound, so an EADDRINUSE retry never
+// advertises a port this session is not on.
+export async function listenPeerApp(
+	label: string,
+	token: string,
+	state: PeerState,
+	hooks: PeerServerHooks,
+): Promise<PeerListening> {
+	const { app, card } = createPeerApp(label, token, state, hooks);
+	const iface = card.supportedInterfaces[0];
+	let lastError: unknown;
+	for (let port = PORT_BASE; port < PORT_BASE + PORT_SPAN; port++) {
+		if (iface) {
+			iface.url = `http://127.0.0.1:${port}/`;
+		}
+		try {
+			const server = await listenOnce(app, port);
+			return {
+				server,
+				port,
+				rename: (name) => {
+					card.name = name;
+				},
+			};
+		} catch (error) {
+			lastError = error;
+			if (!(
+				error instanceof Error &&
+				"code" in error &&
+				error.code === "EADDRINUSE"
+			)) {
+				throw error;
+			}
+		}
+	}
+	throw new Error(
+		`no free port in ${PORT_BASE}..${PORT_BASE + PORT_SPAN - 1}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+	);
 }

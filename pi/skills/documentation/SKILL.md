@@ -1,6 +1,6 @@
 ---
 name: documentation
-description: "Places each fact in one canonical home and links elsewhere. Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), deciding where a fact belongs, or when a code change alters behavior docs describe. Not for deciding what earns a place in always-loaded context, and not for authoring skill files."
+description: "Decides where each fact belongs in documentation, placing it in one canonical home and linking elsewhere. Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), or when a code change alters what docs describe."
 disable-model-invocation: false
 ---
 

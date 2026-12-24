@@ -1,6 +1,6 @@
-// Peer-chat experiment tests: two fake attended sessions (stub
+// Peer-chat tests: two fake attended sessions (stub
 // ExtensionAPI/context, real loopback HTTP through the same extension
-// code) covering load gating, opt-in config/commands, the grant
+// code) covering load gating, opt-in settings/commands, the grant
 // economy, /kick, sessionId-bound identity, and discovery-file
 // posture. No real pi process, no model. Fake sessions use a private
 // discovery dir (below), so they can never address real panes.
@@ -10,22 +10,22 @@ import assert from "node:assert/strict";
 import {
 	chmodSync,
 	existsSync,
-	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, test } from "node:test";
-import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
-import type { PeerEntry } from "../experiments/peer-chat/extension.ts";
+import type { PeerEntry } from "../pi/extensions/peer-chat/index.ts";
 
 // Private discovery roster and a port range disjoint from the subagent
-// launcher's (also 9921-based), set before importing the extension: fake
+// launcher's (9921..9999), set before importing the extension: fake
 // sessions must never see or address real panes, and parallel test files
 // must not race for the same ports.
 process.env.PI_PEER_PORT_BASE = "39921";
@@ -33,7 +33,7 @@ process.env.PI_PEER_DISCOVERY_DIR = mkdtempSync(
 	path.join(tmpdir(), "peer-chat-discovery-"),
 );
 const { default: factory, DISCOVERY_DIR } =
-	await import("../experiments/peer-chat/extension.ts");
+	await import("../pi/extensions/peer-chat/index.ts");
 
 after(() => {
 	rmSync(DISCOVERY_DIR, { recursive: true, force: true });
@@ -58,6 +58,10 @@ interface SentMessage {
 	triggerTurn: boolean;
 }
 
+interface FakeSettings {
+	peerChat?: { inbox?: string };
+}
+
 class FakeSession {
 	handlers = new Map<string, Array<Handler>>();
 	tools = new Map<string, ToolDef>();
@@ -75,13 +79,15 @@ class FakeSession {
 	flagValues = new Map<string, boolean | string>();
 	activeTools = new Set<string>();
 	cwdDir = process.cwd();
-	trusted = true;
+	settings: FakeSettings = {};
 	readonly sessionId: string;
 	readonly label: string;
+	sessionName: string | undefined;
 
 	constructor(sessionId: string) {
 		this.sessionId = sessionId;
 		this.label = `test-${sessionId.slice(-6)}`;
+		this.sessionName = this.label;
 		// ctx.cwd was snapshotted at field-init time; keep it live so
 		// loadSession can point a session at a temp project dir.
 		const self = this;
@@ -110,6 +116,8 @@ class FakeSession {
 		getFlag: (name: string) => {
 			return this.flagValues.get(name) ?? this.flagDefs.get(name)?.default;
 		},
+		getSettings: () => this.settings,
+		getSessionName: () => this.sessionName,
 		getActiveTools: () => [...this.activeTools],
 		setActiveTools: (names: Array<string>) => {
 			this.activeTools = new Set(names);
@@ -133,7 +141,6 @@ class FakeSession {
 	ctx = {
 		hasUI: true,
 		cwd: this.cwdDir,
-		isProjectTrusted: () => this.trusted,
 		sessionManager: { getSessionId: () => this.sessionId },
 		ui: {
 			notify: (text: string) => {
@@ -148,29 +155,10 @@ class FakeSession {
 		},
 	};
 
-	// The ambient PEER_MVP_NAME (real panes) must never label a fake
-	// session: the extension reads it lazily at first listen, which
-	// fire/command may trigger at any later point.
-	async withLabel<T>(fn: () => Promise<T>): Promise<T> {
-		const saved = process.env.PEER_MVP_NAME;
-		process.env.PEER_MVP_NAME = this.label;
-		try {
-			return await fn();
-		} finally {
-			if (saved === undefined) {
-				delete process.env.PEER_MVP_NAME;
-			} else {
-				process.env.PEER_MVP_NAME = saved;
-			}
-		}
-	}
-
 	async fire(name: string, event: unknown = {}): Promise<void> {
-		await this.withLabel(async () => {
-			for (const cb of this.handlers.get(name) ?? []) {
-				await cb(event, this.ctx);
-			}
-		});
+		for (const cb of this.handlers.get(name) ?? []) {
+			await cb(event, this.ctx);
+		}
 	}
 
 	async send(peer: string, text: string): Promise<string> {
@@ -181,11 +169,9 @@ class FakeSession {
 	}
 
 	async command(name: string, args: string): Promise<void> {
-		await this.withLabel(async () => {
-			const cmd = this.commands.get(name);
-			assert.ok(cmd, `${name} command registered`);
-			await cmd.handler(args, this.ctx);
-		});
+		const cmd = this.commands.get(name);
+		assert.ok(cmd, `${name} command registered`);
+		await cmd.handler(args, this.ctx);
 	}
 
 	entry(): PeerEntry {
@@ -256,7 +242,7 @@ afterEach(async () => {
 async function loadSession(
 	opts: {
 		cwdDir?: string;
-		trusted?: boolean;
+		settings?: FakeSettings;
 		flags?: Map<string, string>;
 	} = {},
 ): Promise<FakeSession> {
@@ -264,12 +250,10 @@ async function loadSession(
 	if (opts.cwdDir !== undefined) {
 		s.cwdDir = opts.cwdDir;
 	} else {
-		// Empty temp project: a stray real .pi/peer-chat.json in the
-		// repo must never flip the inert-default expectation.
 		s.cwdDir = mkdtempSync(path.join(tmpdir(), "peer-chat-session-"));
 	}
-	if (opts.trusted !== undefined) {
-		s.trusted = opts.trusted;
+	if (opts.settings !== undefined) {
+		s.settings = opts.settings;
 	}
 	for (const [name, value] of opts.flags ?? []) {
 		s.flagValues.set(name, value);
@@ -300,6 +284,7 @@ interface RawPeerChat {
 	fromSessionId?: string;
 	fromLabel?: string;
 	invite?: boolean;
+	notice?: boolean;
 	as?: string;
 }
 
@@ -363,14 +348,17 @@ describe("peer-chat load gating", () => {
 	test("registers nothing under subagent-pane env, full surface without", () => {
 		const savedPort = process.env.AGENT_LOCAL_PORT;
 		const savedInstance = process.env.AGENT_INSTANCE_ID;
+		const savedDepth = process.env.AGENT_DEPTH;
 		try {
 			for (const env of [
 				{ AGENT_LOCAL_PORT: "9921" },
 				{ AGENT_INSTANCE_ID: "inst-1" },
 				{ AGENT_LOCAL_PORT: "" },
+				{ AGENT_DEPTH: "1" },
 			]) {
 				delete process.env.AGENT_LOCAL_PORT;
 				delete process.env.AGENT_INSTANCE_ID;
+				delete process.env.AGENT_DEPTH;
 				Object.assign(process.env, env);
 				const gated = new FakeSession(nextId());
 				loadFactory(gated);
@@ -380,6 +368,7 @@ describe("peer-chat load gating", () => {
 			}
 			delete process.env.AGENT_LOCAL_PORT;
 			delete process.env.AGENT_INSTANCE_ID;
+			delete process.env.AGENT_DEPTH;
 			const root = new FakeSession(nextId());
 			loadFactory(root);
 			assert.deepEqual([...root.tools.keys()], ["peer_send"]);
@@ -399,6 +388,11 @@ describe("peer-chat load gating", () => {
 				delete process.env.AGENT_INSTANCE_ID;
 			} else {
 				process.env.AGENT_INSTANCE_ID = savedInstance;
+			}
+			if (savedDepth === undefined) {
+				delete process.env.AGENT_DEPTH;
+			} else {
+				process.env.AGENT_DEPTH = savedDepth;
 			}
 		}
 	});
@@ -531,6 +525,13 @@ describe("peer-chat sessionId-bound identity", () => {
 		});
 		assert.equal(b.sent.length, 1, ack2);
 		assert.ok(ack2.includes("unidentified"), ack2);
+
+		// A notice without a sessionId is likewise refused: identity is
+		// checked before notice handling, so kick notices cannot be
+		// evaded by omitting the sender id.
+		const ack3 = await rawSend(b, { fromLabel: "anon", notice: true });
+		assert.equal(b.sent.length, 1, ack3);
+		assert.ok(ack3.includes("unidentified"), ack3);
 	});
 });
 
@@ -555,18 +556,8 @@ describe("peer-chat invite prompt and discovery posture", () => {
 		writeFileSync(file, "{}", { mode: 0o644 });
 		chmodSync(file, 0o644);
 		loadFactory(s);
-		const savedLabel = process.env.PEER_MVP_NAME;
-		process.env.PEER_MVP_NAME = `test-${s.sessionId.slice(-6)}`;
-		try {
-			await s.fire("session_start");
-			await s.command("peer-inbox", "replies");
-		} finally {
-			if (savedLabel === undefined) {
-				delete process.env.PEER_MVP_NAME;
-			} else {
-				process.env.PEER_MVP_NAME = savedLabel;
-			}
-		}
+		await s.fire("session_start");
+		await s.command("peer-inbox", "replies");
 		live.push(s);
 		assert.equal(fileMode(s.sessionId), 0o600);
 		const dirMode = statSync(DISCOVERY_DIR).mode & 0o777;
@@ -605,16 +596,6 @@ describe("peer-chat invite prompt and discovery posture", () => {
 const discoveryFile = (s: FakeSession): string =>
 	path.join(DISCOVERY_DIR, `${s.sessionId}.json`);
 
-function projectWithConfig(peerInbox: string): string {
-	const dir = mkdtempSync(path.join(tmpdir(), "peer-chat-test-"));
-	mkdirSync(path.join(dir, CONFIG_DIR_NAME));
-	writeFileSync(
-		path.join(dir, CONFIG_DIR_NAME, "peer-chat.json"),
-		JSON.stringify({ peerInbox }),
-	);
-	return dir;
-}
-
 describe("peer-chat opt-in", () => {
 	test("inert by default; /peer-inbox enables, off disables", async () => {
 		const s = await loadSession();
@@ -628,39 +609,34 @@ describe("peer-chat opt-in", () => {
 		assert.ok(!s.activeTools.has("peer_send"));
 	});
 
-	test("config replies listens at startup; tool activates on first inbound", async () => {
-		const dir = projectWithConfig("replies");
-		try {
-			const b = await loadSession({ cwdDir: dir });
-			assert.equal(b.entry().inbox, "replies");
-			assert.ok(!b.activeTools.has("peer_send"));
-			const a = await startSession();
-			await a.command("invite", `${b.entry().label} hi`);
-			assert.equal(b.sent.length, 1);
-			assert.ok(b.activeTools.has("peer_send"));
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+	test("settings replies listens at startup; tool activates on first inbound", async () => {
+		const b = await loadSession({
+			settings: { peerChat: { inbox: "replies" } },
+		});
+		assert.equal(b.entry().inbox, "replies");
+		assert.ok(!b.activeTools.has("peer_send"));
+		const a = await startSession();
+		await a.command("invite", `${b.entry().label} hi`);
+		assert.equal(b.sent.length, 1);
+		assert.ok(b.activeTools.has("peer_send"));
 	});
 
-	test("untrusted config ignored; flag beats config", async () => {
-		const dir = projectWithConfig("open");
-		try {
-			const untrusted = await loadSession({ cwdDir: dir, trusted: false });
-			assert.ok(!existsSync(discoveryFile(untrusted)));
-			const flagged = await loadSession({
-				cwdDir: dir,
-				flags: new Map([["peer-inbox", "replies"]]),
-			});
-			assert.equal(flagged.entry().inbox, "replies");
-			const flagOff = await loadSession({
-				cwdDir: dir,
-				flags: new Map([["peer-inbox", "off"]]),
-			});
-			assert.ok(!existsSync(discoveryFile(flagOff)));
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+	test("flag beats settings; invalid settings value stays off", async () => {
+		const settings = { peerChat: { inbox: "open" } };
+		const flagged = await loadSession({
+			settings,
+			flags: new Map([["peer-inbox", "replies"]]),
+		});
+		assert.equal(flagged.entry().inbox, "replies");
+		const flagOff = await loadSession({
+			settings,
+			flags: new Map([["peer-inbox", "off"]]),
+		});
+		assert.ok(!existsSync(discoveryFile(flagOff)));
+		const bogus = await loadSession({
+			settings: { peerChat: { inbox: "bogus" } },
+		});
+		assert.ok(!existsSync(discoveryFile(bogus)));
 	});
 
 	test("/invite enables the inviting pane", async () => {
@@ -690,5 +666,186 @@ describe("peer-chat opt-in", () => {
 		await s.fire("session_start");
 		assert.ok(existsSync(discoveryFile(s)));
 		assert.ok(s.activeTools.has("peer_send"));
+	});
+});
+
+async function listenBlocker(
+	port: number,
+): Promise<{ close: () => Promise<void> }> {
+	const srv = createNetServer();
+	await new Promise<void>((resolve, reject) => {
+		srv.once("error", reject);
+		srv.listen(port, "127.0.0.1", () => resolve());
+	});
+	return {
+		close: () =>
+			new Promise<void>((resolve) => {
+				srv.close(() => resolve());
+			}),
+	};
+}
+
+const CARD_FETCH_ATTEMPTS = 3;
+
+// A pooled socket to a previous test's server on the same port can be
+// stale by the time this fetch runs (undici reuses it, the old server
+// is gone): retry like sendToPeer's card fetch does.
+async function fetchCard(port: number): Promise<Response> {
+	let lastError: unknown;
+	for (let attempt = 0; attempt < CARD_FETCH_ATTEMPTS; attempt++) {
+		try {
+			return await fetch(
+				`http://127.0.0.1:${port}/.well-known/agent-card.json`,
+				{ headers: { connection: "close" } },
+			);
+		} catch (error) {
+			lastError = error;
+		}
+	}
+	throw lastError;
+}
+
+async function cardUrl(port: number): Promise<string> {
+	const res = await fetchCard(port);
+	const raw: unknown = await res.json();
+	assert.ok(
+		typeof raw === "object" && raw !== null && !Array.isArray(raw),
+		"agent card is a JSON object",
+	);
+	const ifaces: unknown = new Map(Object.entries(raw)).get(
+		"supportedInterfaces",
+	);
+	assert.ok(Array.isArray(ifaces) && ifaces.length > 0, "card has interfaces");
+	const first: unknown = ifaces[0];
+	assert.ok(
+		typeof first === "object" && first !== null && !Array.isArray(first),
+		"card interface is an object",
+	);
+	const url: unknown = new Map(Object.entries(first)).get("url");
+	if (typeof url !== "string") {
+		assert.fail("card interface url is a string");
+	}
+	return url;
+}
+
+describe("peer-chat naming, bind retry, and off-mode inertness", () => {
+	test("/name labels verbatim, cleared name falls back, rename rewrites record and card", async () => {
+		const b = await loadSession({
+			settings: { peerChat: { inbox: "replies" } },
+		});
+		assert.equal(b.entry().label, b.label);
+		b.sessionName = "spaced name";
+		await b.fire("session_info_changed", { name: "spaced name" });
+		assert.equal(b.entry().label, "spaced name");
+		const cardRes = await fetchCard(b.entry().port);
+		const cardRaw: unknown = await cardRes.json();
+		assert.ok(
+			typeof cardRaw === "object" &&
+				cardRaw !== null &&
+				!Array.isArray(cardRaw),
+			"agent card is a JSON object",
+		);
+		assert.equal(new Map(Object.entries(cardRaw)).get("name"), "spaced name");
+		b.sessionName = undefined;
+		await b.fire("session_info_changed", { name: undefined });
+		assert.equal(
+			b.entry().label,
+			`${path.basename(b.cwdDir)}-${b.sessionId.replaceAll("-", "").slice(-6)}`,
+		);
+	});
+
+	test("typed /invite refuses spaced or duplicate labels; picker picks duplicates by index", async () => {
+		const a = await loadSession();
+		const b = await loadSession();
+		a.sessionName = "spaced name";
+		b.sessionName = "spaced name";
+		await a.command("peer-inbox", "replies");
+		await b.command("peer-inbox", "replies");
+		await a.command("invite", "spaced hello");
+		assert.ok(
+			a.notices.some(
+				(n) => n.includes("ambiguous") && n.includes('"spaced name"'),
+			),
+			a.notices.join("\n"),
+		);
+		assert.equal(b.sent.length, 0);
+		// Duplicate exact labels among the other peers are ambiguous
+		// typed (the roster excludes self), fine via picker.
+		const c = await loadSession();
+		c.sessionName = "dup";
+		await c.command("peer-inbox", "replies");
+		await a.fire("session_info_changed", { name: "dup" });
+		await b.fire("session_info_changed", { name: "dup" });
+		a.sessionName = "dup";
+		b.sessionName = "dup";
+		await a.command("invite", "dup hello");
+		assert.ok(a.notices.some((n) => n.includes("ambiguous")));
+		assert.equal(b.sent.length, 0);
+		a.selectResult = `dup (${b.entry().cwd}:${b.entry().port})`;
+		a.inputResult = "hello dup";
+		await a.command("invite", "");
+		assert.equal(b.sent.length, 1);
+		assert.equal(a.inputTitles[0], 'Invite message to "dup"');
+	});
+
+	test("peer_send refuses a duplicated label instead of picking one", async () => {
+		const a = await loadSession();
+		const b = await loadSession();
+		const c = await loadSession();
+		a.sessionName = "dup";
+		b.sessionName = "dup";
+		c.sessionName = "dup";
+		await a.command("peer-inbox", "replies");
+		await b.command("peer-inbox", "replies");
+		await c.command("peer-inbox", "replies");
+		const refused = await a.send("dup", "hello?");
+		assert.ok(refused.includes("ambiguous"), refused);
+		assert.equal(b.sent.length, 0);
+		assert.equal(c.sent.length, 0);
+	});
+
+	test("occupied ports retry to the next port and the card advertises the bound port", async () => {
+		const blockers = [await listenBlocker(39_921), await listenBlocker(39_922)];
+		try {
+			const s = await loadSession({
+				settings: { peerChat: { inbox: "replies" } },
+			});
+			assert.equal(s.entry().port, 39_923);
+			assert.equal(await cardUrl(39_923), "http://127.0.0.1:39923/");
+		} finally {
+			for (const blocker of blockers) {
+				await blocker.close();
+			}
+		}
+	});
+
+	test("off-mode /peers, /kick, and peer_send never scan or prune the roster", async () => {
+		const off = await loadSession();
+		const child = spawnSync(process.execPath, ["-e", ""]);
+		assert.equal(typeof child.pid, "number");
+		const sentinel = path.join(DISCOVERY_DIR, "dead-sentinel.json");
+		writeFileSync(
+			sentinel,
+			JSON.stringify({
+				label: "dead",
+				sessionId: "dead-sentinel",
+				pid: child.pid,
+				port: 39_999,
+				token: "sentinel-token",
+				cwd: "/tmp",
+				startedAt: 1,
+			}),
+		);
+		await off.command("peers", "");
+		await off.command("kick", "dead");
+		const refused = await off.send("dead", "anyone there");
+		assert.ok(refused.includes("not listening"), refused);
+		assert.ok(existsSync(sentinel), "off-mode session pruned the roster");
+		await off.command("peer-inbox", "replies");
+		await off.command("peers", "");
+		assert.ok(
+			!existsSync(sentinel),
+			"listening scan should prune the dead entry",
+		);
 	});
 });

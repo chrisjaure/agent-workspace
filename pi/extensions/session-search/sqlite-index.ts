@@ -1,22 +1,6 @@
 // SQLite index over structured compaction records extracted from pi session
-// files (see extractStructuredRecords in ./core.ts). Uses node:sqlite
-// (built into Node >= 22.5, FTS5 included); no external dependency.
-//
-// Schema:
-//   files        one row per indexed session file (size/mtime drive freshness)
-//   records      one canonical row per (session_file, kind, memory_id); the
-//                FTS5 table indexes this row once, however many folded copies
-//                of the record exist in the session
-//   occurrences  every place a record appears in a session file (the recorded
-//                custom entry and each folded compaction copy), so provenance
-//                selection is deterministic and per-file deletion is clean
-//   records_fts  standalone FTS5 over records.content, kept in sync manually
-//                inside the same transaction as each records change
-//
-// A record's identity is scoped to its session file: identical memory ids in
-// different sessions are different records (blackhole does not guarantee
-// global uniqueness). Dropped/superseded status is computed canonically from
-// drop markers and supersedes lists within the same session file.
+// files (see extractStructuredRecords in ./core.ts). Uses node:sqlite;
+// no external dependency.
 
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -88,8 +72,7 @@ export interface StructuredSearchOutcome {
 	mode: StructuredSearchMode;
 	/**
 	 * True when the strict pass (all words in one record) found nothing and
-	 * hits come from the relaxed any-word pass instead. Callers must surface
-	 * this: relaxed results have different semantics than strict ones.
+	 * hits come from the relaxed any-word pass instead.
 	 */
 	relaxed: boolean;
 	/** Sessions in scope carrying at least one non-dropped record. */
@@ -98,9 +81,7 @@ export interface StructuredSearchOutcome {
 
 /**
  * Safe intent assumption: a fully quoted query is an exact phrase,
- * anything else is keywords (ANDed, with a labeled any-word relaxation
- * when AND finds nothing; see searchStructured). Input is reduced to word
- * tokens before
+ * anything else is keywords. Input is reduced to word tokens before
  * building the FTS5 MATCH expression, so quotes, operators (AND/OR/NEAR),
  * and punctuation can never throw or act as FTS syntax.
  */
@@ -176,7 +157,48 @@ export function listAllSessionFiles(sessionsRoot: string): Array<string> {
 	return out.sort();
 }
 
-/** Only these failures justify deleting and rebuilding the derived index. */
+const ORIGIN_RANK: Record<StructuredRecord["origin"], number> = {
+	recorded: 0,
+	summary: 1,
+	folded: 2,
+};
+
+function ignoreFailure(fn: () => void): void {
+	try {
+		fn();
+	} catch {
+		return;
+	}
+}
+
+function preferredRecord(
+	prev: StructuredRecord,
+	next: StructuredRecord,
+): StructuredRecord {
+	const rankDelta = ORIGIN_RANK[prev.origin] - ORIGIN_RANK[next.origin];
+	if (rankDelta !== 0) {
+		return rankDelta < 0 ? prev : next;
+	}
+	if (prev.entryId !== next.entryId) {
+		return prev.entryId < next.entryId ? prev : next;
+	}
+	const prevBody = JSON.stringify([
+		prev.content,
+		prev.timestamp,
+		prev.relevance,
+		prev.linkedIds,
+		prev.supersedes,
+	]);
+	const nextBody = JSON.stringify([
+		next.content,
+		next.timestamp,
+		next.relevance,
+		next.linkedIds,
+		next.supersedes,
+	]);
+	return prevBody <= nextBody ? prev : next;
+}
+
 function isRebuildableIndexError(err: unknown): boolean {
 	const message =
 		typeof err === "object" &&
@@ -208,11 +230,7 @@ export class SessionIndexStore {
 		try {
 			this.initSchema();
 		} catch (error) {
-			try {
-				this.db.close();
-			} catch {
-				/* already closed */
-			}
+			ignoreFailure(() => this.db.close());
 			throw error;
 		}
 	}
@@ -250,11 +268,7 @@ export class SessionIndexStore {
 				throw error;
 			}
 			for (const suffix of ["", "-wal", "-shm"]) {
-				try {
-					rmSync(dbPath + suffix, { force: true });
-				} catch {
-					/* best effort */
-				}
+				ignoreFailure(() => rmSync(dbPath + suffix, { force: true }));
 			}
 			return new SessionIndexStore(dbPath);
 		}
@@ -298,7 +312,7 @@ export class SessionIndexStore {
 			try {
 				entry = JSON.parse(line);
 			} catch {
-				continue; // malformed / truncated trailing line (writer crashed)
+				continue;
 			}
 			const { records, droppedIds: dropped } = extractStructuredRecords(entry);
 			extracted.push(...records);
@@ -308,16 +322,11 @@ export class SessionIndexStore {
 		this.db.exec("BEGIN");
 		try {
 			this.deleteFileRows(filePath);
-			// Canonical copy per record_key, chosen before insert so precedence
-			// does not depend on JSONL order: a recorded custom entry beats a
-			// folded compaction copy of the same record.
 			const canonical = new Map<string, StructuredRecord>();
 			for (const r of extracted) {
 				const key = recordKeyFor(filePath, r);
 				const prev = canonical.get(key);
-				if (!prev || (prev.origin === "folded" && r.origin === "recorded")) {
-					canonical.set(key, r);
-				}
+				canonical.set(key, prev ? preferredRecord(prev, r) : r);
 			}
 			const insertRecord = this.db.prepare(
 				`INSERT INTO records
@@ -359,14 +368,12 @@ export class SessionIndexStore {
 					r.origin,
 				);
 			}
-			// Canonical status: drops suppress every copy of the record.
 			const dropStmt = this.db.prepare(
 				"UPDATE records SET status = 'dropped' WHERE session_file = ? AND memory_id = ?",
 			);
 			for (const id of droppedIds) {
 				dropStmt.run(filePath, id);
 			}
-			// Canonical superseded flags from supersedes lists in this session.
 			this.db
 				.prepare("UPDATE records SET superseded = 0 WHERE session_file = ?")
 				.run(filePath);
@@ -388,11 +395,7 @@ export class SessionIndexStore {
 			this.db.exec("COMMIT");
 			return inserted;
 		} catch (error) {
-			try {
-				this.db.exec("ROLLBACK");
-			} catch {
-				/* no transaction active */
-			}
+			ignoreFailure(() => this.db.exec("ROLLBACK"));
 			throw error;
 		}
 	}
@@ -400,8 +403,7 @@ export class SessionIndexStore {
 	/**
 	 * Ranked search over canonical records. Dropped records are excluded;
 	 * superseded records are returned flagged. The caller owns freshness
-	 * (ensureFresh), scope, and current-session exclusion (mirroring
-	 * searchSessions in core.ts).
+	 * (ensureFresh).
 	 *
 	 * Keyword semantics: strict AND first (all words in one record). Only
 	 * when that returns zero hits does an any-word (OR) pass run, reported
@@ -548,11 +550,7 @@ export class SessionIndexStore {
 				this.db.exec("COMMIT");
 				prunedFiles++;
 			} catch (error) {
-				try {
-					this.db.exec("ROLLBACK");
-				} catch {
-					/* no transaction active */
-				}
+				ignoreFailure(() => this.db.exec("ROLLBACK"));
 				throw error;
 			}
 		}

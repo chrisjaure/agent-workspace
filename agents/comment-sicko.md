@@ -3,7 +3,7 @@ name: comment-sicko
 description: Report-only comment auditor for code diffs. Flags narration, duplication, and unencoded own-code why; never edits.
 model: opencode-go/kimi-k3.2-flash
 thinking: high
-tools: [read, grep, find, ls]
+tools: [read, grep, find, ls, codemode]
 mcp: []
 # Temporary stopgap (TODO 996319e6-2685-4284-a05d-6f4485a26d16): bounds effort until real spend-based
 # budgeting with a wrap-up opportunity replaces the hard turn cap.

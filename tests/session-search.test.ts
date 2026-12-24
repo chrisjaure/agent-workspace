@@ -61,6 +61,13 @@ function makeObservation(relevance: string) {
 
 const obs = makeObservation("high");
 const idxObs = makeObservation("medium");
+const idxRecorded = (id: string, content: string) =>
+	JSON.stringify({
+		type: "custom",
+		customType: "om.observations.recorded",
+		id,
+		data: { observations: [idxObs("ffff00000001", content)] },
+	});
 const sobs = makeObservation("high");
 const wobs = makeObservation("high");
 
@@ -614,6 +621,36 @@ describe("SessionIndexStore", () => {
 			);
 		assert.equal(count("wordingzzold"), 0, "stale folded text never indexed");
 		assert.equal(count("wordingzznew"), 1);
+	});
+
+	test("conflicting recorded copies resolve the same way in either JSONL order", () => {
+		const fileD = path.join(idxProject, "2026-12-04T00-00-00-000Z_d.jsonl");
+		const fileE = path.join(idxProject, "2026-12-05T00-00-00-000Z_e.jsonl");
+		writeFileSync(
+			fileD,
+			[
+				idxRecorded("c3", "beta recorded copyzztwo"),
+				idxRecorded("c2", "alpha recorded copyzzone"),
+			].join("\n") + "\n",
+		);
+		writeFileSync(
+			fileE,
+			[
+				idxRecorded("c2", "alpha recorded copyzzone"),
+				idxRecorded("c3", "beta recorded copyzztwo"),
+			].join("\n") + "\n",
+		);
+		const fresh = store.ensureFresh(idxRoot);
+		assert.equal(fresh.indexedFiles, 2);
+		for (const file of [fileD, fileE]) {
+			assert.equal(
+				one(
+					`SELECT content FROM records WHERE memory_id = 'ffff00000001' AND session_file = '${file}'`,
+				).content,
+				"alpha recorded copyzzone",
+				`${path.basename(file)}: smallest entryId wins regardless of order`,
+			);
+		}
 	});
 });
 

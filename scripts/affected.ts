@@ -21,7 +21,6 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const EXIT_USAGE = 2;
 const testsDir = path.join(repoRoot, "tests");
 
-// Inputs whose change invalidates every selection.
 const FULL_INPUTS = new Set<string>([
 	".oxfmtrc.json",
 	".github/workflows/check.yml",
@@ -115,7 +114,6 @@ export async function buildGraph(
 	await init();
 	const graph = new Map<string, Set<string>>();
 	const unresolved: Array<string> = [];
-	// Tests whose dependency set is not fully known (opaque dynamic imports).
 	const opaque = new Set<string>();
 	for (const testFile of testFiles) {
 		const seen = new Set<string>();
@@ -160,7 +158,6 @@ export async function buildGraph(
 }
 
 /**
- * Which tests to run for a set of changed paths.
  * Anything the graph cannot attribute returns full instead.
  */
 export function select(
@@ -204,7 +201,6 @@ export function select(
 			return { full: true, reason: `no test reaches ${rel}` };
 		}
 	}
-	// A test with an opaque import may depend on any changed TypeScript file.
 	if (typescriptFiles.length > 0) {
 		for (const testFile of opaque) {
 			tests.add(testFile);

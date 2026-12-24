@@ -32,8 +32,11 @@ import {
 	LauncherError,
 } from "../pi/extensions/subagents/definition.ts";
 import {
+	allocatePort,
 	defaultSurface,
 	ensureSubagent,
+	loadLaunchTarget,
+	waitUntilReady,
 } from "../pi/extensions/subagents/launcher.ts";
 import type { Surface } from "../pi/extensions/subagents/launcher.ts";
 import {
@@ -1051,6 +1054,243 @@ async function runEnsureChild(
 		pane: parsed.pane,
 	};
 }
+
+function closeServer(server: Server): Promise<void> {
+	return new Promise<void>((resolve) => {
+		server.close(() => resolve());
+	});
+}
+
+function listenEphemeral(server: Server): Promise<void> {
+	return new Promise<void>((resolve) => {
+		server.listen(0, "127.0.0.1", () => resolve());
+	});
+}
+
+async function listenOnAgentRangePort(): Promise<{
+	server: Server;
+	port: number;
+}> {
+	for (let port = 9921; port <= 9999; port++) {
+		const server = createServer();
+		try {
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(port, "127.0.0.1", resolve);
+			});
+			return { server, port };
+		} catch {
+			server.close();
+		}
+	}
+	assert.fail("no bindable port in agent range for test dummy");
+}
+
+describe("extracted launcher helpers", () => {
+	test("loadLaunchTarget compiles and gates on workspace auth.json", () => {
+		const ws = makeWorkspace();
+		const target = loadLaunchTarget("tester", "ctx-load", ws.root);
+		assert.equal(target.defHash, target.compiled.hash);
+		assert.equal(target.effectiveAgentDir, path.join(ws.root, "pi"));
+		throwsPermanent(
+			() => loadLaunchTarget("missing-agent", "ctx-load", ws.root),
+			/no agent definition/,
+		);
+		rmSync(path.join(ws.root, "pi", "auth.json"));
+		throwsPermanent(
+			() => loadLaunchTarget("tester", "ctx-load", ws.root),
+			/no auth\.json/,
+		);
+	});
+
+	test("allocatePort skips an occupied preferred port and reserves the new one", async () => {
+		const ws = makeWorkspace();
+		const dummy = await listenOnAgentRangePort();
+		try {
+			const registryFile = registryPath(ws.stateDir, "alloc");
+			writeRegistry(registryFile, {
+				port: dummy.port,
+				paneId: null,
+				name: "tester",
+				context: "alloc",
+				label: "tester-alloc",
+				token: "old-token",
+				defHash: "deadbeef",
+			});
+			const alloc = await allocatePort({
+				stateDir: ws.stateDir,
+				registryFile,
+				allocLockDir: path.join(ws.stateDir, ".alloc.lock.d"),
+				lockTimeoutMs: 5000,
+				reservation: {
+					name: "tester",
+					context: "alloc",
+					label: "tester-alloc",
+					defHash: "deadbeef",
+					agentDir: "",
+				},
+			});
+			assert.notEqual(alloc.port, dummy.port);
+			const reg = readRegistry(registryFile);
+			assert.equal(reg.port, alloc.port);
+			assert.equal(reg.token, alloc.token);
+			assert.equal(reg.instanceId, alloc.instanceId);
+			assert.equal(reg.paneId, null);
+		} finally {
+			await closeServer(dummy.server);
+		}
+	});
+
+	test("allocatePort throws when the whole range is occupied", async () => {
+		const ws = makeWorkspace();
+		const dummy = await listenOnAgentRangePort();
+		try {
+			await assert.rejects(
+				allocatePort({
+					stateDir: ws.stateDir,
+					registryFile: registryPath(ws.stateDir, "alloc-none"),
+					allocLockDir: path.join(ws.stateDir, ".alloc.lock.d"),
+					lockTimeoutMs: 5000,
+					portRange: [dummy.port, dummy.port],
+					reservation: {
+						name: "tester",
+						context: "alloc-none",
+						label: "tester-alloc-none",
+						defHash: "deadbeef",
+						agentDir: "",
+					},
+				}),
+				/no free agent port/,
+			);
+		} finally {
+			await closeServer(dummy.server);
+		}
+	});
+
+	test("waitUntilReady distinguishes ready, timeout, and abort", async () => {
+		const server = createServer((req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					name: "tester",
+					protocol: "local-wire/1",
+					instanceId: "inst-1",
+				}),
+			);
+		});
+		await listenEphemeral(server);
+		try {
+			const address = server.address();
+			assert.ok(address && typeof address === "object");
+			const ready = await waitUntilReady({
+				port: address.port,
+				name: "tester",
+				instanceId: "inst-1",
+				timeoutMs: 2000,
+				pollMs: 10,
+			});
+			assert.equal(ready, true);
+		} finally {
+			await closeServer(server);
+		}
+		const freePort = await (async () => {
+			const probe = createServer();
+			await listenEphemeral(probe);
+			const addr = probe.address();
+			assert.ok(addr && typeof addr === "object");
+			const p = addr.port;
+			await closeServer(probe);
+			return p;
+		})();
+		assert.equal(
+			await waitUntilReady({
+				port: freePort,
+				name: "tester",
+				instanceId: "inst-1",
+				timeoutMs: 80,
+				pollMs: 10,
+			}),
+			false,
+		);
+		const controller = new AbortController();
+		const pending = waitUntilReady({
+			port: freePort,
+			name: "tester",
+			instanceId: "inst-1",
+			signal: controller.signal,
+			timeoutMs: 5000,
+			pollMs: 10,
+		});
+		pending.catch(() => {});
+		setTimeout(() => controller.abort(), 60);
+		await assert.rejects(pending, (err: unknown) => {
+			assert.ok(err instanceof LauncherError);
+			assert.equal(err.kind, "aborted");
+			return true;
+		});
+	});
+
+	test("pane-less registry on an occupied port refuses the launch", async () => {
+		const ws = makeWorkspace();
+		const dummy = await listenOnAgentRangePort();
+		try {
+			const target = loadLaunchTarget("tester", "ctx-paneless", ws.root);
+			writeRegistry(registryPath(ws.stateDir, "ctx-paneless"), {
+				port: dummy.port,
+				paneId: null,
+				name: "tester",
+				context: "ctx-paneless",
+				label: "tester-ctx-paneless",
+				token: "tok",
+				defHash: target.defHash,
+				agentDir: target.effectiveAgentDir,
+				instanceId: "inst-paneless",
+			});
+			await assert.rejects(
+				ensureSubagent("tester", "ctx-paneless", {
+					workspaceRoot: ws.root,
+					surface: ws.surface,
+					stateDir: ws.stateDir,
+				}),
+				/pane-less process; refusing to spawn a duplicate/,
+			);
+			assert.equal(ws.surface.panes.size, 0, "no pane spawned beside it");
+		} finally {
+			await closeServer(dummy.server);
+		}
+	});
+
+	test("abort mid-readiness leaves pane and registry for a retry", async () => {
+		const ws = makeWorkspace();
+		ws.surface.startServer = false;
+		const controller = new AbortController();
+		const pending = ensureSubagent("tester", "ctx-abort-ready", {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+			signal: controller.signal,
+			readyTimeoutMs: 10_000,
+			readyPollMs: 20,
+		});
+		pending.catch(() => {});
+		for (let i = 0; i < 200 && ws.surface.panes.size === 0; i++) {
+			await new Promise<void>((r) => {
+				setTimeout(r, 10);
+			});
+		}
+		assert.equal(ws.surface.panes.size, 1, "pane opened before abort");
+		controller.abort();
+		await assert.rejects(pending, (err: unknown) => {
+			assert.ok(err instanceof LauncherError);
+			assert.equal(err.kind, "aborted");
+			return true;
+		});
+		assert.equal(ws.surface.panes.size, 1, "pane left in place for retry");
+		assert.equal(ws.surface.closed.length, 0);
+		const reg = readRegistry(registryPath(ws.stateDir, "ctx-abort-ready"));
+		assert.ok(reg.paneId, "registry kept the pane id");
+	});
+});
 
 describe("default surface adapter", () => {
 	test("WORKSPACE_PROVIDER=path disables the mise prefix; default keeps it when mise exists", async () => {

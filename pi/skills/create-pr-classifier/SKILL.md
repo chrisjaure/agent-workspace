@@ -1,5 +1,6 @@
 ---
 name: create-pr-classifier
+disable-model-invocation: true
 description: "Builds a repo-specific PR review classifier: deterministic diff signals plus tier and lane routing so review effort scales with risk. Use when a repo's reviews take the same effort on a typo fix and a migration, or when asked to set up review triage, tiering, or routing for a codebase, even if the user never says the word classifier."
 ---
 

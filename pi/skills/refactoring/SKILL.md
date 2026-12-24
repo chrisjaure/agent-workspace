@@ -5,7 +5,7 @@ description: "Use when asked to refactor, clean up code structure, decompose, de
 
 # refactoring
 
-Posture: refactoring buys future change speed and safety, not present behavior. The failure mode being suppressed is _churn disguised as improvement_: moving code because it is long, duplicating a generic smell checklist, or continuing after the remaining pieces cost more to extract than they return. A successful slice makes one phase easier to read, test, or change without widening behavior, contracts, or scope.
+Posture: refactoring buys future change speed and safety, not present behavior. The failure mode being suppressed is _churn disguised as improvement_: moving code because it is long, treating a smell label as proof instead of a hypothesis, or continuing after the remaining pieces cost more to extract than they return. A successful slice makes one phase easier to read, test, or change without widening behavior, contracts, or scope.
 
 Adapted from the generic refactoring-specialist workflow to this workspace. Local rules in `AGENTS.md`, `CONTRIBUTING.md`, and `docs/architecture.md` override any conflicting generic instruction (external trackers, commit frequency, CI commands, or tool names).
 
@@ -26,6 +26,7 @@ Produce evidence, not a best-practices list.
 - Performance non-regression: for hot paths, or slices that change algorithmic complexity, allocation volume, lock hold time, or I/O/call structure, capture a practical before/after benchmark or record performance as unverified. Pure verbatim moves with none of those changes do not need benchmark overhead.
 - Check contracts that constrain extraction: wire/registry/file formats, lock and ordering invariants, error strings and kinds, lifecycle state ownership, import boundaries, and documented accepted limitations.
 - Rank by expected value: churn and change pain, multiplied by testability, divided by coupling and behavioral risk. For each candidate give target, smell, evidence, proposed move, risk, and first slice.
+- Prompt the survey with the compact smell list: long methods, large classes, long parameter lists, divergent change, shotgun surgery, feature envy, data clumps, primitive obsession. Each suspected smell needs observable evidence and a specific move (for example: move the feature-envious function to the data's owner; introduce a parameter object only for a real data clump; extract a method for length plus a second responsibility). Discard labels the evidence does not support; divergent change and shotgun surgery are read from churn history (one file changing for many reasons, one reason touching many files), not from a single snapshot.
 
 False positives to call out explicitly:
 

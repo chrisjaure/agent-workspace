@@ -1,6 +1,7 @@
 ---
 name: documentation
 description: "Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), deciding where a fact belongs, or when a code change alters behavior docs describe — governs duplication, indexes, and canonical homes."
+disable-model-invocation: false
 ---
 
 # documentation

@@ -42,11 +42,11 @@ Lean toward this when several apply:
 
 ### Scoped to a specialist subagent
 
-Lives with one subagent (where the harness supports agent-private skills) and loads only in that subagent's sessions. Verify in the harness docs whether a private skill folder loads regardless of global skill scoping before promising either behaviour.
+Lives with one subagent (where the harness supports agent-private skills) and loads only in that subagent's sessions. Verify the harness or repo supports a private skill folder before suggesting this.
 
 Lean toward this when:
 
-- **A specialist exists whose role always needs it:** the subagent's standing job requires the skill every time, not occasionally.
+- **A specialist exists whose role frequently needs it:** the subagent's standing job frequently requires the skill every time, not occasionally.
 - **It is role-bound:** the skill only makes sense with that subagent's tools, permissions, or posture.
 - **Root-level triggering reaches the wrong audience:** the skill would fire in general sessions where its specialist context is absent.
 - **Delegation is an acceptable path:** users reach the capability by asking for the specialist's work, so discoverability through the subagent's description and delegation costs little. Placement also removes the skill's always-loaded cost and collision surface globally.

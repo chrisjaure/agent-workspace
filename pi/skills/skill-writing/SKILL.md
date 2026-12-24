@@ -15,13 +15,24 @@ Posture: writing-first. The audit checks below are quality gates inside the writ
 
 ## Choosing invocation mode
 
-Always ask the user, and present the criteria that actually apply to this skill, not a generic trade-off. State your lean with its evidence; the user decides. There are three options:
+Always ask the user, and present the criteria that actually apply to this skill, not a generic trade-off. State your lean with its evidence; the user decides. There are three placements:
 
-- **Model-invocable:** discovered globally, triggers from `description`.
-- **User-invoked only:** discovered, but only loads when the user invokes it explicitly.
-- **Scoped to a specialist subagent** (where the harness supports agent-private skills): the skill lives with one subagent and loads only in that subagent's sessions. Present this option when a specialist subagent exists whose role always needs the skill, the skill only makes sense with that subagent's tools, permissions, or posture, and root-level triggering would reach the wrong audience. Benefits: no always-loaded description cost to other agents, and no global collision surface; discoverability moves to the subagent's own description and delegation. Costs: only that subagent can use it, so the root must delegate to reach it. Verify in the harness docs whether a private skill folder loads regardless of global skill scoping before promising either behaviour.
+### Model-invocable
 
-Lean user-invoked only (`disable-model-invocation` where supported) when several apply:
+Discovered globally; triggers automatically from `description`.
+
+Lean toward this when:
+
+- **Intent arrives indirectly:** users phrase the need many ways, or rarely say the skill's keyword or name, so discovery is the point.
+- **False trigger is cheap:** read-only advice, drafting, or sketching; a wrong load wastes little and changes nothing.
+- **Positive job is distinct:** the owned decision separates cleanly from neighbours and eval shows low collision.
+- **Frequent or broad use:** sessions and users who do not know the skill exists are the ones who benefit.
+
+### User-invoked only
+
+Discovered globally, but loads only when the user invokes it explicitly (for example via `disable-model-invocation` where the harness supports it).
+
+Lean toward this when several apply:
 
 - **False trigger is costly:** the skill edits, publishes, deletes, deploys, sends, or spends, or loads a heavy procedure. Explicit invocation is a consent gate.
 - **Trigger language is narrow and reliable:** the user consistently names the exact phrase, command, or file type, so indirect discovery adds little.
@@ -29,12 +40,16 @@ Lean user-invoked only (`disable-model-invocation` where supported) when several
 - **Rare or specialist use:** the description's always-loaded cost is paid every session for infrequent value, and the people who need it already know it exists.
 - **Experimental:** still being tested through explicit invocation before ambient release.
 
-Lean model-invocable when:
+### Scoped to a specialist subagent
 
-- **Intent arrives indirectly:** users phrase the need many ways, or rarely say the skill's keyword or name, so discovery is the point.
-- **False trigger is cheap:** read-only advice, drafting, or sketching; a wrong load wastes little and changes nothing.
-- **Positive job is distinct:** the owned decision separates cleanly from neighbours and eval shows low collision.
-- **Frequent or broad use:** sessions and users who do not know the skill exists are the ones who benefit.
+Lives with one subagent (where the harness supports agent-private skills) and loads only in that subagent's sessions. Verify in the harness docs whether a private skill folder loads regardless of global skill scoping before promising either behaviour.
+
+Lean toward this when:
+
+- **A specialist exists whose role always needs it:** the subagent's standing job requires the skill every time, not occasionally.
+- **It is role-bound:** the skill only makes sense with that subagent's tools, permissions, or posture.
+- **Root-level triggering reaches the wrong audience:** the skill would fire in general sessions where its specialist context is absent.
+- **Delegation is an acceptable path:** users reach the capability by asking for the specialist's work, so discoverability through the subagent's description and delegation costs little. Placement also removes the skill's always-loaded cost and collision surface globally.
 
 ## Writing procedure
 

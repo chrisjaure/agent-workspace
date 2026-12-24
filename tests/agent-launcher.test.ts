@@ -461,6 +461,23 @@ describe("compileDefinition validation", () => {
 		);
 	});
 
+	test("codemode excluded unless listed in tools", () => {
+		const excluded = (compiled: ReturnType<typeof compile>) =>
+			compiled.argv[compiled.argv.indexOf("--exclude-tools") + 1].split(",");
+		assert.ok(excluded(compile(VALID_DEF)).includes("codemode"));
+		assert.ok(
+			excluded(compile(ValidDefWith(""))).includes("codemode"),
+			"no-tools definitions keep Pi defaults but still exclude codemode",
+		);
+		const withCodemode = compile(
+			VALID_DEF.replace("tools: [read, grep]", "tools: [read, grep, codemode]"),
+		);
+		assert.equal(withCodemode.toolsCsv, "read,grep,codemode");
+		const ex = excluded(withCodemode);
+		assert.ok(!ex.includes("codemode"));
+		assert.ok(ex.includes("talk_to_agent"), "delegation stays excluded");
+	});
+
 	test("skills present-but-empty disables discovery with --no-skills", () => {
 		const compiled = compile(VALID_DEF.replace("tools:", "skills: []\ntools:"));
 		assert.ok(compiled.argv.includes("--no-skills"));

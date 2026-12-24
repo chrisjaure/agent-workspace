@@ -243,9 +243,10 @@ export interface CompiledDefinition {
 }
 
 // Tools a subagent never gets, regardless of definition: agent-calling
-// and tool-discovery tools (depth cap at the tool layer).
+// and tool-discovery tools (depth cap at the tool layer). Codemode is
+// excluded the same way unless the definition lists it in tools.
 const BASE_EXCLUDE_TOOLS =
-	"talk_to_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode";
+	"talk_to_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate";
 
 const THINKING_LEVELS = new Set([
 	"",
@@ -380,7 +381,11 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 
 	const declaredTools = def.tools;
 	const toolsCsv = [...declaredTools, ...mcpToolPatterns].join(",");
-	const excludeCsv = [BASE_EXCLUDE_TOOLS, ...mcpExcludePatterns]
+	const excludeCsv = [
+		BASE_EXCLUDE_TOOLS,
+		...(declaredTools.includes("codemode") ? [] : ["codemode"]),
+		...mcpExcludePatterns,
+	]
 		.filter(Boolean)
 		.join(",");
 

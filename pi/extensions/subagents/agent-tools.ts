@@ -148,6 +148,249 @@ export interface DelegateDeps {
 	>;
 }
 
+function watcherStateDirFor(stateDirOverride?: string): string | undefined {
+	if (stateDirOverride) {
+		return stateDirOverride;
+	}
+	const root = resolveWorkspaceRoot();
+	return root ? agentStateDir(root) : undefined;
+}
+
+type AgentWatcher = ReturnType<typeof createCompletionWatcher>;
+
+function createAgentWatcher(
+	pi: ExtensionAPI,
+	deps: DelegateDeps,
+	resolveInstance: DelegateDeps["resolveInstance"],
+): AgentWatcher {
+	const resolveWithDeps = resolveInstance ?? resolveRegisteredInstance;
+	return createCompletionWatcher({
+		getStateDir: () => watcherStateDirFor(deps.stateDir),
+		resolveInstance: resolveWithDeps,
+		maxAttempts: deps.watcherRetry?.maxAttempts,
+		retryBaseMs: deps.watcherRetry?.retryBaseMs,
+		retryMaxMs: deps.watcherRetry?.retryMaxMs,
+		backoffFactor: deps.watcherRetry?.backoffFactor,
+		deliver: (delivery) => {
+			try {
+				pi.sendMessage?.(
+					{
+						customType: "subagent-result",
+						content: delivery.content,
+						display: true,
+						details: {
+							subagent: delivery.name,
+							taskId: delivery.taskId,
+							contextId: delivery.contextId,
+							status: delivery.status,
+						},
+					},
+					{ deliverAs: "steer", triggerTurn: true },
+				);
+			} catch {
+				// Session already gone: exactly-once delivery means no retry.
+			}
+		},
+	});
+}
+
+interface TalkParams {
+	name: string;
+	task: string;
+	contextId?: string;
+	attachments?: Array<string>;
+	timeout?: number;
+	wait?: boolean;
+}
+
+function delegateErrorInfo(
+	error: unknown,
+	signal: AbortSignal | undefined,
+	mapAbort: boolean,
+): { kind: DelegateErrorKind; message: string; retryable: boolean } {
+	const delegateErr =
+		error instanceof DelegateError
+			? error
+			: mapAbort &&
+				  (signal?.aborted ||
+						(error instanceof Error && error.name === "AbortError"))
+				? new DelegateError("aborted", abortError().message)
+				: new DelegateError("agent_error", errMessage(error));
+	return {
+		kind: delegateErr.kind,
+		message: delegateErr.message,
+		retryable: delegateErr.retryableOverride ?? retryableFor(delegateErr.kind),
+	};
+}
+
+function detailsFromOutcome(
+	outcome: DelegateOutcome,
+	endpoint: string,
+): DelegateDetails & { endpoint: string } {
+	switch (outcome.status) {
+		case "completed":
+			return {
+				status: "completed",
+				reply: outcome.reply,
+				contextId: outcome.contextId,
+				taskId: outcome.taskId,
+				endpoint,
+			};
+		case "timeout":
+			return {
+				status: "timeout",
+				contextId: outcome.contextId,
+				taskId: outcome.taskId,
+				endpoint,
+			};
+		case "working":
+			return {
+				status: "working",
+				contextId: outcome.contextId,
+				taskId: outcome.taskId,
+				endpoint,
+			};
+		default: {
+			const unreachable: never = outcome;
+			throw new Error(
+				`unhandled delegate outcome: ${JSON.stringify(unreachable)}`,
+			);
+		}
+	}
+}
+
+async function executeTalkToAgent(
+	params: TalkParams,
+	signal: AbortSignal | undefined,
+	ctx: { sessionManager: { getSessionId: () => string } },
+	deps: {
+		ensureLauncher: typeof ensureSubagent;
+		watcher: AgentWatcher;
+	},
+): Promise<{
+	content: Array<{ type: "text"; text: string }>;
+	details: DelegateDetails;
+}> {
+	const sessionId =
+		typeof ctx?.sessionManager?.getSessionId === "function"
+			? ctx.sessionManager.getSessionId()
+			: undefined;
+	const contextId =
+		params.contextId ??
+		`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
+	let endpoint: string | undefined;
+	try {
+		const timeoutMs =
+			params.wait === false ? undefined : resolveTimeoutMs(params.timeout);
+		const refs = attachmentRefs(params.attachments ?? []);
+		const info = await ensure(
+			params.name,
+			contextId,
+			signal,
+			deps.ensureLauncher,
+		);
+		endpoint = info.endpoint;
+		const outcome = await delegateViaLocalWire(
+			info,
+			params.task,
+			contextId,
+			signal,
+			{
+				attachments: refs.length > 0 ? refs : undefined,
+				timeoutMs,
+				wait: params.wait,
+			},
+		);
+		const out = detailsFromOutcome(outcome, info.endpoint);
+		// Tasks that outlive this call (non-blocking dispatch or an
+		// expired wait) get a watcher so their result is injected
+		// into this session when they finish. Registered before
+		// returning: the watcher's first snapshot poll covers a
+		// job that completes before the first poll.
+		if (outcome.status === "working" || outcome.status === "timeout") {
+			deps.watcher.watch({
+				name: params.name,
+				contextId: outcome.contextId,
+				taskId: outcome.taskId,
+				endpoint: info.endpoint,
+				token: info.token,
+				sessionId,
+			});
+		}
+		return {
+			content: [{ type: "text", text: JSON.stringify(out) }],
+			details: out,
+		};
+	} catch (error) {
+		const out = {
+			error: delegateErrorInfo(error, signal, true),
+			contextId,
+			endpoint,
+		};
+		return {
+			content: [{ type: "text", text: JSON.stringify(out) }],
+			details: out,
+		};
+	}
+}
+
+async function executeStopAgent(
+	params: { name: string; contextId: string; taskId: string },
+	deps: {
+		resolveInstance: (name: string, contextId: string) => RegisteredInstance;
+		watcher: AgentWatcher;
+		stopTimeoutMs?: number;
+	},
+): Promise<{
+	content: Array<{ type: "text"; text: string }>;
+	details: StopDetails;
+}> {
+	const base = {
+		name: params.name,
+		contextId: params.contextId,
+		taskId: params.taskId,
+	};
+	try {
+		const instance = deps.resolveInstance(params.name, params.contextId);
+		// Suppress delivery before awaiting cancellation to narrow
+		// the completion-versus-stop race.
+		const suppressed = deps.watcher.stopWatching(params.taskId);
+		let status: StopStatus;
+		try {
+			status = await stopViaLocalWire(
+				instance,
+				params.taskId,
+				deps.stopTimeoutMs,
+			);
+		} catch (error) {
+			// Restore the suppressed watcher unless a 404 means the
+			// job is already gone receiver-side (restoring would
+			// only fail it).
+			const jobGone =
+				error instanceof DelegateError &&
+				error.status === HTTP_STATUS_NOT_FOUND;
+			if (!jobGone) {
+				deps.watcher.resumeWatching(suppressed);
+			}
+			throw error;
+		}
+		const out: StopDetails = { ...base, status };
+		return {
+			content: [{ type: "text", text: JSON.stringify(out) }],
+			details: out,
+		};
+	} catch (error) {
+		const out: StopDetails = {
+			...base,
+			error: delegateErrorInfo(error, undefined, false),
+		};
+		return {
+			content: [{ type: "text", text: JSON.stringify(out) }],
+			details: out,
+		};
+	}
+}
+
 /** Random suffix range for generated contextIds. */
 const CONTEXT_ID_RANDOM_RANGE = 1_000_000;
 
@@ -196,42 +439,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		return box;
 	});
 
-	const watcher = createCompletionWatcher({
-		getStateDir: watcherStateDir,
-		resolveInstance: resolveWithDeps,
-		maxAttempts: deps.watcherRetry?.maxAttempts,
-		retryBaseMs: deps.watcherRetry?.retryBaseMs,
-		retryMaxMs: deps.watcherRetry?.retryMaxMs,
-		backoffFactor: deps.watcherRetry?.backoffFactor,
-		deliver: (delivery) => {
-			try {
-				pi.sendMessage?.(
-					{
-						customType: "subagent-result",
-						content: delivery.content,
-						display: true,
-						details: {
-							subagent: delivery.name,
-							taskId: delivery.taskId,
-							contextId: delivery.contextId,
-							status: delivery.status,
-						},
-					},
-					{ deliverAs: "steer", triggerTurn: true },
-				);
-			} catch {
-				// Session already gone: exactly-once delivery means no retry.
-			}
-		},
-	});
-
-	function watcherStateDir(): string | undefined {
-		if (deps.stateDir) {
-			return deps.stateDir;
-		}
-		const root = resolveWorkspaceRoot();
-		return root ? agentStateDir(root) : undefined;
-	}
+	const watcher = createAgentWatcher(pi, deps, deps.resolveInstance);
 
 	pi.on?.("session_start", (_event, ctx) => {
 		watcher.rehydrate(ctx.sessionManager.getSessionId());
@@ -334,123 +542,11 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 					: "done";
 			return new Text(theme.fg("muted", fallbackText), 0, 0);
 		},
-		async execute(
-			_id,
-			params,
-			signal,
-			_onUpdate,
-			ctx,
-		): Promise<{
-			content: Array<{ type: "text"; text: string }>;
-			details: DelegateDetails;
-		}> {
-			const sessionId =
-				typeof ctx?.sessionManager?.getSessionId === "function"
-					? ctx.sessionManager.getSessionId()
-					: undefined;
-			const contextId =
-				params.contextId ??
-				`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
-			let endpoint: string | undefined;
-			try {
-				const timeoutMs =
-					params.wait === false ? undefined : resolveTimeoutMs(params.timeout);
-				const refs = attachmentRefs(params.attachments ?? []);
-				const info = await ensure(
-					params.name,
-					contextId,
-					signal,
-					ensureWithDeps,
-				);
-				endpoint = info.endpoint;
-				const outcome = await delegateViaLocalWire(
-					info,
-					params.task,
-					contextId,
-					signal,
-					{
-						attachments: refs.length > 0 ? refs : undefined,
-						timeoutMs,
-						wait: params.wait,
-					},
-				);
-				let out: DelegateDetails & { endpoint: string };
-				switch (outcome.status) {
-					case "completed":
-						out = {
-							status: "completed",
-							reply: outcome.reply,
-							contextId: outcome.contextId,
-							taskId: outcome.taskId,
-							endpoint: info.endpoint,
-						};
-						break;
-					case "timeout":
-						out = {
-							status: "timeout",
-							contextId: outcome.contextId,
-							taskId: outcome.taskId,
-							endpoint: info.endpoint,
-						};
-						break;
-					case "working":
-						out = {
-							status: "working",
-							contextId: outcome.contextId,
-							taskId: outcome.taskId,
-							endpoint: info.endpoint,
-						};
-						break;
-					default: {
-						const unreachable: never = outcome;
-						throw new Error(
-							`unhandled delegate outcome: ${JSON.stringify(unreachable)}`,
-						);
-					}
-				}
-				// Tasks that outlive this call (non-blocking dispatch or an
-				// expired wait) get a watcher so their result is injected
-				// into this session when they finish. Registered before
-				// returning: the watcher's first snapshot poll covers a
-				// job that completes before the first poll.
-				if (outcome.status === "working" || outcome.status === "timeout") {
-					watcher.watch({
-						name: params.name,
-						contextId: outcome.contextId,
-						taskId: outcome.taskId,
-						endpoint: info.endpoint,
-						token: info.token,
-						sessionId,
-					});
-				}
-				return {
-					content: [{ type: "text", text: JSON.stringify(out) }],
-					details: out,
-				};
-			} catch (error) {
-				const delegateErr =
-					error instanceof DelegateError
-						? error
-						: signal?.aborted ||
-							  (error instanceof Error && error.name === "AbortError")
-							? new DelegateError("aborted", abortError().message)
-							: new DelegateError("agent_error", errMessage(error));
-				const out = {
-					error: {
-						kind: delegateErr.kind,
-						message: delegateErr.message,
-						retryable:
-							delegateErr.retryableOverride ?? retryableFor(delegateErr.kind),
-					},
-					contextId,
-					endpoint,
-				};
-				return {
-					content: [{ type: "text", text: JSON.stringify(out) }],
-					details: out,
-				};
-			}
-		},
+		execute: (_id, params, signal, _onUpdate, ctx) =>
+			executeTalkToAgent(params, signal, ctx, {
+				ensureLauncher: ensureWithDeps,
+				watcher,
+			}),
 	});
 
 	pi.registerTool({
@@ -502,66 +598,11 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				);
 			return new Text(text, 0, 0);
 		},
-		async execute(
-			_id,
-			params,
-		): Promise<{
-			content: Array<{ type: "text"; text: string }>;
-			details: StopDetails;
-		}> {
-			const base = {
-				name: params.name,
-				contextId: params.contextId,
-				taskId: params.taskId,
-			};
-			try {
-				const instance = resolveWithDeps(params.name, params.contextId);
-				// Suppress delivery before awaiting cancellation to narrow
-				// the completion-versus-stop race.
-				const suppressed = watcher.stopWatching(params.taskId);
-				let status: StopStatus;
-				try {
-					status = await stopViaLocalWire(
-						instance,
-						params.taskId,
-						deps.stopTimeoutMs,
-					);
-				} catch (error) {
-					// Restore the suppressed watcher unless a 404 means the
-					// job is already gone receiver-side (restoring would
-					// only fail it).
-					const jobGone =
-						error instanceof DelegateError &&
-						error.status === HTTP_STATUS_NOT_FOUND;
-					if (!jobGone) {
-						watcher.resumeWatching(suppressed);
-					}
-					throw error;
-				}
-				const out: StopDetails = { ...base, status };
-				return {
-					content: [{ type: "text", text: JSON.stringify(out) }],
-					details: out,
-				};
-			} catch (error) {
-				const delegateErr =
-					error instanceof DelegateError
-						? error
-						: new DelegateError("agent_error", errMessage(error));
-				const out: StopDetails = {
-					...base,
-					error: {
-						kind: delegateErr.kind,
-						message: delegateErr.message,
-						retryable:
-							delegateErr.retryableOverride ?? retryableFor(delegateErr.kind),
-					},
-				};
-				return {
-					content: [{ type: "text", text: JSON.stringify(out) }],
-					details: out,
-				};
-			}
-		},
+		execute: (_id, params) =>
+			executeStopAgent(params, {
+				resolveInstance: resolveWithDeps,
+				watcher,
+				stopTimeoutMs: deps.stopTimeoutMs,
+			}),
 	});
 }

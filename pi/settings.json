@@ -41,7 +41,9 @@
     "opencode-go/qwen4-max",
     "opencode-go/hy4-flash",
     "opencode-go/glm-5.4",
-    "opencode-go/muse-ember-1.1"
+    "opencode-go/muse-ember-1.1",
+    "opencode-go/subq-savant-1.5",
+    "opencode-go/kimi-k3.2-flash"
   ],
   "editorPaddingX": 1,
   "terminal": {

@@ -862,15 +862,25 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		const root = mkdtempSync(path.join(tmpdir(), "catalog-test-"));
 		const agentsDir = path.join(root, "agents");
 		mkdirSync(agentsDir, { recursive: true });
-		writeFileSync(
-			path.join(agentsDir, "quoted.md"),
+		const writeAgent = (name: string, text: string) => {
+			const folder = path.join(agentsDir, name);
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(path.join(folder, "AGENT.md"), text);
+		};
+		writeAgent(
+			"quoted",
 			'---\ndescription: "Quoted desc"\nmodel: test/model\n---\nBody\n',
 		);
-		writeFileSync(
-			path.join(agentsDir, "folded.md"),
+		writeAgent(
+			"folded",
 			"---\ndescription: >\n  folded one\n  two lines\nmodel: test/model\n---\nBody\n",
 		);
-		writeFileSync(path.join(agentsDir, "broken.md"), "no frontmatter here\n");
+		writeAgent("broken", "no frontmatter here\n");
+		mkdirSync(path.join(agentsDir, "empty"), { recursive: true });
+		writeFileSync(
+			path.join(agentsDir, "legacy.md"),
+			"---\ndescription: Legacy desc\nmodel: test/model\n---\nBody\n",
+		);
 		const prev = process.env.AGENT_WORKSPACE_DIR;
 		process.env.AGENT_WORKSPACE_DIR = root;
 		try {
@@ -885,6 +895,8 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 			assert.ok(desc.includes("- quoted: Quoted desc"), desc);
 			assert.ok(desc.includes("- folded: folded one two lines"), desc);
 			assert.ok(desc.includes("- broken: (definition failed to parse:"), desc);
+			assert.ok(desc.includes("- empty: (missing AGENT.md)"), desc);
+			assert.ok(!desc.includes("- legacy:"), desc);
 		} finally {
 			if (prev === undefined) {
 				delete process.env.AGENT_WORKSPACE_DIR;

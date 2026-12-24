@@ -13,9 +13,28 @@ Posture: writing-first. The audit checks below are quality gates inside the writ
 - **Writing (default):** create or edit the target skill's files, applying the validation checks before delivery.
 - **Audit (on request):** run the same checks read-only and report; do not edit. Switch to writing only when the user asks for fixes.
 
+## Choosing invocation mode
+
+Always ask the user, and present the criteria that actually apply to this skill, not a generic trade-off. State your lean with its evidence; the user decides.
+
+Lean user-invoked only (`disable-model-invocation` where supported) when several apply:
+
+- **False trigger is costly:** the skill edits, publishes, deletes, deploys, sends, or spends, or loads a heavy procedure. Explicit invocation is a consent gate.
+- **Trigger language is narrow and reliable:** the user consistently names the exact phrase, command, or file type, so indirect discovery adds little.
+- **Collision risk is demonstrated:** fresh-session eval shows steals that positive job ownership did not fix, or several variants exist and the user must choose deliberately.
+- **Rare or specialist use:** the description's always-loaded cost is paid every session for infrequent value, and the people who need it already know it exists.
+- **Experimental:** still being tested through explicit invocation before ambient release.
+
+Lean model-invocable when:
+
+- **Intent arrives indirectly:** users phrase the need many ways, or rarely say the skill's keyword or name, so discovery is the point.
+- **False trigger is cheap:** read-only advice, drafting, or sketching; a wrong load wastes little and changes nothing.
+- **Positive job is distinct:** the owned decision separates cleanly from neighbours and eval shows low collision.
+- **Frequent or broad use:** sessions and users who do not know the skill exists are the ones who benefit.
+
 ## Writing procedure
 
-1. **Pin intent, scope, and harness.** What should the skill do, for which tasks, in which harness? Identify the harness (for example Pi) because allowed frontmatter extensions depend on it; without a verified harness claim, draft against the base [Agent Skills Specification](https://agentskills.io/specification) only. **Ask the user whether the skill should be model-invocable** (automatic triggering from `description`) **or user-invoked only** (for example via a `disable-model-invocation` setting where the verified harness supports one), naming the trade-off: automatic discovery and indirect triggering versus zero accidental triggering, collision risk, and context cost. Never infer the mode from the content, never silently accept a default, and do not finalize trigger-dependent choices until the user answers.
+1. **Pin intent, scope, and harness.** What should the skill do, for which tasks, in which harness? Identify the harness (for example Pi) because allowed frontmatter extensions depend on it; without a verified harness claim, draft against the base [Agent Skills Specification](https://agentskills.io/specification) only. **Ask the user whether the skill should be model-invocable** (automatic triggering from `description`) **or user-invoked only** (for example via a `disable-model-invocation` setting where the verified harness supports one), presenting the invocation-mode criteria that apply (see Choosing invocation mode) and your evidence-based lean. Never infer the mode from the content, never silently accept a default, and do not finalize trigger-dependent choices until the user answers.
 2. **Check the neighbourhood first.** Extract the local skill index (names and descriptions) mechanically and check for collisions or duplication before drafting the description. Design positive job ownership in from the start: name the distinct decision or question the new skill owns, so it is disjoint from neighbours by job rather than by exclusion clauses patched later. See Validation checks, cross-skill.
 3. **Draft frontmatter.** `name`: lowercase letters, numbers, and single hyphens only, at most 64 characters, matching the parent directory. `description`: both jobs in imperative or third-person phrasing ("Processes X. Use when..."), what it does plus when to load it, focused on user intent rather than internal steps. A few sentences to a short paragraph is usually right and well under the 1,024-character cap; descriptions tend to grow during iteration, so treat the cap as a ceiling to stay far from, not a budget. Add one indirect clause where users omit the keyword ("even if the user doesn't mention 'CSV'"). Do not add negative boundaries by default: pairwise "not for X" clauses scale with every added skill, bloat descriptions, and drift. State positive ownership instead (the decision this skill owns). Add a negative only when a fresh-session eval demonstrates an actual steal, generalized to the category of request, never copying the failing query and never naming a sibling skill. Only spec-standard keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`) plus verified harness extensions; author and version notes go in `metadata`.
 4. **Draft the body.** Posture first (what failure mode this skill suppresses), then procedure. Keep `SKILL.md` under 500 lines and roughly 5,000 tokens; move reference dumps, long tables, and deterministic procedures to the skill's own `references/` or `scripts/`. Prefer standing rules over one-time imperative steps that decay over long sessions, and state exit or escalation conditions. Hard guarantees belong in deterministic hooks, not prose. Keep the skill general and decoupled: no direct references to sibling skills or to repo-specific files, paths, commands, or documents; reference only the skill's own bundled files, and describe needed capabilities generically ("run the repo's canonical check") with any binding living in the repo or harness layer.
@@ -78,7 +97,7 @@ Audit mode:
 2. **Findings:** one row per finding with `check_id`, `quoted_text`, `concrete_consequence` (under-trigger, over-trigger, context bloat, collision, coupling, or undecided invocation), and `minimal_fix_direction`. Use phase-prefixed ids: `SPEC-`, `DESC-`, `BODY-`, `COLL-`, `EVAL-`, `COUPLE-`, `INVOC-`. No quoted text, no finding; for an absent invocation mode, quote the frontmatter block and state that the mode is absent from it.
 3. **Coverage note:** which checks ran, which were unavailable, and the sibling-skill count behind the collision check.
 
-Both modes: include the invocation-mode question whenever the mode is unset or undecided, with the one-line trade-off. Never answer it on the user's behalf.
+Both modes: include the invocation-mode question whenever the mode is unset or undecided, presenting the applicable criteria and lean from Choosing invocation mode. Never answer it on the user's behalf.
 
 ## Examples
 

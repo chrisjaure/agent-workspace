@@ -1,6 +1,6 @@
 ---
 name: refactoring
-description: "Use when asked to refactor, clean up code structure, decompose, deduplicate, or extract phases from existing code without changing behavior; or for a refactoring survey of a file, subsystem, or repo. Covers evidence-ranked targets, test baselines, small verified slices, and stop rules. Skip ordinary feature and bugfix work that only incidentally touches old code."
+description: "Use when asked to refactor, clean up code structure, decompose, deduplicate, or extract phases from existing code without changing behavior; or for a refactoring survey of a file, subsystem, or repo."
 ---
 
 # refactoring

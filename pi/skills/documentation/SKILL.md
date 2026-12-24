@@ -10,6 +10,8 @@ Posture: documentation is a maintenance liability. Every duplicated fact is a ta
 
 ## Process
 
+Trivial typo or format-only edits skip steps 1 to 2: verify the fix against the source (step 3) and apply it directly (step 4).
+
 1. **Identify the reader, the change type, and the document kind.** Decide whether this text is for a human at an entry point or for an agent, whether the change is doc-only or accompanies a code change, and whether the document is a living reference or a snapshot (a dated record, not maintained as current truth). Apply _Match duplication and indexes to the reader_.
 2. **Decide whether and where to write.** Find existing docs and the primary source, then apply _One canonical home per fact_, _Link, don't restate_, and _Document what code cannot say_. Record needed, agreed intent and constraints in their canonical doc. Stop when no new prose is needed.
 3. **Verify the intended statement.** Check claims against the primary source.

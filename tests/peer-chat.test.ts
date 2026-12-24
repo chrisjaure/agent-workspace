@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, test } from "node:test";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
-import type { PeerEntry } from "../experiments/peer-chat/extension.ts";
+import type { PeerEntry } from "../pi/extensions/peer-chat/index.ts";
 
 // Private discovery roster and a port range disjoint from the subagent
 // launcher's (also 9921-based), set before importing the extension: fake
@@ -33,7 +33,7 @@ process.env.PI_PEER_DISCOVERY_DIR = mkdtempSync(
 	path.join(tmpdir(), "peer-chat-discovery-"),
 );
 const { default: factory, DISCOVERY_DIR } =
-	await import("../experiments/peer-chat/extension.ts");
+	await import("../pi/extensions/peer-chat/index.ts");
 
 after(() => {
 	rmSync(DISCOVERY_DIR, { recursive: true, force: true });

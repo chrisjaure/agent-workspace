@@ -78,3 +78,7 @@ Run the narrow affected tests after every slice before starting the next. If a s
 - Copyediting docs with no code-structure change (use the `documentation` skill).
 - A symptom whose cause is unclear (use `mode-trace` first; refactoring the wrong thing faster is not progress).
 - Production/test behavior changes disguised as cleanup. If behavior must change, name it as a separate decision and slice.
+
+---
+
+Source: [refactoring-specialist.md](https://github.com/VoltAgent/awesome-claude-code-subagents/blob/main/categories/06-developer-experience/refactoring-specialist.md)

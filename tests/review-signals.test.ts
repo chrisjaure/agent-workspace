@@ -1,7 +1,10 @@
 // Run: sh tests/extension-check.sh, or node --test tests/review-signals.test.ts
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { signalsFromDiff } from "../scripts/review-signals.ts";
+import {
+	signalsFromDiff,
+	synthesizeAddedFileDiffs,
+} from "../scripts/review-signals.ts";
 
 function diffFor(
 	file: string,
@@ -22,7 +25,6 @@ describe("signalsFromDiff", () => {
 	test("markdown headings are not code comments", () => {
 		const signals = signalsFromDiff(
 			diffFor("docs/research/note.md", ["# Heading", "Some prose"]),
-			"docs: note",
 		);
 		assert.equal(signals.commentLinesAdded, 0);
 		assert.equal(signals.docsOnly, true);
@@ -33,7 +35,6 @@ describe("signalsFromDiff", () => {
 	test("code comments in code files feed the comment lane hint", () => {
 		const signals = signalsFromDiff(
 			diffFor("src/a.ts", ["// why this exists", "export const x = 1;"]),
-			"feat: x",
 		);
 		assert.equal(signals.commentLinesAdded, 1);
 		assert.equal(signals.laneHints.comment, true);
@@ -44,7 +45,6 @@ describe("signalsFromDiff", () => {
 	test("a one-line permission flip floors at tier2 via the sensitive path", () => {
 		const signals = signalsFromDiff(
 			diffFor("src/auth/permissions.ts", ["return true;"], ["return false;"]),
-			"fix: flip default",
 		);
 		assert.equal(signals.additions, 1);
 		assert.ok(signals.sensitiveTags.includes("permissions"));
@@ -59,7 +59,7 @@ describe("signalsFromDiff", () => {
 				"package-lock.json",
 				Array.from({ length: 50 }, () => '"x": 1'),
 			) + diffFor("src/a.ts", ["export const y = 2;"]);
-		const signals = signalsFromDiff(diff, "chore: deps");
+		const signals = signalsFromDiff(diff);
 		assert.equal(signals.additions, 51);
 		assert.equal(signals.effectiveAdditions, 1);
 		assert.deepEqual(signals.noiseFiles, ["package-lock.json"]);
@@ -73,7 +73,7 @@ describe("signalsFromDiff", () => {
 				[],
 				Array.from({ length: 20 }, (_, i) => `assert(${i})`),
 			) + diffFor("src/a.ts", ["export const z = 3;"]);
-		const signals = signalsFromDiff(diff, "feat: z");
+		const signals = signalsFromDiff(diff);
 		assert.equal(signals.testsRemoved, true);
 		assert.equal(signals.hardTierFloor, "tier2_high_risk");
 		assert.ok(signals.patternTriggers.includes("tests-removed"));
@@ -86,7 +86,6 @@ describe("signalsFromDiff", () => {
 				"try {",
 				"} catch (e) {",
 			]),
-			"fix: wrap",
 		);
 		assert.equal(signals.suppressionsAdded, 1);
 		assert.equal(signals.tryCatchAdded, 2);
@@ -94,10 +93,11 @@ describe("signalsFromDiff", () => {
 		assert.ok(signals.patternTriggers.includes("try-catch-added"));
 	});
 
-	test("breaking subject markers and governing docs feed the architect hint", () => {
+	test("breaking markers come from diff text, and governing docs feed the architect hint", () => {
 		const signals = signalsFromDiff(
-			diffFor("docs/architecture.md", ["New claim."]),
-			"feat(core)!: reshape primitive",
+			diffFor("docs/architecture.md", [
+				"BREAKING CHANGE: the primitive moved.",
+			]),
 		);
 		assert.equal(signals.breakingMarker, true);
 		assert.equal(signals.touchesGoverningDocs, true);
@@ -105,11 +105,29 @@ describe("signalsFromDiff", () => {
 		assert.equal(signals.hardTierFloor, "tier2_high_risk");
 	});
 
+	test("a subject-style marker in diff text is not a breaking signal", () => {
+		const signals = signalsFromDiff(
+			diffFor("docs/notes.md", ["feat(core)!: reshape primitive"]),
+		);
+		assert.equal(signals.breakingMarker, false);
+		assert.equal(signals.subjectBreakingMarker, false);
+		assert.equal(signals.hardTierFloor, "tier0_trivial");
+	});
+
+	test("an opt-in adapter subject marker floors tier2 with provenance", () => {
+		const signals = signalsFromDiff(diffFor("docs/notes.md", ["Note."]), {
+			subjectBreakingMarker: true,
+		});
+		assert.equal(signals.subjectBreakingMarker, true);
+		assert.equal(signals.breakingMarker, true);
+		assert.equal(signals.hardTierFloor, "tier2_high_risk");
+	});
+
 	test("deleted files are counted under their own path", () => {
 		const diff =
 			diffFor("src/keep.ts", ["export const a = 1;"]) +
 			"diff --git a/src/gone.ts b/src/gone.ts\n--- a/src/gone.ts\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-export const b = 2;\n-// dead comment\n";
-		const signals = signalsFromDiff(diff, "chore: prune");
+		const signals = signalsFromDiff(diff);
 		assert.equal(signals.filesChanged, 2);
 		assert.ok(signals.paths.includes("src/gone.ts"));
 		assert.equal(signals.deletions, 2);
@@ -122,15 +140,47 @@ describe("signalsFromDiff", () => {
 			diffFor("pi/extensions/session-search/sqlite-index.ts", [
 				"export const s = 1;",
 			]) + diffFor("package-lock.json", ['"lockfileVersion": 3']);
-		const signals = signalsFromDiff(diff, "chore: touch index");
+		const signals = signalsFromDiff(diff);
 		assert.ok(!signals.sensitiveTags.includes("auth"));
 		assert.ok(!signals.sensitiveTags.includes("concurrency"));
 		assert.ok(signals.sensitiveTags.includes("persistence"));
 		assert.equal(signals.hardTierFloor, "tier1_standard");
 	});
 
+	test("a rename with modifications counts once under the new path", () => {
+		const diff =
+			"diff --git a/src/old.ts b/src/new.ts\n" +
+			"similarity index 88%\nrename from src/old.ts\nrename to src/new.ts\n" +
+			"--- a/src/old.ts\n+++ b/src/new.ts\n@@ -1,1 +1,2 @@\n export const kept = 1;\n+export const added = 2;\n";
+		const signals = signalsFromDiff(diff);
+		assert.equal(signals.filesChanged, 1);
+		assert.deepEqual(signals.paths, ["src/new.ts"]);
+		assert.deepEqual(signals.renames, [
+			{ from: "src/old.ts", to: "src/new.ts" },
+		]);
+		assert.equal(signals.additions, 1);
+		assert.equal(signals.exportedSymbolsAdded, 1);
+	});
+
+	test("untracked synthesis counts a spaced path without touching the worktree", () => {
+		const diff = synthesizeAddedFileDiffs([
+			{ path: "src/new file.ts", content: "export const spaced = 1;\n" },
+		]);
+		const signals = signalsFromDiff(diff);
+		assert.equal(signals.filesChanged, 1);
+		assert.deepEqual(signals.paths, ["src/new file.ts"]);
+		assert.equal(signals.exportedSymbolsAdded, 1);
+	});
+
+	test("skipped untracked files are reported, not dropped", () => {
+		const signals = signalsFromDiff("", {
+			untrackedSkippedFiles: ["assets/logo.png"],
+		});
+		assert.deepEqual(signals.untrackedSkippedFiles, ["assets/logo.png"]);
+	});
+
 	test("empty diff is tier0 with no lanes", () => {
-		const signals = signalsFromDiff("", "empty");
+		const signals = signalsFromDiff("");
 		assert.equal(signals.filesChanged, 0);
 		assert.equal(signals.hardTierFloor, "tier0_trivial");
 		assert.deepEqual(signals.laneHints, { comment: false, architect: false });

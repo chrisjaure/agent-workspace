@@ -4,14 +4,20 @@
 // Parses a unified diff into the JSON state a decision model (Jev via
 // codemode classify) or a root agent consumes to pick a review tier and
 // lanes. This file is the sensor only: it emits facts and hard floors,
-// never a final tier. The classifier questions, thresholds, and lane
-// dispatch live with the caller. Git adapters (commit, range, working
-// tree) are thin wrappers over the pure diff parser.
+// never a final tier. The classifier questions, thresholds, merge rule,
+// and lane dispatch live with the caller (see scripts/review-merge.ts).
+// Git adapters (commit, range, working tree) are thin wrappers over the
+// pure diff parser. The parser takes diff text only by default, so
+// triage stays blind to commit/PR subjects and author reasoning. One
+// explicit exception: with --subject-breaking-marker, a git adapter
+// computes a breaking-marker boolean from commit subjects (the parser
+// never sees the strings) and passes it in, reported separately as
+// subjectBreakingMarker. Without the flag that input does not exist.
 //
 // Usage:
 //   node scripts/review-signals.ts [--commit REV | --range A..B |
 //                                   --worktree | --diff-file PATH]
-//                                   [--subject TEXT]
+//                                   [--subject-breaking-marker]
 // Default source is the working tree against HEAD (untracked files
 // included as additions). Output is one JSON object on stdout.
 import { execFileSync } from "node:child_process";
@@ -21,8 +27,6 @@ import path from "node:path";
 export type ReviewTier = "tier0_trivial" | "tier1_standard" | "tier2_high_risk";
 
 export interface ReviewSignals {
-	subject: string;
-	subjects?: Array<string>;
 	filesChanged: number;
 	additions: number;
 	deletions: number;
@@ -49,8 +53,11 @@ export interface ReviewSignals {
 	exportedSymbolsRemoved: number;
 	newDependencyFiles: Array<string>;
 	breakingMarker: boolean;
+	subjectBreakingMarker: boolean;
 	patternTriggers: Array<string>;
 	hunkHeadersSample: Array<string>;
+	renames: Array<{ from: string; to: string }>;
+	untrackedSkippedFiles: Array<string>;
 	hardTierFloor: ReviewTier;
 	laneHints: { comment: boolean; architect: boolean };
 }
@@ -60,7 +67,6 @@ const MAX_HUNK_HEADERS = 8;
 const MIN_REMOVED_TEST_LINES = 10;
 const LARGE_CHANGE_LINES = 1000;
 const LARGE_CHANGE_FILES = 25;
-const MAX_SUBJECTS = 20;
 const HUNK_MARKER = "@@";
 
 const NOISE_PATTERNS: Array<RegExp> = [
@@ -95,6 +101,12 @@ const COMMENT_PREFIXES: Record<string, Array<string>> = {
 
 // Token match, not substring: lockfiles must not read as concurrency
 // locks, and a session transcript store must not read as auth.
+// Categories and their evidence in this repo: auth (peer-client auth,
+// launcher auth.json credential gate), permissions (receiver permission
+// surfaces), migrations (session-search index schema), concurrency
+// (launcher/registry locks), persistence (sqlite index), ci-infra
+// (.github/workflows, mise.toml), public-api (api segment), shared-core
+// (core modules), governing-docs (exact paths in sensitivityTagsFor).
 const SENSITIVITY_TOKENS: Record<string, Array<string>> = {
 	auth: [
 		"auth",
@@ -106,7 +118,6 @@ const SENSITIVITY_TOKENS: Record<string, Array<string>> = {
 		"password",
 		"oauth",
 	],
-	billing: ["billing", "payment", "payments", "invoice", "charge"],
 	permissions: [
 		"permission",
 		"permissions",
@@ -131,12 +142,7 @@ const SENSITIVITY_STEMS: Record<string, Array<string>> = {
 	persistence: ["persist"],
 };
 
-const HARD_FLOOR_TAGS = new Set([
-	"auth",
-	"billing",
-	"permissions",
-	"migrations",
-]);
+const HARD_FLOOR_TAGS = new Set(["auth", "permissions", "migrations"]);
 
 const SUPPRESSION_PATTERN =
 	/(eslint-disable|@ts-ignore|ts-expect-error|shellcheck disable|noqa|type:\s*ignore|oxlint-disable)/;
@@ -218,15 +224,62 @@ function emptyCounts(): FileCounts {
 	};
 }
 
+export interface SignalOptions {
+	untrackedSkippedFiles?: Array<string>;
+	/** Adapter-computed from subjects; only set under explicit opt-in. */
+	subjectBreakingMarker?: boolean;
+}
+
+function unquoteDiffPath(raw: string): string {
+	const trimmed = raw.trim();
+	if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+		try {
+			const parsed: unknown = JSON.parse(trimmed);
+			if (typeof parsed === "string") {
+				return parsed;
+			}
+		} catch {
+			// Fall through to manual unquoting below.
+		}
+		return trimmed.slice(1, -1);
+	}
+	return trimmed;
+}
+
+/**
+ * Synthesizes addition diffs for untracked text files, without staging
+ * or mutating the worktree. Binary or unreadable entries are the
+ * caller's problem to report (see SignalOptions).
+ */
+export function synthesizeAddedFileDiffs(
+	entries: Array<{ path: string; content: string }>,
+): string {
+	let diff = "";
+	for (const entry of entries) {
+		const lines = entry.content.split("\n");
+		if (lines.at(-1) === "") {
+			lines.pop();
+		}
+		diff += `diff --git a/${entry.path} b/${entry.path}\n+++ b/${entry.path}\n@@ -0,0 +1,${lines.length} @@\n`;
+		for (const line of lines) {
+			diff += `+${line}\n`;
+		}
+	}
+	return diff;
+}
+
 /** Parses unified diff text; the only entry point fed by every git adapter. */
 export function signalsFromDiff(
 	diffText: string,
-	subject = "",
-	subjects?: Array<string>,
+	options: SignalOptions = {},
 ): ReviewSignals {
 	const counts = new Map<string, FileCounts>();
 	const hunkHeaders: Array<string> = [];
+	const renames: Array<{ from: string; to: string }> = [];
+	let breakingInDiff = false;
 	let current: string | undefined;
+	let pendingFrom: string | undefined;
+	let pendingTo: string | undefined;
 	let suppressionsAdded = 0;
 	let tryCatchAdded = 0;
 	let errorHandlingChanged = 0;
@@ -244,26 +297,45 @@ export function signalsFromDiff(
 
 	for (const line of diffText.split("\n")) {
 		if (line.startsWith("diff --git ")) {
-			const match = /^diff --git a\/.* b\/(?<target>.*)$/.exec(line.trim());
-			current = match?.groups?.target ?? current;
+			// Identity comes from this header: the b/ path, or the a/ path
+			// for a deletion (git repeats it). The ---/+++ lines that
+			// follow must not re-key the file, or a rename with edits
+			// splits its counts across the old and new paths.
+			const match = /^diff --git a\/(.*) b\/(.*)$/.exec(line.trim());
+			const [, fromRaw, toRaw] = match ?? [];
+			pendingFrom =
+				fromRaw === undefined ? undefined : unquoteDiffPath(fromRaw);
+			pendingTo = toRaw === undefined ? undefined : unquoteDiffPath(toRaw);
+			current = pendingTo ?? pendingFrom;
 			if (current !== undefined) {
 				ensure(current);
 			}
 			continue;
 		}
-		if (line.startsWith("--- ")) {
-			const source = line.replace(/^--- /, "").trim().replace(/^a\//, "");
-			if (source !== "/dev/null") {
-				current = source;
-				ensure(current);
+		if (line.startsWith("rename from ")) {
+			pendingFrom = unquoteDiffPath(line.slice("rename from ".length));
+			continue;
+		}
+		if (line.startsWith("rename to ")) {
+			pendingTo = unquoteDiffPath(line.slice("rename to ".length));
+			current = pendingTo;
+			ensure(current);
+			if (pendingFrom !== undefined) {
+				renames.push({ from: pendingFrom, to: pendingTo });
 			}
 			continue;
 		}
-		if (line.startsWith("+++ ")) {
-			const target = line.replace(/^\+\+\+ /, "").trim();
-			if (target !== "/dev/null") {
-				current = target.replace(/^b\//, "");
-				ensure(current);
+		if (line.startsWith("--- ") || line.startsWith("+++ ")) {
+			// Only a diff fragment without any diff --git header needs
+			// these lines for identity; /dev/null never names a file.
+			if (current === undefined) {
+				const named = unquoteDiffPath(
+					line.replace(/^(?:---|\+\+\+) /, "").replace(/^(a|b)\//, ""),
+				);
+				if (named !== "/dev/null") {
+					current = named;
+					ensure(current);
+				}
 			}
 			continue;
 		}
@@ -292,6 +364,9 @@ export function signalsFromDiff(
 			}
 			if (inCode && /\btry\s*\{|\bcatch\s*(\(|\{)/.test(body)) {
 				tryCatchAdded++;
+			}
+			if (/\bBREAKING[ -]CHANGE\b/.test(body)) {
+				breakingInDiff = true;
 			}
 			if (inCode && /^\s*export\b/.test(body)) {
 				exportedAdded++;
@@ -356,9 +431,7 @@ export function signalsFromDiff(
 	);
 	const sensitiveTags = Object.keys(sensitivityTags).sort();
 	const breakingMarker =
-		/!:\s/.test(subject) ||
-		/\bBREAKING\b/.test(subject) ||
-		subjects?.some((s) => /!:\s/.test(s) || /\bBREAKING\b/.test(s)) === true;
+		breakingInDiff || options.subjectBreakingMarker === true;
 	const testsRemoved =
 		testFilesChanged > 0 &&
 		testLinesRemoved > testLinesAdded &&
@@ -415,7 +488,6 @@ export function signalsFromDiff(
 	}
 
 	const signals: ReviewSignals = {
-		subject,
 		filesChanged: paths.length,
 		additions,
 		deletions,
@@ -442,8 +514,11 @@ export function signalsFromDiff(
 		exportedSymbolsRemoved: exportedRemoved,
 		newDependencyFiles: dependencyFiles,
 		breakingMarker,
+		subjectBreakingMarker: options.subjectBreakingMarker === true,
 		patternTriggers,
 		hunkHeadersSample: hunkHeaders,
+		renames,
+		untrackedSkippedFiles: options.untrackedSkippedFiles ?? [],
 		hardTierFloor,
 		laneHints: {
 			comment: commentLinesAdded + commentLinesRemoved > 0,
@@ -454,9 +529,6 @@ export function signalsFromDiff(
 				dependencyFiles.length > 0,
 		},
 	};
-	if (subjects !== undefined) {
-		signals.subjects = subjects;
-	}
 	return signals;
 }
 
@@ -466,38 +538,38 @@ function git(args: Array<string>): string {
 	return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
 }
 
-function untrackedDiff(): string {
+function untrackedAdditions(): { diff: string; skipped: Array<string> } {
 	const listed = git(["ls-files", "--others", "--exclude-standard"])
 		.split("\n")
 		.map((line) => line.trim())
 		.filter((line) => line !== "");
-	let diff = "";
+	const entries: Array<{ path: string; content: string }> = [];
+	const skipped: Array<string> = [];
 	for (const file of listed) {
 		let content: string;
 		try {
 			content = readFileSync(path.join(repoRoot, file), "utf8");
 		} catch {
+			skipped.push(file);
 			continue;
 		}
 		if (content.includes("\0")) {
+			skipped.push(file);
 			continue;
 		}
-		const lines = content.split("\n");
-		if (lines.at(-1) === "") {
-			lines.pop();
-		}
-		diff += `diff --git a/${file} b/${file}\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n`;
-		for (const line of lines) {
-			diff += `+${line}\n`;
-		}
+		entries.push({ path: file, content });
 	}
-	return diff;
+	return { diff: synthesizeAddedFileDiffs(entries), skipped };
+}
+
+function subjectHasBreakingMarker(subjects: Array<string>): boolean {
+	return subjects.some((s) => /!:\s/.test(s) || /\bBREAKING\b/.test(s));
 }
 
 function main(argv: Array<string>): void {
 	let source = "worktree";
 	let value: string | undefined;
-	let subjectOverride: string | undefined;
+	let allowSubjectBreakingMarker = false;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === "--commit" || arg === "--range" || arg === "--diff-file") {
@@ -505,8 +577,8 @@ function main(argv: Array<string>): void {
 			value = argv[++i];
 		} else if (arg === "--worktree") {
 			source = "worktree";
-		} else if (arg === "--subject") {
-			subjectOverride = argv[++i];
+		} else if (arg === "--subject-breaking-marker") {
+			allowSubjectBreakingMarker = true;
 		} else {
 			throw new Error(`unknown argument: ${arg}`);
 		}
@@ -517,33 +589,36 @@ function main(argv: Array<string>): void {
 		if (value === undefined) {
 			throw new Error("--commit needs a revision");
 		}
-		const subject =
-			subjectOverride ?? git(["log", "-1", "--format=%s", value]).trim();
-		signals = signalsFromDiff(git(["show", "--format=", value]), subject);
+		const subjectBreakingMarker = allowSubjectBreakingMarker
+			? subjectHasBreakingMarker([
+					git(["log", "-1", "--format=%s", value]).trim(),
+				])
+			: undefined;
+		signals = signalsFromDiff(git(["show", "--format=", value]), {
+			subjectBreakingMarker,
+		});
 	} else if (source === "range") {
 		if (value === undefined) {
 			throw new Error("--range needs A..B");
 		}
-		const subjects = git(["log", "--format=%s", value])
-			.trim()
-			.split("\n")
-			.filter(Boolean);
-		signals = signalsFromDiff(
-			git(["diff", value]),
-			subjects[0] ?? "",
-			subjects.slice(0, MAX_SUBJECTS),
-		);
+		const subjectBreakingMarker = allowSubjectBreakingMarker
+			? subjectHasBreakingMarker(
+					git(["log", "--format=%s", value]).split("\n").filter(Boolean),
+				)
+			: undefined;
+		signals = signalsFromDiff(git(["diff", value]), {
+			subjectBreakingMarker,
+		});
 	} else if (source === "diff-file") {
 		if (value === undefined) {
 			throw new Error("--diff-file needs a path");
 		}
-		signals = signalsFromDiff(
-			readFileSync(value, "utf8"),
-			subjectOverride ?? "diff file",
-		);
+		signals = signalsFromDiff(readFileSync(value, "utf8"));
 	} else {
-		const diff = git(["diff", "HEAD"]) + untrackedDiff();
-		signals = signalsFromDiff(diff, subjectOverride ?? "working tree");
+		const untracked = untrackedAdditions();
+		signals = signalsFromDiff(git(["diff", "HEAD"]) + untracked.diff, {
+			untrackedSkippedFiles: untracked.skipped,
+		});
 	}
 	process.stdout.write(`${JSON.stringify(signals, null, "\t")}\n`);
 }

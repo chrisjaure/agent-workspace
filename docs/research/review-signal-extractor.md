@@ -10,9 +10,9 @@ Context: [`agent-to-agent-use-cases.md`](agent-to-agent-use-cases.md) (mechanism
 
 `scripts/review-signals.ts`: pure unified-diff parser plus thin git adapters (`--commit`, `--range`, `--worktree` including untracked files as synthetic additions, `--diff-file`). Sensor only: it emits facts, pattern triggers, lane hints, and a `hardTierFloor`. It never emits a final tier.
 
-Signals: subject(s); files, raw and effective (+/-) lines (lockfiles, snapshots, generated paths counted raw, excluded from effective); code/docs/test file counts; tests-removed heuristic; code-only comment lines per extension (markdown excluded); sensitivity tags by path token (auth, billing, permissions, migrations, concurrency, persistence, ci-infra, public-api, shared-core, governing-docs); suppressions, try/catch, error-handling, exported-symbol and dependency changes; breaking markers; hunk header sample (capped).
+Signals: files, raw and effective (+/-) lines (lockfiles, snapshots, generated paths counted raw, excluded from effective); code/docs/test file counts; tests-removed heuristic; code-only comment lines per extension (markdown excluded); sensitivity tags by path token (auth, permissions, migrations, concurrency, persistence, ci-infra, public-api, shared-core, governing-docs); suppressions, try/catch, error-handling, exported-symbol and dependency changes; breaking markers from diff text (`BREAKING CHANGE` on an added line), plus an opt-in adapter-computed subject breaking marker (see below); renames with old and new paths; untracked files that were skipped (binary or unreadable) named explicitly; hunk header sample (capped). No subject or author-reasoning input by default: the pure parser takes diff text only. The one exception is `--subject-breaking-marker`, where a git adapter computes a boolean from commit subjects (the parser never sees the strings) and the output reports it separately as `subjectBreakingMarker`; without the flag the input does not exist. This matters on real history: `118b625` floors at tier1 on diff text alone and tier2 with the flag, because its breaking marker is subject-only. Taxonomy evidence in this repo: auth (peer-client auth, launcher `auth.json` credential gate), permissions (receiver permission surfaces), migrations (session-search index schema), concurrency (launcher/registry locks), persistence (sqlite index), ci-infra (`.github/workflows`, `mise.toml`), public-api (`api` path segment), shared-core (`core` modules), governing-docs (architecture/philosophy/glossary/contributing/ADR paths). A `billing` category from the generic seed list was dropped in the conformance pass: this repo has no billing code surface for it to match.
 
-Hard floor rules (floor, not verdict): tier2 when a sensitive-path code file (auth/billing/permissions/migrations), a breaking marker, removed tests alongside code, or removed exports touching a public API path; tier1 when any code file changed; else tier0.
+Hard floor rules (floor, not verdict): tier2 when a sensitive-path code file (auth/permissions/migrations), a breaking marker, removed tests alongside code, or removed exports touching a public API path; tier1 when any code file changed; else tier0.
 
 ## Corpus validation against Jev 1.16
 
@@ -27,7 +27,9 @@ Six historical commits from this repo, extractor state fed to `opencode-go/jev-1
 | `c31a4ed` peer-chat extract refactor | tier1 | tier2 (0.99) | 0.99 | 0.99 | Jev raises: large-change + exported-surface-removed |
 | `118b625` breaking subagent folders | tier2 | tier2 (1.00) | 0.99 | 0.94 | agree: deep |
 
-Lane bools matched the deterministic lane hints on all six. The floor alone under-rates structural work (large refactors, governing-docs changes); Jev catches those from the trigger list. The open risk is the mirror image: Jev raising borderline tier1 work to tier2 (`7468809`) recreates escalation creep. A merged rule (combined = max, with low-confidence Jev answers surfaced to the human instead of auto-raised) is untested.
+Lane bools matched the deterministic lane hints on all six. The floor alone under-rates structural work (large refactors, governing-docs changes) in 3 of 6 cases; Jev catches those from the trigger list. The open risk is the mirror image: Jev raising borderline tier1 work to tier2 (`7468809`) recreates escalation creep.
+
+Calibration status: smoke calibration, not measured production accuracy. Expected tiers were assigned by the experimenter before running Jev (no independent reviewer), tuning and validation used the same six commits, and no separate validation sample exists. Report it as bug-finding evidence (the four signal defects below), not as an accuracy figure.
 
 ## Signal bugs the corpus caught
 
@@ -36,15 +38,25 @@ Lane bools matched the deterministic lane hints on all six. The floor alone unde
 - Deleted files merged into the previous file's counts (26-file commit read as 13). Fixed: file identity comes from `diff --git` headers, `+++ /dev/null` keeps the source path.
 - Substring sensitivity matched `session-search` as auth and `package-lock` as a concurrency lock. Fixed: sensitivity matches whole path tokens, with stems only for migrat/concurr/persist prefixes; `session` alone is not an auth signal here.
 
-All four are regression tests in `tests/review-signals.test.ts` (10 tests).
+All four are regression tests in `tests/review-signals.test.ts`.
 
-## Open choices (not settled by this experiment)
+Conformance pass (against `pi/skills/create-pr-classifier` after its advisor audit): subject strings removed from the pure parser (breaking markers come from diff text, or from the opt-in adapter boolean above); rename-with-edits counting fixed (file identity from the `diff --git` header, so old/new paths no longer split counts; renames reported); untracked binary/unreadable files reported in `untrackedSkippedFiles` instead of silently dropped; evidence-free `billing` category dropped; tests added for rename, spaced untracked paths, and skipped files; merge/override contract above implemented as `scripts/review-merge.ts` with its own tests.
+
+## Merge rule (adopted after the experiment, implemented in `scripts/review-merge.ts`)
+
+Final tier = max(floor, model) over ordinal tiers (tier0 < tier1 < tier2), with two overrides:
+
+- Low confidence is a dispatch boundary, not a tier: when model confidence is below 0.60, the floor tier and floor lanes dispatch and the raise waits for human confirmation (`needsHumanConfirmation`). Probabilities near 0/1 or split are claims; the threshold is a recorded default, not a measured optimum.
+- A human force-tier beats both, and lanes are recomputed from the forced tier.
+
+Lanes: `reviewer` required at tier1+; `comment` required when code comment lines changed, and a model bool may only add it (never suppress a hinted lane); `architect` optional, added by hint or by a confident model bool. The merge helper is covered by `tests/review-merge.test.ts`; the Jev questions themselves are still asked ad hoc by the root session via codemode, so the full path (extractor -> Jev -> merge -> dispatch -> rerun on the updated diff) is a recorded contract, not yet a maintained caller.
+
+## Open choices (not settled)
 
 1. Deterministic-only tiering vs Jev router: the floor rules alone classify the clear cases; Jev adds structural judgment and probabilities at about $0.00002 per PR. Hybrid (rules decide, Jev only when triggers fire) was not measured separately.
-2. Author risk hints: the current state is blind to author reasoning except the subject line. Keeping it blind (fresh-context triage from raw signals) matches the anti-self-triage-bias argument; a hint field would need a bias guard.
-3. Merge rule for floor vs Jev when they disagree, and the low-confidence threshold that should escalate to a human instead of a tier.
-4. Reviewer independence: nothing in the extractor or the Jev questions references an architect verdict. The architect lane is one bool among others, dispatched only when its probability/hint fires.
+2. Author risk hints: settled blind by default. The only subject-derived input is the opt-in breaking-marker boolean; any broader hint field would be a deliberate, labelled addition with a bias guard, not a silent input.
+3. Reviewer independence: nothing in the extractor or the Jev questions references an architect verdict. The architect lane is one bool among others, dispatched only when its probability/hint fires.
 
 ## Not built here
 
-The tiered reviewer prompt, the Jev questions as a maintained skill or script, lane dispatch/fix loops, and any headless/CI surface (none exists in this workspace; root remains the dispatcher).
+The tiered reviewer prompt, lane dispatch/fix loops as a maintained caller, and any headless/CI surface (none exists in this workspace; root remains the dispatcher).

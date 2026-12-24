@@ -1,0 +1,86 @@
+// Run: sh tests/extension-check.sh, or node --test tests/review-merge.test.ts
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { mergeReviewDecision } from "../scripts/review-merge.ts";
+import type { ModelVerdict } from "../scripts/review-merge.ts";
+import type { ReviewSignals } from "../scripts/review-signals.ts";
+
+function facts(
+	overrides: Partial<ReviewSignals> = {},
+): Pick<
+	ReviewSignals,
+	"hardTierFloor" | "laneHints" | "commentLinesAdded" | "commentLinesRemoved"
+> {
+	return {
+		hardTierFloor: "tier1_standard",
+		laneHints: { comment: true, architect: false },
+		commentLinesAdded: 1,
+		commentLinesRemoved: 0,
+		...overrides,
+	};
+}
+
+describe("mergeReviewDecision", () => {
+	test("no model ships the deterministic floor", () => {
+		const decision = mergeReviewDecision(facts());
+		assert.equal(decision.tier, "tier1_standard");
+		assert.equal(decision.source, "floor");
+		assert.deepEqual(decision.lanes, {
+			reviewer: true,
+			architect: false,
+			comment: true,
+		});
+	});
+
+	test("a confident model raises the tier and may add optional lanes", () => {
+		const model: ModelVerdict = {
+			tier: "tier2_high_risk",
+			confidence: 0.9,
+			needsArchitect: true,
+		};
+		const decision = mergeReviewDecision(facts(), model);
+		assert.equal(decision.tier, "tier2_high_risk");
+		assert.equal(decision.source, "model");
+		assert.equal(decision.lanes.architect, true);
+		assert.equal(decision.needsHumanConfirmation, false);
+	});
+
+	test("a model can never lower the floor, nor suppress a hinted lane", () => {
+		const model: ModelVerdict = {
+			tier: "tier0_trivial",
+			confidence: 0.95,
+			needsCommentLane: false,
+		};
+		const decision = mergeReviewDecision(facts(), model);
+		assert.equal(decision.tier, "tier1_standard");
+		assert.equal(decision.lanes.comment, true);
+	});
+
+	test("low confidence dispatches floor lanes only and asks a human", () => {
+		const model: ModelVerdict = {
+			tier: "tier2_high_risk",
+			confidence: 0.55,
+			needsArchitect: true,
+		};
+		const decision = mergeReviewDecision(facts(), model);
+		assert.equal(decision.tier, "tier1_standard");
+		assert.equal(decision.source, "floor-low-confidence");
+		assert.equal(decision.needsHumanConfirmation, true);
+		assert.equal(decision.lanes.architect, false);
+	});
+
+	test("a forced tier wins and lanes are recomputed from it", () => {
+		const decision = mergeReviewDecision(
+			facts({ hardTierFloor: "tier2_high_risk" }),
+			{ tier: "tier2_high_risk", confidence: 0.99 },
+			"tier0_trivial",
+		);
+		assert.equal(decision.tier, "tier0_trivial");
+		assert.equal(decision.source, "force");
+		assert.deepEqual(decision.lanes, {
+			reviewer: false,
+			architect: false,
+			comment: false,
+		});
+	});
+});

@@ -2,7 +2,7 @@
 
 `bench` dispatches to executable files in [`bin/bench-commands/`](../../bin/bench-commands/). The command name is the filename: `bin/bench-commands/handoff` runs as `bench handoff`. Add a command there instead of editing the dispatcher. Running `bench` in a terminal opens a searchable command picker; without an interactive terminal or `fzf`, it prints the command list. `bench --help` always prints the list.
 
-Dispatcher and header mechanics are specified in [`docs/architecture.md`](../architecture.md); this guide covers adding a command. Commands receive the remaining arguments and inherit the current working directory, environment, standard streams, and exit status. Add a one-line description comment on the second line, after the shebang, so the picker and help output can explain the command: `# bench-description: ...` for shell commands, `// bench-description: ...` for Node commands. Commands without a description still appear with a fallback label. See the [command documentation](../../README.md#commands) for executable-file and command-name rules.
+Dispatcher, naming, and header mechanics are specified in [`docs/architecture.md`](../architecture.md#components); this guide covers adding a command. Commands receive the remaining arguments and inherit the current working directory, environment, standard streams, and exit status.
 
 ## Example: share a task handoff
 
@@ -40,7 +40,7 @@ When the note is saved, it is an ordinary project file the agent can read.
 
 ## Declare command requirements
 
-Executable commands can declare the commands they need in header comments beside the description comment (see above for the per-language syntax; `bin/bench-commands/agents` is a Node example):
+Executable commands can declare the commands they need in header comments beside the description comment (per-language syntax in [architecture](../architecture.md#components); `bin/bench-commands/agents` is a Node example):
 
 ```sh
 #!/bin/sh
@@ -49,12 +49,7 @@ Executable commands can declare the commands they need in header comments beside
 # bench-requires-optional: less fzf
 ```
 
-The header is the run of comment and blank lines after the shebang; it ends at the first line of code. Leading whitespace before a comment is allowed. Tokens are command names, not packages or versions. Repeated lines are unioned.
-
-- `bench-requires`: `bench` refuses to dispatch the command and exits 127, naming the missing tool.
-- `bench-requires-optional`: `bench doctor` reports the tool as degraded when it is missing; the command must handle its absence.
-
-Tokens that do not match `[A-Za-z0-9._+-]+` are ignored, and `bench doctor` reports them. Metadata is declarative: invoking the command file directly bypasses the dispatcher, so keep runtime checks for anything the command cannot run without.
+Header parsing, token rules, and enforcement semantics (`bench-requires` refuses dispatch; `bench-requires-optional` only degrades `bench doctor`, so the command must handle absence) are specified in [architecture](../architecture.md#components). Tokens are command names, not packages or versions. Metadata is declarative, so keep runtime checks for anything the command cannot run without.
 
 Diagnose the result with `bench doctor [command]`.
 

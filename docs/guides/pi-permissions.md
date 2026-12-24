@@ -7,7 +7,7 @@ Choose where the policy should apply:
 | Goal | Configure it here | Scope and notes |
 | --- | --- | --- |
 | Change permissions for this workspace | `.pi/extensions/pi-permission-system/config.json` at the workspace root | Project scope; overrides global rules for Pi sessions whose current directory is this workspace. The project must be trusted for this config to load. |
-| Change permissions for every session using this workspace's Pi setup | [`pi/extensions/pi-permission-system/config.json`](../../pi/extensions/pi-permission-system/config.json) | Global agent scope; applies to Pi sessions launched with this workspace's `PI_CODING_AGENT_DIR`, including sessions working in other projects. |
+| Change permissions for every session using this workspace's Pi setup | [`pi/extensions/pi-permission-system/config.json`](../../pi/extensions/pi-permission-system/config.json) | Global agent scope; applies to Pi sessions using this workspace's Pi agent directory, including sessions working in other projects (see the [two-directory table](../../pi/README.md#two-pi-directories)). |
 | Disable this permission system completely | Run `pi remove npm:@gotgenes/pi-permission-system` from a shell using the workspace's Pi environment | Removes the package from [`pi/settings.json`](../../pi/settings.json), so its rules are no longer enforced by this extension. Other Pi agent directories are unaffected. |
 
 ## Workspace-specific policy
@@ -18,7 +18,7 @@ A project policy is resolved relative to Pi's **current working directory**. The
 
 ## Global policy for this workspace's Pi setup
 
-Edit `pi/extensions/pi-permission-system/config.json` to change the default policy for sessions launched through `./agent-workspace`. The launcher sets `PI_CODING_AGENT_DIR` to `pi/`, so the permission extension's global config lives under that directory. This is global to this Pi agent setup, not to every Pi installation on the machine.
+Edit `pi/extensions/pi-permission-system/config.json` to change the default policy for sessions launched through `./agent-workspace`: the permission extension's global config lives under the workspace Pi agent directory (see the [two-directory table](../../pi/README.md#two-pi-directories)). This is global to this Pi agent setup, not to every Pi installation on the machine.
 
 The current global config is tracked in this repository. Review it before replacing it; it contains the existing shared policy. Use the extension's [configuration reference](https://github.com/gotgenes/pi-packages/blob/main/packages/pi-permission-system/docs/configuration.md) for policy surfaces, rule matching, and merge behavior. Reload Pi resources with `/reload` (or start a new session) after a change.
 

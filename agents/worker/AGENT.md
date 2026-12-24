@@ -5,8 +5,7 @@ model: opencode-go/muse-ember-1.1
 thinking: medium
 tools: [read, grep, find, ls, bash, edit, write]
 mcp: []
-# Temporary stopgap (TODO 996319e6-2685-4284-a05d-6f4485a26d16): bounds effort until real spend-based
-# budgeting with a wrap-up opportunity replaces the hard turn cap.
+# Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
 max_turns: 25
 ---
 

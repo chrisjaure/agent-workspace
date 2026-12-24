@@ -1,13 +1,8 @@
 # Pi Agent Configuration
 
-This directory is the Pi agent directory when launched through `../agent-workspace`.
+This directory is the Pi agent directory when launched through `../agent-workspace` (Zellij setup lives in [`../zellij/`](../zellij/README.md)). Local credentials, trust state, sessions, and generated package data are excluded from version control.
 
-- Global instructions: `AGENTS.md`
-- Pi settings and agent extensions: `settings.json` and `extensions/`.
-- Zellij setup and the `Agent` layout: `../zellij/`
-- Launch the workspace with `../agent-workspace`.
-
-Local credentials, trust state, sessions, and generated package data are excluded from version control. The permission system's global policy is in [`extensions/pi-permission-system/config.json`](extensions/pi-permission-system/config.json); this workspace's project-specific policy is in [`../.pi/extensions/pi-permission-system/config.json`](../.pi/extensions/pi-permission-system/config.json). See the [Pi permissions guide](../docs/guides/pi-permissions.md) for scope, reload, and disable options.
+The permission system's global policy is in [`extensions/pi-permission-system/config.json`](extensions/pi-permission-system/config.json); this workspace's project-specific policy is in [`../.pi/extensions/pi-permission-system/config.json`](../.pi/extensions/pi-permission-system/config.json). See the [Pi permissions guide](../docs/guides/pi-permissions.md) for scope, reload, and disable options.
 
 ## Two Pi directories
 
@@ -19,8 +14,6 @@ Local credentials, trust state, sessions, and generated package data are exclude
 | Reached by | `bin/lib/workspace-env.sh` sets `PI_CODING_AGENT_DIR` to `pi/`, in every pane including project tabs in other directories | Pi discovers it relative to the session's working directory |
 | Loads when | Always, for sessions using this workspace's Pi setup, whatever directory the session works in | Only for sessions whose working directory is this repo, and only once the project is trusted; untrusted sessions skip it |
 | Tracked vs local | Config is tracked; credentials, trust state, sessions, and installed packages in the same directory are not (see `.gitignore`) | Tracked; it is part of this repo, not of the agent home |
-
-For permission scope, reload, and disable options, see the [permissions guide](../docs/guides/pi-permissions.md).
 
 ## Extensions
 
@@ -37,3 +30,4 @@ These packages are declared in `settings.json`, pinned to exact versions so Pi d
 - [`subagents/`](extensions/subagents/index.ts): Registers `talk_to_agent` in root sessions and serves the private local wire in launched subagent panes. See the [creating-agents guide](../docs/guides/creating-agents.md) and [`docs/architecture.md`](../docs/architecture.md) for ownership and contract details.
 - [`peer-chat/`](extensions/peer-chat/index.ts): Registers `peer_send` (inactive until a human opts in) plus `/peers`, `/peer-inbox`, `/invite`, and `/kick` in attended root sessions only; launched subagent panes register nothing. See [Peer chat](../docs/architecture.md#peer-chat).
 - [`session-search.ts`](extensions/session-search.ts): Registers the `session_search` tool over previous sessions' distilled memory. See [`extensions/session-search/core.ts`](extensions/session-search/core.ts) for the search and index logic.
+- [`lib/`](extensions/lib/json.ts): Shared JSON and text helpers (`json.ts`, `render-text.ts`) used by `subagents/` and `peer-chat/`; registers nothing.

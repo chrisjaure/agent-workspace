@@ -16,6 +16,12 @@ set -eu
 repo_root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
+tmp_help_desc=$(mktemp)
+tmp_readme_desc=$(mktemp)
+tmp_pkg_settings=$(mktemp)
+tmp_pkg_readme=$(mktemp)
+trap 'rm -f "$tmp_help_desc" "$tmp_readme_desc" "$tmp_pkg_settings" "$tmp_pkg_readme"' EXIT
+
 failures=0
 note_failure() {
     printf 'docs-check: %s\n' "$1" >&2
@@ -42,7 +48,7 @@ fi
 # Archived research files must not be linked from living docs. The
 # research index itself links them as historical blobs, and ADRs may
 # cite them as provenance, so both are exempt.
-archived='agent-primitive-poc\.md|replace-advisor-exploration\.md|subagent-attachments-spec\.md'
+archived='agent-primitive-poc\.md|replace-advisor-exploration\.md|subagent-attachments-spec\.md|peer-agents-a2a\.md'
 stale=$(grep -rnE "$archived" \
     CONTRIBUTING.md TODO.md docs/architecture.md docs/glossary.md \
     docs/guides docs/personas.md docs/philosophy.md docs/malleability-slope.md \
@@ -82,6 +88,20 @@ if bench_help=$(env WORKSPACE_PROVIDER=path ./bin/bench --help); then
             note_failure "README command table lists a command bench --help lacks: $name"
         fi
     done
+    # Descriptions must match --help verbatim, not just names: a stale
+    # paraphrase would otherwise drift silently (see P1 in the audit).
+    printf '%s\n' "$bench_help" | awk '/^Available commands:/ { f=1; next } f && NF { desc=$0; sub(/^[ ]*[^ ]+[ ]+/, "", desc); print $1 "\t" desc }' >"$tmp_help_desc"
+    # shellcheck disable=SC2016 # \t is sed's tab escape, not a shell expansion
+    sed -n 's/^| `bench \([a-z][a-z-]*\)[^`]*` | \(.*\) |$/\1\t\2/p' README.md >"$tmp_readme_desc"
+    while IFS="$(printf '\t')" read -r name desc; do
+        [ -n "$name" ] || continue
+        case $name in -*) continue ;; esac
+        want=$(printf '%s\n' "$desc")
+        got=$(awk -F '\t' -v n="$name" '$1==n {print substr($0, index($0, "\t")+1)}' "$tmp_readme_desc")
+        if [ "$got" != "$want" ]; then
+            note_failure "README command table description for bench $name differs from bench --help: README '$got' vs help '$want'"
+        fi
+    done <"$tmp_help_desc"
 else
     note_failure "bench --help failed for the documentation drift check"
 fi
@@ -94,6 +114,11 @@ for pkg in $packages; do
         note_failure "pi/README.md does not list the settings.json package: $pkg"
     fi
 done
+printf '%s\n' "$packages" | sort >"$tmp_pkg_settings"
+sed -n 's/.*\[\([^]]*@[0-9][0-9.]*\)\](https:\/\/pi\.dev\/packages\/[^)]*).*/\1/p' pi/README.md | sort >"$tmp_pkg_readme"
+if ! cmp -s "$tmp_pkg_settings" "$tmp_pkg_readme"; then
+    note_failure "pi/README.md package list differs from settings.json packages (stale or missing spec): settings=$(tr '\n' ' ' <"$tmp_pkg_settings") readme=$(tr '\n' ' ' <"$tmp_pkg_readme")"
+fi
 
 for guide in docs/guides/*.md; do
     base=$(basename "$guide")

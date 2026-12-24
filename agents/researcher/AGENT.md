@@ -5,8 +5,7 @@ model: opencode-go/subq-savant-1.5
 thinking: high
 tools: [read, grep, find, ls, codemode]
 mcp: [parallel-mcp-custom]
-# Temporary stopgap (TODO 996319e6-2685-4284-a05d-6f4485a26d16): bounds effort until real spend-based
-# budgeting with a wrap-up opportunity replaces the hard turn cap.
+# Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
 max_turns: 40
 ---
 

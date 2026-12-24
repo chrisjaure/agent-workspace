@@ -5,8 +5,8 @@ A skill is a `SKILL.md` file with instructions for a particular kind of work. Pi
 ## Choose where it applies
 
 - **One project:** Install to `.agents/skills/` from that project's root with `npx skills add <owner>/<repo> --skill <skill-name> --agent pi`.
-- **This workspace's launcher:** Put reviewed skill files in `pi/skills/<skill-name>/`. `./agent-workspace` sets `PI_CODING_AGENT_DIR=pi`, so these skills apply to sessions launched from this workspace, including sessions working in other repositories. The skills CLI does not install to this custom directory. Copy the actual files, not a symlink to its managed source.
-- **All Pi sessions for your user:** Add `--global` to the install command to use `~/.agents/skills/`. Pi also discovers this location when launched with this workspace's `PI_CODING_AGENT_DIR`.
+- **This workspace's launcher:** Put reviewed skill files in `pi/skills/<skill-name>/`. These skills apply to sessions launched from this workspace, including sessions working in other repositories (see the [two-directory table](../../pi/README.md#two-pi-directories)). The skills CLI does not install to this custom directory. Copy the actual files, not a symlink to its managed source.
+- **All Pi sessions for your user:** Add `--global` to the install command to use `~/.agents/skills/`. Pi also discovers this location in sessions using this workspace's Pi agent directory.
 
 ## Install from skills.sh
 

@@ -1,6 +1,6 @@
 // Peer-chat tests: two fake attended sessions (stub
 // ExtensionAPI/context, real loopback HTTP through the same extension
-// code) covering load gating, opt-in config/commands, the grant
+// code) covering load gating, opt-in settings/commands, the grant
 // economy, /kick, sessionId-bound identity, and discovery-file
 // posture. No real pi process, no model. Fake sessions use a private
 // discovery dir (below), so they can never address real panes.
@@ -25,7 +25,7 @@ import { after, afterEach, describe, test } from "node:test";
 import type { PeerEntry } from "../pi/extensions/peer-chat/index.ts";
 
 // Private discovery roster and a port range disjoint from the subagent
-// launcher's (also 9921-based), set before importing the extension: fake
+// launcher's (9921..9999), set before importing the extension: fake
 // sessions must never see or address real panes, and parallel test files
 // must not race for the same ports.
 process.env.PI_PEER_PORT_BASE = "39921";
@@ -82,7 +82,6 @@ class FakeSession {
 	settings: FakeSettings = {};
 	readonly sessionId: string;
 	readonly label: string;
-	/** Stub /name: what pi.getSessionName() returns. */
 	sessionName: string | undefined;
 
 	constructor(sessionId: string) {
@@ -251,7 +250,6 @@ async function loadSession(
 	if (opts.cwdDir !== undefined) {
 		s.cwdDir = opts.cwdDir;
 	} else {
-		// Empty temp project: never a real project dir.
 		s.cwdDir = mkdtempSync(path.join(tmpdir(), "peer-chat-session-"));
 	}
 	if (opts.settings !== undefined) {
@@ -286,6 +284,7 @@ interface RawPeerChat {
 	fromSessionId?: string;
 	fromLabel?: string;
 	invite?: boolean;
+	notice?: boolean;
 	as?: string;
 }
 
@@ -526,6 +525,13 @@ describe("peer-chat sessionId-bound identity", () => {
 		});
 		assert.equal(b.sent.length, 1, ack2);
 		assert.ok(ack2.includes("unidentified"), ack2);
+
+		// A notice without a sessionId is likewise refused: identity is
+		// checked before notice handling, so kick notices cannot be
+		// evaded by omitting the sender id.
+		const ack3 = await rawSend(b, { fromLabel: "anon", notice: true });
+		assert.equal(b.sent.length, 1, ack3);
+		assert.ok(ack3.includes("unidentified"), ack3);
 	});
 });
 

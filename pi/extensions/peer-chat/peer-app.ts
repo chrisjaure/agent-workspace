@@ -24,11 +24,9 @@ import { listPeers } from "./discovery.ts";
 import type { PeerChatMeta } from "./peer-client.ts";
 import { pairContextId, parsePeerChatMeta, sendToPeer } from "./peer-client.ts";
 
-// PI_PEER_PORT_BASE overrides the bind range start (tests use a range
-// disjoint from the subagent launcher's, which also probes from 9921;
-// parallel test files otherwise race for the same ports). The default
+// PI_PEER_PORT_BASE overrides the bind range start. The default
 // range is disjoint from the launcher's 9921..9999: a peer listener
-// squatting on a launcher port would look like a foreign pane there.
+// on a launcher port reads as an occupied/foreign listener there.
 const FALLBACK_PORT_BASE = 10_021;
 const HIGHEST_PORT = 65_535;
 const HTTP_STATUS_UNAUTHORIZED = 401;
@@ -50,19 +48,12 @@ interface PeerLedger {
 
 export interface PeerState {
 	me: PeerEntry | null;
-	/** peer sessionId -> contextId */
-	roster: Map<string, string>;
-	/** Grant economy, local per-pair ledger derived from observed traffic. */
+	contextIdByPeerSessionId: Map<string, string>;
 	ledgers: Map<string, PeerLedger>;
 	/** Peers we successfully started to. */
 	startedBefore: Set<string>;
 	/** Peers whose starts we accepted. */
 	knownStarters: Set<string>;
-	// Scope: sessionId binding stops label spoofing and ledger splitting,
-	// it is not authentication. A same-uid process can read every
-	// discovery token and claim any sessionId (borrowing knownStarter
-	// status or injecting notices); defending that needs a different
-	// boundary (separate uids or out-of-band per-pair secrets).
 	/** Peer sessionIds a human booted from this chat. */
 	kicked: Set<string>;
 	inboxMode: InboxMode;
@@ -72,7 +63,7 @@ export interface PeerState {
 export function createPeerState(): PeerState {
 	return {
 		me: null,
-		roster: new Map(),
+		contextIdByPeerSessionId: new Map(),
 		ledgers: new Map(),
 		startedBefore: new Set(),
 		knownStarters: new Set(),
@@ -95,10 +86,10 @@ export function contextFor(state: PeerState, peer: PeerEntry): string {
 	if (!state.me) {
 		return pairContextId(peer.sessionId, peer.sessionId);
 	}
-	let ctxId = state.roster.get(peer.sessionId);
+	let ctxId = state.contextIdByPeerSessionId.get(peer.sessionId);
 	if (!ctxId) {
 		ctxId = pairContextId(state.me.sessionId, peer.sessionId);
-		state.roster.set(peer.sessionId, ctxId);
+		state.contextIdByPeerSessionId.set(peer.sessionId, ctxId);
 	}
 	return ctxId;
 }
@@ -108,7 +99,7 @@ export function clearPeer(state: PeerState, peerSessionId: string): void {
 	state.ledgers.delete(peerSessionId);
 	state.startedBefore.delete(peerSessionId);
 	state.knownStarters.delete(peerSessionId);
-	state.roster.delete(peerSessionId);
+	state.contextIdByPeerSessionId.delete(peerSessionId);
 }
 
 function bearerAuth(token: string) {
@@ -207,6 +198,7 @@ function createPeerApp(
 	token: string,
 	state: PeerState,
 	hooks: PeerServerHooks,
+	port: number,
 ): { app: Express; card: AgentCard } {
 	const selfLabel = (): string => state.me?.label ?? label;
 	const executor: AgentExecutor = {
@@ -219,10 +211,6 @@ function createPeerApp(
 				.slice(0, MAX_TEXT_CHARS);
 			const meta = parsePeerChatMeta(msg.metadata?.peerChat);
 			const contextId = msg.contextId || requestContext.contextId;
-			// Identity is the claimed sessionId; the display label comes
-			// from that session's discovery record, never from the
-			// sender's self-asserted fromLabel (fallback only when no
-			// live discovery entry resolves).
 			const senderId =
 				typeof meta.fromSessionId === "string" && meta.fromSessionId
 					? meta.fromSessionId
@@ -235,7 +223,7 @@ function createPeerApp(
 			const fromLabel = senderEntry?.label ?? meta.fromLabel ?? "unknown peer";
 			const identifiedMeta: PeerChatMeta = { ...meta, fromLabel };
 			if (senderId) {
-				state.roster.set(senderId, contextId);
+				state.contextIdByPeerSessionId.set(senderId, contextId);
 			}
 			const ackMessage = (value: string, peerChatMeta: PeerChatMeta) =>
 				AgentEvent.message({
@@ -255,10 +243,6 @@ function createPeerApp(
 					extensions: [],
 					referenceTaskIds: msg.taskId ? [msg.taskId] : [],
 				});
-			// Receiver backstop: this ledger is authoritative over the
-			// sender's claimed start/reply. Owed grant present => this
-			// is a reply (spend it); otherwise it is a start, allowed
-			// only in open mode, by a known starter, or by /invite.
 			// No sessionId means no ledger identity to charge: refuse
 			// before notice handling so kicks cannot be evaded by
 			// omitting it.
@@ -332,9 +316,7 @@ function createPeerApp(
 		description: "An attended pi session reachable for peer chat over A2A",
 		supportedInterfaces: [
 			{
-				// Placeholder: listenPeerApp stamps the bound port before
-				// the server can answer, so the card never misadvertises.
-				url: "http://127.0.0.1:0/",
+				url: `http://127.0.0.1:${port}/`,
 				protocolBinding: "JSONRPC",
 				protocolVersion: "1.0",
 				tenant: "",
@@ -363,8 +345,6 @@ function createPeerApp(
 		agentCardProvider: async () => card,
 	});
 	const app = express();
-	// Card stays open on loopback; RPC requires this session's token.
-	// Callers read it from the same-uid discovery files.
 	app.use("/.well-known/agent-card.json", cardHandler);
 	app.use(bearerAuth(token));
 	app.use(express.json({ limit: 1_048_576 }));
@@ -380,7 +360,6 @@ function createPeerApp(
 export interface PeerListening {
 	server: Server;
 	port: number;
-	/** Reflect a /name change in the advertised AgentCard. */
 	rename: (label: string) => void;
 }
 
@@ -414,13 +393,9 @@ export async function listenPeerApp(
 	state: PeerState,
 	hooks: PeerServerHooks,
 ): Promise<PeerListening> {
-	const { app, card } = createPeerApp(label, token, state, hooks);
-	const iface = card.supportedInterfaces[0];
 	let lastError: unknown;
 	for (let port = PORT_BASE; port < PORT_BASE + PORT_SPAN; port++) {
-		if (iface) {
-			iface.url = `http://127.0.0.1:${port}/`;
-		}
+		const { app, card } = createPeerApp(label, token, state, hooks, port);
 		try {
 			const server = await listenOnce(app, port);
 			return {

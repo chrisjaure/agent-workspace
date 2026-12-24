@@ -12,18 +12,17 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
-/**
- * Discovery dir shared by all local sessions (exported for tests):
- * <XDG_STATE_HOME|~/.local/state>/agent-workspace/peers, the same
- * state-base resolution as subagents/registry.ts (machine-wide, not
- * per-workspace), deliberately duplicated locally: extensions do not
- * import each other (M5 amended by the maintainer on this point).
- * PI_PEER_DISCOVERY_DIR overrides it so the test suite
- * can run fake sessions against a private roster, invisible to panes.
- */
 const DISCOVERY_DIR_MODE = 0o700;
 const HIGHEST_PORT = 65_535;
 
+/**
+ * Discovery dir shared by all local sessions:
+ * <XDG_STATE_HOME|~/.local/state>/agent-workspace/peers, the same
+ * state-base resolution as subagents/registry.ts (machine-wide, not
+ * per-workspace), resolved locally so peer-chat does not import
+ * subagents/. PI_PEER_DISCOVERY_DIR overrides it so the test suite
+ * can run fake sessions against a private roster, invisible to panes.
+ */
 export const DISCOVERY_DIR =
 	process.env.PI_PEER_DISCOVERY_DIR ??
 	path.join(
@@ -116,6 +115,7 @@ function parsePeerEntry(value: unknown): PeerEntry | undefined {
 	};
 }
 
+/** Live peers except `excludeSessionId`; prunes dead-pid entries as a side effect. */
 export function listPeers(excludeSessionId: string): Array<PeerEntry> {
 	let names: Array<string>;
 	try {

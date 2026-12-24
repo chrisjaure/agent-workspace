@@ -3,19 +3,6 @@
 // ledger), peer-client.ts (SendMessage transport); this file is the pi
 // wiring: opt-in resolution, lifecycle, tool and slash commands.
 //
-// Opt-in is off by default: --peer-inbox flag, settings.json
-// `peerChat.inbox`, /peer-inbox, or /invite (all startup defaults only;
-// the commands override for the session). Loaded inside a launched
-// subagent pane (AGENT_LOCAL_PORT / AGENT_INSTANCE_ID set, or
-// AGENT_DEPTH=1) the extension registers
-// nothing: subagents never peer sideways or down.
-// Security posture: loopback only; discovery files are 0600 in a 0700
-// state-dir subdir and carry that session's bearer token, so the trust
-// boundary is the local uid. The agent card is unauthenticated and
-// reveals only the label (default labels embed the cwd basename).
-// SessionId binding keys ledgers and resolves labels from live
-// discovery records (unknown ids fall back to claimed labels); it is
-// not authentication against a same-uid process.
 //
 // On the wire this is a message-mode A2A agent: SendMessage is acked
 // immediately with a Message, the text is injected into the live session
@@ -63,7 +50,6 @@ function textReply(text: string): TextReply {
 	return { content: [{ type: "text", text }], details: {} };
 }
 
-// One peer needs no list to pick from; several get a select dialog.
 // The dialog returns the chosen string, so duplicate labels are
 // disambiguated with cwd:port in the option text and the pick maps
 // back by index, never by label lookup.
@@ -86,9 +72,8 @@ async function pickPeer(
 	return index >= 0 ? peers[index] : undefined;
 }
 
-// Label fallback when the session has no /name: cwd basename plus ID
-// tail. Session IDs are time-ordered, so take the tail, not the
-// prefix (prefixes collide).
+// Session IDs are UUIDv7 (time-ordered), so take the tail, not the
+// prefix (prefixes collide across sessions started together).
 function fallbackLabel(ctx: ExtensionContext): string {
 	return `${path.basename(ctx.cwd)}-${ctx.sessionManager
 		.getSessionId()
@@ -116,10 +101,10 @@ export default function (pi: ExtensionAPI): void {
 	let discoveryPath: string | null = null;
 	// In-session opt-in from /peer-inbox or /invite; beats the startup
 	// default when session_start re-fires (reload) on this instance.
+	// Never written back to settings.
 	let sessionOverride: InboxSetting | null = null;
 	let uiRef: ExtensionContext["ui"] | null = null;
 
-	// peer_send registers inactive; human opt-in gestures activate it.
 	const setPeerSendActive = (active: boolean): void => {
 		try {
 			const current = pi.getActiveTools();
@@ -185,7 +170,7 @@ export default function (pi: ExtensionAPI): void {
 	const startListening = async (ctx: ExtensionContext): Promise<boolean> => {
 		if (listening) {
 			return true;
-		} // already listening
+		}
 		const sessionId = ctx.sessionManager.getSessionId();
 		const label = labelFor(ctx);
 		const token = randomBytes(TOKEN_BYTES).toString("hex");
@@ -234,8 +219,6 @@ export default function (pi: ExtensionAPI): void {
 		return true;
 	};
 
-	// /name edits rewrite the live discovery record and the card, or
-	// peers keep addressing the session by its old label.
 	pi.on("session_info_changed", async (event, ctx) => {
 		if (!state.me || !discoveryPath) {
 			return;
@@ -270,8 +253,7 @@ export default function (pi: ExtensionAPI): void {
 	// `peerChat.inbox` value (global pi/settings.json, or a trusted
 	// project's .pi/settings.json; Pi's SettingsManager already drops
 	// project settings for untrusted projects, so no trust check here).
-	// The /peer-inbox and /invite commands override it for the session
-	// and never write back. Unset everywhere means off (inert).
+	// Unset everywhere means off (inert).
 	const resolveInboxSetting = (): InboxSetting => {
 		const flag = pi.getFlag("peer-inbox");
 		if (flag === "off" || flag === "replies" || flag === "open") {
@@ -302,7 +284,7 @@ export default function (pi: ExtensionAPI): void {
 				}
 			}
 		} catch {
-			// Malformed settings fall through to off.
+			return "off";
 		}
 		return "off";
 	};
@@ -330,8 +312,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 		if (await startListening(ctx)) {
 			// A prior command opt-in survives a same-instance
-			// session_start re-fire with its tool. (A /reload that
-			// builds a fresh extension instance resets to config.)
+			// session_start re-fire with its tool.
 			if (sessionOverride !== null) {
 				setPeerSendActive(true);
 			}
@@ -347,7 +328,7 @@ export default function (pi: ExtensionAPI): void {
 		label: "Peer Send",
 		defaultActive: false,
 		description:
-			"Send a message to another live pi session that loaded the peer-chat experiment. If you hold a reply grant for them this send is a reply and spends it; otherwise it is a new start, which the peer's inbox may refuse (replies-only peers refuse starts from sessions they do not know; a human opens those with /invite). The peer sees the message in its own conversation. Use /peers labels. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
+			"Send a message to another live pi session with peer-chat enabled. If you hold a reply grant for them this send is a reply and spends it; otherwise it is a new start, which the peer's inbox may refuse (replies-only peers refuse starts from sessions they do not know; a human opens those with /invite). The peer sees the message in its own conversation. Use /peers labels. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
 		parameters: Type.Object({
 			peer: Type.String({
 				description: "Label of the target session, e.g. from /peers",
@@ -371,8 +352,6 @@ export default function (pi: ExtensionAPI): void {
 					`text is too long (${text.length} chars, max ${MAX_TEXT_CHARS}); shorten it.`,
 				);
 			}
-			// Off-mode sessions never scan the roster (scanning prunes
-			// other sessions' stale entries as a side effect).
 			if (!state.me) {
 				return textReply(
 					"This session is not listening (peer-chat off). A human enables it with /peer-inbox or /invite.",

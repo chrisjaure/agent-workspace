@@ -57,7 +57,7 @@ Accepted current constraints of the shipped delegation mechanism. An item leaves
 
 ## Peer chat
 
-`peer_send` (`pi/extensions/peer-chat/index.ts`) lets attended root sessions talk to each other over A2A message-mode on loopback, by explicit human invitation. It is the peer channel ADR-0013 reserves A2A for; local subagent dispatch stays on the private wire above, and the peer extension imports nothing from `pi/extensions/subagents/`. Ownership: `index.ts` owns gating, opt-in, lifecycle, and the tool/commands; `peer-app.ts` owns the A2A server and the grant ledger; `peer-client.ts` owns SendMessage transport; `discovery.ts` owns the roster files.
+`peer_send` (`pi/extensions/peer-chat/index.ts`) lets attended root sessions talk to each other over A2A message-mode on loopback, by explicit human invitation. It is the peer channel ADR-0013 reserves A2A for; local subagent dispatch stays on the private wire above, and the peer extension imports nothing from `pi/extensions/subagents/`. Ownership: `index.ts` owns gating, opt-in, lifecycle, and the `peer_send` tool; `commands.ts` owns the slash commands and reaches lifecycle state only through callbacks; `peer-app.ts` owns the A2A server and the grant ledger; `peer-client.ts` owns SendMessage transport; `discovery.ts` owns the roster files.
 
 Boundary contract:
 

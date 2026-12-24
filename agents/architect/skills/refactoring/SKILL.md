@@ -5,8 +5,6 @@ description: "Use when asked to judge, survey, or plan a refactoring, cleanup, d
 
 # refactoring
 
-This skill is scoped to `architect`, a read-only direction reviewer. Apply the survey and judgment parts only. Never edit files, run tests or benchmarks, create commits, or open PRs. When the request asks for the refactoring itself, deliver the ranked plan plus the process below as recommendations for the implementing agent.
-
 Posture: refactoring buys future change speed and safety, not present behavior. The failure mode being suppressed is _churn disguised as improvement_: moving code because it is long, treating a smell label as proof instead of a hypothesis, or continuing after the remaining pieces cost more to extract than they return.
 
 ## Find the rules, do not assume them

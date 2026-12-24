@@ -391,6 +391,7 @@ describe("compileDefinition validation", () => {
 		const compiled = compile(
 			VALID_DEF.replace("model:", "mode: ephemeral\nmodel:"),
 		);
+		assert.equal(compiled.definition.model, "test/model");
 	});
 
 	test("invalid thinking is permanent", () => {

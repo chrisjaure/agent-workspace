@@ -52,7 +52,7 @@ Trivial typo or format-only edits skip steps 1 to 2: verify the fix against the 
 
 ### Document stable contracts, not volatile specifics
 
-- **Don't:** hand-copy flag lists, counts, versions, timeouts, or internal file paths into durable prose unless those specifics are the document's purpose (a runbook, a compatibility table, a layout doc).
+- **Don't:** hand-copy flag lists, counts, versions, timeouts, or internal file paths into durable prose unless those specifics are the document's purpose (a runbook, a compatibility table, a layout doc). Don't swap a volatile specific for a parenthetical pointer to where it lives in code ("timeout defined in the script") when the pointer does not help the reader do this document's job.
 - **Do instead:** document the capability, intent, and constraint, which change rarely, and point at `--help`, configuration, or the public entry point for specifics that change often. Refer to components by their public names, not their internal layout, so refactors do not invalidate the doc. When specifics are the document's purpose, prefer generation or a drift check. Test each specific, and any pointer to where it lives, by reader value given this document's goal: if it does not help the reader do that job, omit it. A parenthetical pointer to code ("timeout defined in the script") is the worst of both: it saves no lookup, rots when the value moves, and must still be maintained. Point by linking a canonical home when the specific is a contract the reader needs; in the owning contract doc, naming the owning component is orientation, not a dangling pointer.
 
 ### Prefer generated or tested claims

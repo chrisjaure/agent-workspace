@@ -757,7 +757,9 @@ describe("peer-chat naming, bind retry, and off-mode inertness", () => {
 		await b.command("peer-inbox", "replies");
 		await a.command("invite", "spaced hello");
 		assert.ok(
-			a.notices.some((n) => n.includes("ambiguous")),
+			a.notices.some(
+				(n) => n.includes("ambiguous") && n.includes('"spaced name"'),
+			),
 			a.notices.join("\n"),
 		);
 		assert.equal(b.sent.length, 0);

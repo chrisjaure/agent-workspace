@@ -669,8 +669,12 @@ export default function (pi: ExtensionAPI): void {
 			const exact = rosterNow.filter((p) => p.label === label);
 			const spaced = rosterNow.filter((p) => p.label.startsWith(`${label} `));
 			if (exact.length > 1 || spaced.length > 0) {
+				const why =
+					spaced.length > 0
+						? `it is the start of the spaced label${spaced.length > 1 ? "s" : ""} ${spaced.map((p) => `"${p.label}"`).join(", ")}`
+						: "several live peers share that label";
 				ctx.ui.notify(
-					`peer-chat: "${label}" is ambiguous (labels can contain spaces or collide); run /invite with no args and pick from the list.`,
+					`peer-chat: "${label}" is ambiguous (${why}); the typed form cannot address it. Run /invite with no args and pick from the list.`,
 					"warning",
 				);
 				return;

@@ -594,7 +594,7 @@ describe("ensureSubagent lifecycle", () => {
 		const reg = parseJsonObject(readFileSync(regFile, "utf8"));
 		assert.equal(typeof reg.port, "number");
 		assert.equal(reg.paneId, "terminal_1");
-		assert.ok(!("defHash" in reg), "definition hash no longer recorded");
+		assert.ok(!("defHash" in reg));
 		assert.equal(reg.name, "tester");
 		assert.equal(reg.context, "ctx-spawn");
 		assert.ok(
@@ -874,9 +874,6 @@ describe("ensureSubagent lifecycle", () => {
 		};
 		writeRegistry(file, valid);
 		assert.deepEqual(readRegistry(file), valid);
-		// Registries written before defHash was removed remain readable.
-		writeFileSync(file, JSON.stringify({ ...valid, defHash: "legacy" }));
-		assert.equal(readRegistry(file).port, valid.port);
 		for (const bad of [
 			"not json",
 			JSON.stringify({ ...valid, port: -1 }),
@@ -890,6 +887,25 @@ describe("ensureSubagent lifecycle", () => {
 			writeFileSync(file, bad);
 			assert.deepEqual(readRegistry(file), {}, `rejects: ${bad.slice(0, 40)}`);
 		}
+	});
+
+	test("readRegistry ignores unknown extra fields", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "registry-test-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const file = path.join(dir, "x.json");
+		writeFileSync(
+			file,
+			JSON.stringify({
+				port: 9921,
+				paneId: "terminal_1",
+				name: "tester",
+				context: "c",
+				label: "l",
+				token: "tok",
+				defHash: "legacy",
+			}),
+		);
+		assert.equal(readRegistry(file).port, 9921);
 	});
 
 	test("validation: depth cap, invalid name/context are permanent", async () => {

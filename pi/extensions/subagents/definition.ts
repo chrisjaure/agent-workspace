@@ -255,7 +255,6 @@ const THINKING_LEVELS = new Set([
 	"xhigh",
 ]);
 
-/** Direct-child directories of agents/<name>/skills/, sorted by name. */
 function privateSkillPaths(
 	workspaceRoot: string,
 	agentName: string,
@@ -281,7 +280,6 @@ function privateSkillPaths(
 	return out;
 }
 
-/** Validate a definition and compile the Pi argv for its pane. */
 export function compileDefinition(input: CompileInput): CompiledDefinition {
 	const { agentName, text, workspaceRoot, sessionId } = input;
 	const def = parseDefinition(text);

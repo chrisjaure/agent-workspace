@@ -756,7 +756,6 @@ export function loadLaunchTarget(
 			`launch: no agent definition at agents/${name}/AGENT.md`,
 		);
 	}
-	// Read once: parse and compile see the same bytes.
 	const definitionText = readFileSync(definitionPath, "utf8");
 	const sessionId = `agent-${name}-${contextId}`;
 	const compiled = compileDefinition({
@@ -862,11 +861,6 @@ export async function ensureSubagent(
 		token: reg.token ?? "",
 	});
 
-	// A registry is stale when the pane was launched under a different
-	// effective agent dir (including registries written without
-	// agentDir): reuse would keep serving under the old environment.
-	// Definition content changes do not stale a registry; they apply
-	// at the next fresh pane launch.
 	const registryStale = (reg: Partial<Registry>) =>
 		(reg.agentDir ?? "") !== effectiveAgentDir;
 
@@ -918,13 +912,6 @@ export async function ensureSubagent(
 		rmSync(registryFile, { force: true });
 	};
 
-	// Environment change, pre-lock: a registry written under a
-	// different effective agent dir must not be reused, even when a
-	// foreign lock dir exists (a stale lock over a live pane in the
-	// wrong environment would otherwise serve indefinitely). With no
-	// lock we close and respawn right away; with a lock held, reuse is
-	// refused here and the lock loop below serializes the respawn
-	// (closing the pane under the lock).
 	if (!existsSync(lockDir) && existsSync(registryFile)) {
 		if (registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
@@ -975,7 +962,6 @@ export async function ensureSubagent(
 	}
 
 	try {
-		// Environment-change and reuse re-checks under the lock.
 		if (existsSync(registryFile) && registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
 		}

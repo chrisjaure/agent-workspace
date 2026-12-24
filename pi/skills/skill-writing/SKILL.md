@@ -6,7 +6,7 @@ disable-model-invocation: false
 
 # skill-writing
 
-Posture: writing-first. The audit checks below are quality gates inside the writing workflow, and a standalone read-only audit is the same checks without the edits, run only when the user asks for an audit. The failure modes being suppressed are _description bloat_ (creeping toward the character cap), _unquoted judgment_ (a finding no quote supports), _overfitting_ (patching a description with the literal words from one failing query), _silent coupling_ (a skill that only works next to its home repo or siblings), and _assumed invocation_ (choosing who may trigger a skill without asking). Pair with a separate security scanner for third-party skills; this skill judges best practice and triggering, not malicious instructions.
+Posture: writing-first. The audit checks below are quality gates inside the writing workflow, and a standalone read-only audit is the same checks without the edits, run only when the user asks for an audit. The failure modes being suppressed are _description bloat_ (creeping toward the character cap), _unquoted judgment_ (a finding no quote supports), _overfitting_ (patching a description with the literal words from one failing query), _silent coupling_ (a skill that only works next to its home repo or siblings), and _assumed invocation_ (choosing who may trigger a skill without asking).
 
 ## Modes
 
@@ -15,7 +15,7 @@ Posture: writing-first. The audit checks below are quality gates inside the writ
 
 ## Choosing invocation mode
 
-Always ask the user, and present the criteria that actually apply to this skill, not a generic trade-off. State your lean with its evidence; the user decides. There are three placements, not two:
+Always ask the user, and present the criteria that actually apply to this skill, not a generic trade-off. State your lean with its evidence; the user decides. There are three options:
 
 - **Model-invocable:** discovered globally, triggers from `description`.
 - **User-invoked only:** discovered, but only loads when the user invokes it explicitly.

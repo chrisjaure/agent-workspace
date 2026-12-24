@@ -15,7 +15,7 @@
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -113,19 +113,29 @@ function listAgents(): string {
 		if (!existsSync(dir)) {
 			continue;
 		}
-		const lines = readdirSync(dir)
-			.filter((f) => f.endsWith(".md"))
-			.sort()
-			.map((f) => {
-				const name = f.replace(/\.md$/, "");
-				try {
-					const def = parseDefinition(readFileSync(path.join(dir, f), "utf8"));
-					return `- ${name}: ${def.description.replaceAll(/\s+/g, " ").trim()}`;
-				} catch (error) {
-					const msg = error instanceof Error ? error.message : String(error);
-					return `- ${name}: (definition failed to parse: ${msg})`;
+		const folders: Array<string> = [];
+		for (const entry of readdirSync(dir).sort()) {
+			try {
+				if (statSync(path.join(dir, entry)).isDirectory()) {
+					folders.push(entry);
 				}
-			});
+			} catch {
+				// Broken symlink or raced removal: not an agent folder.
+			}
+		}
+		const lines = folders.map((name) => {
+			const definitionPath = path.join(dir, name, "AGENT.md");
+			if (!existsSync(definitionPath)) {
+				return `- ${name}: (missing AGENT.md)`;
+			}
+			try {
+				const def = parseDefinition(readFileSync(definitionPath, "utf8"));
+				return `- ${name}: ${def.description.replaceAll(/\s+/g, " ").trim()}`;
+			} catch (error) {
+				const msg = error instanceof Error ? error.message : String(error);
+				return `- ${name}: (definition failed to parse: ${msg})`;
+			}
+		});
 		if (lines.length) {
 			return lines.join("\n");
 		}

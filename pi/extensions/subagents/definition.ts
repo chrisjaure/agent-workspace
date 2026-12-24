@@ -1,4 +1,4 @@
-// Agent definition compiler: parse an agents/<name>.md definition
+// Agent definition compiler: parse an agents/<name>/AGENT.md definition
 // (YAML frontmatter + system prompt body), validate it, and compile
 // it to the Pi argv used for a subagent pane. Frontmatter is parsed
 // with the yaml package (the same parser Pi uses for skill
@@ -22,13 +22,11 @@
 // Validation failures are permanent: retrying the same launch with the
 // same definition cannot succeed. Callers map LauncherError.permanent
 // to a non-retryable launcher_error.
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { toJsonObject } from "./wire.ts";
 
-const DEFINITION_HASH_CHARS = 32;
 const MAX_MAX_TURNS_DIGITS = 6;
 
 export type LauncherErrorKind = "launcher_error" | "timeout" | "aborted";
@@ -235,7 +233,6 @@ export interface CompileInput {
 
 export interface CompiledDefinition {
 	definition: ParsedDefinition;
-	hash: string;
 	argv: Array<string>;
 	/** Comma-joined tools allowlist after MCP augmentation ("" when none). */
 	toolsCsv: string;
@@ -258,22 +255,38 @@ const THINKING_LEVELS = new Set([
 	"xhigh",
 ]);
 
-/**
- * Validate a definition and compile the Pi argv for its pane. The text
- * is parsed and hashed from the same bytes so a concurrent edit cannot
- * split metadata from instructions.
- */
+function privateSkillPaths(
+	workspaceRoot: string,
+	agentName: string,
+): Array<string> {
+	const skillsDir = path.join(workspaceRoot, "agents", agentName, "skills");
+	let entries: Array<string>;
+	try {
+		entries = readdirSync(skillsDir);
+	} catch {
+		return [];
+	}
+	const out: Array<string> = [];
+	for (const entry of entries.sort()) {
+		const candidate = path.join(skillsDir, entry);
+		try {
+			if (statSync(candidate).isDirectory()) {
+				out.push(candidate);
+			}
+		} catch {
+			// Broken symlink or raced removal: not a skill Pi could load.
+		}
+	}
+	return out;
+}
+
 export function compileDefinition(input: CompileInput): CompiledDefinition {
 	const { agentName, text, workspaceRoot, sessionId } = input;
 	const def = parseDefinition(text);
-	const hash = createHash("sha256")
-		.update(text)
-		.digest("hex")
-		.slice(0, DEFINITION_HASH_CHARS);
 
 	if (def.name !== agentName) {
 		throw permanentError(
-			`launch: definition ${def.name || "<missing>"} does not match filename ${agentName}`,
+			`launch: definition ${def.name || "<missing>"} does not match folder ${agentName}`,
 		);
 	}
 	if (def.model === "") {
@@ -309,7 +322,9 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	// Skills scoping: when the definition declares skills (even empty),
 	// discovery is disabled and only the named skills load. Bare names
 	// resolve under pi/skills/; values containing / resolve from the
-	// workspace root. Unknown skills fail fast.
+	// workspace root. Unknown skills fail fast. Private skills under
+	// agents/<name>/skills/ always load in addition: Pi validates each
+	// directory and decides name collisions itself.
 	const skillPaths: Array<string> = [];
 	if (def.skillsPresent && def.skills.length > 0) {
 		for (const skill of def.skills) {
@@ -322,6 +337,11 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 				);
 			}
 			skillPaths.push(skillPath);
+		}
+	}
+	for (const privatePath of privateSkillPaths(workspaceRoot, agentName)) {
+		if (!skillPaths.includes(privatePath)) {
+			skillPaths.push(privatePath);
 		}
 	}
 
@@ -401,9 +421,9 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	}
 	if (def.skillsPresent) {
 		argv.push("--no-skills");
-		for (const skillPath of skillPaths) {
-			argv.push("--skill", skillPath);
-		}
+	}
+	for (const skillPath of skillPaths) {
+		argv.push("--skill", skillPath);
 	}
 	if (mcpDisabled) {
 		argv.push("--no-mcp");
@@ -422,5 +442,5 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	// Pi auto-discovers extensions/subagents/index.ts in the pane's
 	// agent dir, which composes the receiver; do not also pass -e.
 
-	return { definition: def, hash, argv, toolsCsv, skillPaths };
+	return { definition: def, argv, toolsCsv, skillPaths };
 }

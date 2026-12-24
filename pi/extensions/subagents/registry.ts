@@ -46,7 +46,6 @@ export interface Registry {
 	context: string;
 	label: string;
 	token: string;
-	defHash: string;
 	/** Launcher-minted receiver identity checked against /health on reuse. */
 	instanceId?: string;
 	/** Effective pane agent dir at launch ("" when inherited). Absent in registries written without agentDir, which reuse must treat as stale. */
@@ -70,11 +69,23 @@ export function agentStateDir(
 // partial record) reads as empty: callers then skip reuse and
 // allocation rewrites the file, instead of acting on corrupt values
 // (for example a negative port reaching the bind check).
+const REGISTRY_KEYS = new Set([
+	"port",
+	"paneId",
+	"name",
+	"context",
+	"label",
+	"token",
+	"agentDir",
+	"instanceId",
+]);
+
 function isValidRegistry(value: unknown): value is Registry {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		return false;
 	}
 	return (
+		Object.keys(value).every((key) => REGISTRY_KEYS.has(key)) &&
 		"port" in value &&
 		typeof value.port === "number" &&
 		Number.isInteger(value.port) &&
@@ -94,9 +105,6 @@ function isValidRegistry(value: unknown): value is Registry {
 		"token" in value &&
 		typeof value.token === "string" &&
 		value.token.length > 0 &&
-		"defHash" in value &&
-		typeof value.defHash === "string" &&
-		value.defHash.length > 0 &&
 		(!("agentDir" in value) ||
 			value.agentDir === undefined ||
 			typeof value.agentDir === "string") &&

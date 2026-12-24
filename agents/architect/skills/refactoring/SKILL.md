@@ -9,7 +9,7 @@ This skill is scoped to `architect`, a read-only direction reviewer. Apply the s
 
 Posture: refactoring buys future change speed and safety, not present behavior. The failure mode being suppressed is _churn disguised as improvement_: moving code because it is long, treating a smell label as proof instead of a hypothesis, or continuing after the remaining pieces cost more to extract than they return.
 
-Adapted from the generic refactoring-specialist workflow to this workspace. Local rules in `AGENTS.md`, `CONTRIBUTING.md`, and `docs/architecture.md` override any conflicting generic instruction.
+Adapted from the generic refactoring-specialist workflow to this workspace. Local rules in `AGENTS.md`, `CONTRIBUTING.md`, and `docs/architecture.md` override any conflicting generic instruction. Paths and examples naming this workspace are illustrative; the target repository's governing documents and layout win where they differ.
 
 ## Scope gate
 

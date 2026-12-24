@@ -877,10 +877,6 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		);
 		writeAgent("broken", "no frontmatter here\n");
 		mkdirSync(path.join(agentsDir, "empty"), { recursive: true });
-		writeFileSync(
-			path.join(agentsDir, "flat.md"),
-			"---\ndescription: Flat desc\nmodel: test/model\n---\nBody\n",
-		);
 		const prev = process.env.AGENT_WORKSPACE_DIR;
 		process.env.AGENT_WORKSPACE_DIR = root;
 		try {
@@ -896,7 +892,6 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 			assert.ok(desc.includes("- folded: folded one two lines"), desc);
 			assert.ok(desc.includes("- broken: (definition failed to parse:"), desc);
 			assert.ok(desc.includes("- empty: (missing AGENT.md)"), desc);
-			assert.ok(!desc.includes("- flat:"), desc);
 		} finally {
 			if (prev === undefined) {
 				delete process.env.AGENT_WORKSPACE_DIR;

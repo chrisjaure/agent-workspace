@@ -4,6 +4,13 @@
 // unauthenticated /health probe. Job calls (submit/get/cancel) and
 // their policy live in client.ts; launch/reuse policy (including the
 // launcher's TCP port-occupancy distinction) lives in launcher.ts.
+// JSON-value parsing itself lives in ../lib/json.ts and is re-exported
+// here for existing wire consumers.
+import { toJsonObject } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
+
+export { toJsonObject, toJsonValue } from "../lib/json.ts";
+export type { JsonObject, JsonValue } from "../lib/json.ts";
 
 export const LOCAL_WIRE_PROTOCOL = "local-wire/1";
 
@@ -19,61 +26,6 @@ export interface HealthExpectation {
 	name: string;
 	/** When set (including ""), the snapshot instanceId must equal it. */
 	instanceId?: string;
-}
-
-export type JsonValue =
-	| string
-	| number
-	| boolean
-	| null
-	| Array<JsonValue>
-	| JsonObject;
-
-export interface JsonObject {
-	[key: string]: JsonValue;
-}
-
-export function toJsonValue(value: unknown): JsonValue | undefined {
-	switch (typeof value) {
-		case "string":
-		case "number":
-		case "boolean":
-			return value;
-		case "object": {
-			if (value === null) {
-				return null;
-			}
-			if (Array.isArray(value)) {
-				const out: Array<JsonValue> = [];
-				for (const item of value) {
-					const parsed = toJsonValue(item);
-					if (parsed === undefined) {
-						return undefined;
-					}
-					out.push(parsed);
-				}
-				return out;
-			}
-			const entries: Array<[string, JsonValue]> = [];
-			for (const [key, entry] of Object.entries(value)) {
-				const parsed = toJsonValue(entry);
-				if (parsed === undefined) {
-					return undefined;
-				}
-				entries.push([key, parsed]);
-			}
-			return Object.fromEntries(entries);
-		}
-		default:
-			return undefined;
-	}
-}
-
-export function toJsonObject(value: unknown): JsonObject | undefined {
-	const parsed = toJsonValue(value);
-	return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-		? parsed
-		: undefined;
 }
 
 export function healthMatchesSnapshot(

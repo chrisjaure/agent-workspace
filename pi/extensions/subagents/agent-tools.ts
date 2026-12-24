@@ -41,6 +41,7 @@ import {
 } from "./delegate-errors.ts";
 import type { DelegateErrorKind } from "./delegate-errors.ts";
 import { attachmentRefs, MAX_ATTACHMENTS } from "./delegate-attachments.ts";
+import { formatCharCount, previewOneLine } from "../lib/render-text.ts";
 import { toJsonObject } from "./wire.ts";
 import type { JsonObject } from "./wire.ts";
 
@@ -62,21 +63,6 @@ const HTTP_STATUS_NOT_FOUND = 404;
 const TASK_PREVIEW_CHARS = 80;
 const QUESTION_PREVIEW_CHARS = 120;
 const TASK_ID_PREVIEW_CHARS = 13;
-const CHARS_PER_KILO = 1000;
-
-/** Whitespace-collapsed one-line preview, ellipsised past maxChars. */
-function previewOneLine(text: string, maxChars: number): string {
-	const flat = text.replaceAll(/\s+/g, " ").trim();
-	return flat.length <= maxChars
-		? flat
-		: `${flat.slice(0, maxChars - "...".length)}...`;
-}
-
-function formatCharCount(chars: number): string {
-	return chars >= CHARS_PER_KILO
-		? `${(chars / CHARS_PER_KILO).toFixed(1)}k chars`
-		: `${chars} chars`;
-}
 
 // Renderers parse display fields from the JSON content text: execute()
 // returns JSON.stringify(details), while result.details widens to unknown

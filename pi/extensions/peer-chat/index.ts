@@ -12,6 +12,9 @@ import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import path from "node:path";
 import { Type } from "typebox";
+import { Box, MouseRegion, Text } from "@earendil-works/pi-tui";
+import { formatCharCount, previewOneLine } from "../lib/render-text.ts";
+import { toJsonObject } from "../lib/json.ts";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -34,6 +37,7 @@ export { DISCOVERY_DIR };
 export type { PeerEntry };
 
 const LOOP_CAP = 6;
+const PREVIEW_CHARS = 120;
 const LABEL_TAIL_CHARS = 6;
 const TOKEN_BYTES = 24;
 
@@ -48,6 +52,33 @@ interface TextReply {
 
 function textReply(text: string): TextReply {
 	return { content: [{ type: "text", text }], details: {} };
+}
+
+interface PeerMsgDetails {
+	from: string;
+	contextId: string | undefined;
+	invite: boolean;
+	text: string | undefined;
+}
+
+function parsePeerMsgDetails(details: unknown): PeerMsgDetails {
+	const fallback: PeerMsgDetails = {
+		from: "unknown peer",
+		contextId: undefined,
+		invite: false,
+		text: undefined,
+	};
+	const peerChat = toJsonObject(toJsonObject(details)?.peerChat);
+	if (!peerChat) {
+		return fallback;
+	}
+	return {
+		from: typeof peerChat.from === "string" ? peerChat.from : fallback.from,
+		contextId:
+			typeof peerChat.contextId === "string" ? peerChat.contextId : undefined,
+		invite: peerChat.invite === true,
+		text: typeof peerChat.text === "string" ? peerChat.text : undefined,
+	};
 }
 
 // The dialog returns the chosen string, so duplicate labels are
@@ -120,6 +151,51 @@ export default function (pi: ExtensionAPI): void {
 			// Hosts without tool-registry access simply never activate it.
 		}
 	};
+
+	// Collapsed by default with a one-line preview; click (or the
+	// global ctrl+o) toggles. Click state is closure-local: Pi rebuilds
+	// renderer output on global toggle/invalidate, resetting it to the
+	// global expanded state.
+	pi.registerMessageRenderer?.("peer-msg", (message, options, theme) => {
+		if (typeof message.content !== "string") {
+			return undefined;
+		}
+		const content = message.content;
+		const details = parsePeerMsgDetails(message.details);
+		const kind = details.invite
+			? "peer invite"
+			: content.startsWith("[Notice from peer session")
+				? "peer notice"
+				: "peer message";
+		const rawText = details.text ?? content;
+		let collapsed = theme.fg(
+			"accent",
+			`${kind} from "${details.from}"${details.contextId ? ` \u00b7 ${details.contextId}` : ""}`,
+		);
+		collapsed += theme.fg(
+			"toolOutput",
+			`: ${previewOneLine(rawText, PREVIEW_CHARS)}`,
+		);
+		collapsed += theme.fg(
+			"dim",
+			` \u00b7 ${formatCharCount(rawText.length)} (${options.keyHint("app.tools.expand", "ctrl+o")} or click to expand)`,
+		);
+		const expandedText = theme.fg("toolOutput", content);
+		let expanded = options.expanded;
+		const body = new Text(expanded ? expandedText : collapsed, 0, 0);
+		const box = new Box(options.outputPad, 1, (t) =>
+			theme.bg("customMessageBg", t),
+		);
+		box.addChild(body);
+		return new MouseRegion(box, (event) => {
+			if (event.type !== "click" || event.button !== "left") {
+				return undefined;
+			}
+			expanded = !expanded;
+			body.setText(expanded ? expandedText : collapsed);
+			return { handled: true };
+		});
+	});
 
 	const deliverInbound = (
 		text: string,

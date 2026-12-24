@@ -51,6 +51,42 @@ interface ToolDef {
 	) => Promise<{ content: Array<{ text: string }> }>;
 }
 
+interface FakeMouseEvent {
+	type: string;
+	button: string;
+	x: number;
+	y: number;
+	screenX: number;
+	screenY: number;
+	width: number;
+	height: number;
+	shift: boolean;
+	alt: boolean;
+	ctrl: boolean;
+}
+
+interface FakeMouseResult {
+	handled?: boolean;
+}
+
+interface RenderedComponent {
+	render: (width: number) => ReadonlyArray<string>;
+	handleMouse?: (event: FakeMouseEvent) => FakeMouseResult | undefined;
+}
+
+type MessageRendererFn = (
+	message: { content: string; details?: unknown },
+	options: {
+		expanded: boolean;
+		outputPad: number;
+		keyHint: (action: string, fallback: string) => string;
+	},
+	theme: {
+		fg: (color: string, text: string) => string;
+		bg: (color: string, text: string) => string;
+	},
+) => RenderedComponent | undefined;
+
 interface SentMessage {
 	content: string;
 	from: string;
@@ -69,6 +105,7 @@ class FakeSession {
 		string,
 		{ handler: (args: string, ctx: unknown) => Promise<void> }
 	>();
+	messageRenderers = new Map<string, MessageRendererFn>();
 	sent: Array<SentMessage> = [];
 	notices: Array<string> = [];
 	inputTitles: Array<string> = [];
@@ -109,6 +146,12 @@ class FakeSession {
 			def: { handler: (args: string, ctx: unknown) => Promise<void> },
 		) => {
 			this.commands.set(name, def);
+		},
+		registerMessageRenderer: (
+			customType: string,
+			renderer: MessageRendererFn,
+		) => {
+			this.messageRenderers.set(customType, renderer);
 		},
 		registerFlag: (name: string, def: { default?: boolean | string }) => {
 			this.flagDefs.set(name, def);
@@ -847,5 +890,104 @@ describe("peer-chat naming, bind retry, and off-mode inertness", () => {
 			!existsSync(sentinel),
 			"listening scan should prune the dead entry",
 		);
+	});
+});
+
+const click = (button: string): FakeMouseEvent => ({
+	type: "click",
+	button,
+	x: 2,
+	y: 1,
+	screenX: 2,
+	screenY: 1,
+	width: 80,
+	height: 3,
+	shift: false,
+	alt: false,
+	ctrl: false,
+});
+
+describe("peer-msg rendering", () => {
+	const recordingTheme = {
+		fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
+		bg: (_color: string, text: string) => text,
+	};
+
+	test("collapsed shows preview only; left click toggles full body", async () => {
+		const s = await loadSession();
+		const renderer = s.messageRenderers.get("peer-msg");
+		assert.ok(renderer, "peer-msg renderer registered");
+		const rawText = `${"hello ".repeat(40)}TAIL-MARKER`;
+		const content = `[Message from peer session "peer-x" (not your human), A2A context chat-1:\n\n${rawText}\n\nIf this is addressed to you and needs a response, reply with peer_send.]`;
+		const component = renderer(
+			{
+				content,
+				details: {
+					peerChat: {
+						from: "peer-x",
+						contextId: "chat-1",
+						invite: false,
+						text: rawText,
+					},
+				},
+			},
+			{ expanded: false, outputPad: 1, keyHint: (_a, fallback) => fallback },
+			recordingTheme,
+		);
+		assert.ok(component, "renderer returned a component");
+		const rendered = () =>
+			component.render(80).join("\n").replaceAll(/\s+/g, " ");
+		const collapsed = rendered();
+		assert.match(collapsed, /peer message from "peer-x"/);
+		assert.ok(collapsed.includes("chat-1"));
+		assert.ok(collapsed.includes("hello hello"));
+		assert.ok(!collapsed.includes("TAIL-MARKER"));
+		assert.ok(collapsed.includes("or click to expand"));
+		assert.ok(component.handleMouse, "component handles mouse events");
+		component.handleMouse(click("right"));
+		assert.ok(!rendered().includes("TAIL-MARKER"));
+		component.handleMouse(click("left"));
+		const expanded = rendered();
+		assert.ok(expanded.includes("TAIL-MARKER"));
+		assert.ok(expanded.includes("A2A context chat-1"));
+		component.handleMouse(click("left"));
+		assert.ok(!rendered().includes("TAIL-MARKER"));
+	});
+
+	test("global expanded starts expanded; invite kind and missing details fall back", async () => {
+		const s = await loadSession();
+		const renderer = s.messageRenderers.get("peer-msg");
+		assert.ok(renderer, "peer-msg renderer registered");
+		const options = {
+			expanded: true,
+			outputPad: 1,
+			keyHint: (_a: string, fallback: string) => fallback,
+		};
+		const invite = renderer(
+			{
+				content: "[Peer session invited you]\n\nSECRET-INVITE",
+				details: {
+					peerChat: {
+						from: "peer-y",
+						contextId: "chat-2",
+						invite: true,
+						text: "SECRET-INVITE",
+					},
+				},
+			},
+			options,
+			recordingTheme,
+		);
+		assert.ok(invite, "invite renderer returned a component");
+		assert.ok(invite.render(80).join("\n").includes("SECRET-INVITE"));
+		const legacy = renderer(
+			{ content: "legacy body without details" },
+			{ ...options, expanded: false },
+			recordingTheme,
+		);
+		assert.ok(legacy, "legacy renderer returned a component");
+		const legacyText = legacy.render(80).join("\n").replaceAll(/\s+/g, " ");
+		assert.ok(legacyText.includes("unknown peer"));
+		assert.ok(legacyText.includes("legacy body without details"));
 	});
 });

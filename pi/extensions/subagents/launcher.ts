@@ -560,6 +560,232 @@ export function defaultSurface(env: NodeJS.ProcessEnv = process.env): Surface {
 	};
 }
 
+export interface PortAllocation {
+	port: number;
+	token: string;
+	instanceId: string;
+}
+
+/**
+ * Allocate a port under the global allocation lock, then reserve it
+ * in this instance's registry BEFORE spawning: concurrent launchers
+ * for other agents skip registered ports, so two launches cannot
+ * claim one port. Prefer the registered port when free, else scan
+ * upward. `portRange` is a test seam (default the production range).
+ */
+export async function allocatePort(args: {
+	stateDir: string;
+	registryFile: string;
+	allocLockDir: string;
+	lockTimeoutMs: number;
+	signal?: AbortSignal;
+	portRange?: readonly [number, number];
+	reservation: Omit<Registry, "port" | "paneId" | "token" | "instanceId">;
+}): Promise<PortAllocation> {
+	const [firstPort, lastPort] = args.portRange ?? [FIRST_PORT, LAST_PORT];
+	const allocLock = await acquireLock(args.allocLockDir, {
+		timeoutMs: args.lockTimeoutMs,
+		staleMs: 30_000,
+		label: "port allocation",
+		signal: args.signal,
+	});
+	try {
+		let port = 0;
+		const preferred = readRegistry(args.registryFile).port ?? 0;
+		if (preferred && (await portFree(preferred))) {
+			port = preferred;
+		} else {
+			const usedPorts = new Set<number>();
+			for (const entry of readdirSync(args.stateDir)) {
+				if (!entry.endsWith(REGISTRY_SUFFIX)) {
+					continue;
+				}
+				const p = readRegistry(path.join(args.stateDir, entry)).port ?? 0;
+				if (Number.isInteger(p) && p > 0) {
+					usedPorts.add(p);
+				}
+			}
+			for (let candidate = firstPort; candidate <= lastPort; candidate++) {
+				if (usedPorts.has(candidate)) {
+					continue;
+				}
+				if (await portFree(candidate)) {
+					port = candidate;
+					break;
+				}
+			}
+		}
+		if (!port) {
+			throw new LauncherError(
+				"launcher_error",
+				"launch: no free agent port found",
+			);
+		}
+		const token = randomBytes(TOKEN_BYTES).toString("hex");
+		const instanceId = randomUUID();
+		writeRegistry(args.registryFile, {
+			port,
+			paneId: null,
+			name: args.reservation.name,
+			context: args.reservation.context,
+			label: args.reservation.label,
+			token,
+			defHash: args.reservation.defHash,
+			agentDir: args.reservation.agentDir,
+			instanceId,
+		});
+		return { port, token, instanceId };
+	} finally {
+		allocLock.release();
+	}
+}
+
+type GateKnown = { health: HealthState; paneExists: boolean };
+
+/**
+ * One health probe under the lock classifies the registered port. A
+ * live registered pane whose listener does not match this registry
+ * (wrong-protocol rollout, recycled port, wedged or dead process) is
+ * closed and respawned by the caller, never allocated beside. A
+ * pane-less registry whose port is occupied cannot be closed by id
+ * and must not be allocated beside either: refuse the launch until
+ * the listener is gone. If the pane is gone but a foreign listener
+ * remains, drop the stale registry and let the allocation scan skip
+ * the busy port. Returns the classification to thread into the
+ * under-lock reuse check so a transient second-probe failure cannot
+ * strand a live pane the gate just classified as matching.
+ */
+async function applyRegisteredHealthGate(args: {
+	registryFile: string;
+	name: string;
+	signal?: AbortSignal;
+	surface: Surface;
+	closeRegisteredPane: () => Promise<void>;
+}): Promise<GateKnown | undefined> {
+	if (!existsSync(args.registryFile) || args.signal?.aborted) {
+		return undefined;
+	}
+	const reg = readRegistry(args.registryFile);
+	if (!reg.port) {
+		return undefined;
+	}
+	const state = await healthState(
+		reg.port,
+		args.name,
+		reg.instanceId ?? "",
+		args.signal,
+	);
+	if (!reg.paneId) {
+		if (state !== "free") {
+			throw new LauncherError(
+				"launcher_error",
+				`launch: registered port ${reg.port} for ${args.name} is occupied by a pane-less process; refusing to spawn a duplicate beside it`,
+			);
+		}
+		return undefined;
+	}
+	if (await args.surface.paneExists(reg.paneId)) {
+		if (state !== "match") {
+			await args.closeRegisteredPane();
+			return undefined;
+		}
+		return { health: state, paneExists: true };
+	}
+	if (state === "occupied") {
+		rmSync(args.registryFile, { force: true });
+	}
+	return undefined;
+}
+
+/**
+ * Poll /health until it matches this instance or the deadline
+ * passes. Returns false on timeout; throws abortedError when the
+ * caller signal fires. Cleanup policy (keep pane vs close pane)
+ * stays with the caller: the two outcomes differ deliberately.
+ */
+export async function waitUntilReady(args: {
+	port: number;
+	name: string;
+	instanceId: string;
+	signal?: AbortSignal;
+	timeoutMs: number;
+	pollMs: number;
+}): Promise<boolean> {
+	const deadline = Date.now() + args.timeoutMs;
+	while (Date.now() < deadline) {
+		if (args.signal?.aborted) {
+			throw abortedError();
+		}
+		if (
+			await healthMatches(args.port, args.name, args.instanceId, args.signal)
+		) {
+			return true;
+		}
+		await sleep(args.pollMs, args.signal);
+	}
+	if (args.signal?.aborted) {
+		throw abortedError();
+	}
+	return false;
+}
+
+export interface LaunchTarget {
+	workspaceRoot: string;
+	compiled: ReturnType<typeof compileDefinition>;
+	defHash: string;
+	effectiveAgentDir: string;
+}
+
+/**
+ * Resolve workspace, load and compile the definition, and apply the
+ * workspace agent-dir credential gate. Pure validation: no state
+ * dir, lock, or registry side effects.
+ */
+export function loadLaunchTarget(
+	name: string,
+	contextId: string,
+	workspaceRootOverride?: string,
+): LaunchTarget {
+	const workspaceRoot = workspaceRootOverride ?? resolveWorkspaceRoot();
+	if (!workspaceRoot) {
+		throw permanentError(
+			"launch: cannot resolve workspace root (no agents/ directory found from AGENT_WORKSPACE_DIR or cwd)",
+		);
+	}
+	const definitionPath = path.join(workspaceRoot, "agents", `${name}.md`);
+	if (!existsSync(definitionPath)) {
+		throw permanentError(`launch: no agent definition at agents/${name}.md`);
+	}
+	// Read once: parse, hash, and compile all see the same bytes.
+	const definitionText = readFileSync(definitionPath, "utf8");
+	const sessionId = `agent-${name}-${contextId}`;
+	const compiled = compileDefinition({
+		agentName: name,
+		text: definitionText,
+		workspaceRoot,
+		sessionId,
+	});
+	// The pane discovers its receiver (and tools) from the agent dir, and
+	// the workspace pi/ is the agent home regardless of the caller's cwd or
+	// exported PI_CODING_AGENT_DIR (docs/architecture.md). When the workspace
+	// has a pi/ directory, panes must use it: inheriting a foreign agent dir
+	// would silently serve another checkout's receiver and permission
+	// policy. Credentials live in that directory's auth.json, so a workspace
+	// pi/ without one cannot run a pane at all; fail clearly instead of
+	// falling back. Workspaces without pi/ keep the inherited agent dir.
+	const workspacePiDir = path.join(workspaceRoot, "pi");
+	const effectiveAgentDir = existsSync(workspacePiDir) ? workspacePiDir : "";
+	if (
+		effectiveAgentDir &&
+		!existsSync(path.join(workspacePiDir, "auth.json"))
+	) {
+		throw permanentError(
+			`launch: ${workspacePiDir} has no auth.json; subagent panes use the workspace agent dir and need credentials there (run pi /login with PI_CODING_AGENT_DIR=${workspacePiDir}, or link/copy auth.json into it)`,
+		);
+	}
+	return { workspaceRoot, compiled, defHash: compiled.hash, effectiveAgentDir };
+}
+
 /**
  * Ensure the subagent instance for (name, contextId) is running:
  * reuse a live pane, or spawn a fresh one (resuming the session file
@@ -605,45 +831,8 @@ export async function ensureSubagent(
 		);
 	}
 
-	const workspaceRoot = options.workspaceRoot ?? resolveWorkspaceRoot();
-	if (!workspaceRoot) {
-		throw permanentError(
-			"launch: cannot resolve workspace root (no agents/ directory found from AGENT_WORKSPACE_DIR or cwd)",
-		);
-	}
-	const definitionPath = path.join(workspaceRoot, "agents", `${name}.md`);
-	if (!existsSync(definitionPath)) {
-		throw permanentError(`launch: no agent definition at agents/${name}.md`);
-	}
-	// Read once: parse, hash, and compile all see the same bytes.
-	const definitionText = readFileSync(definitionPath, "utf8");
-	const sessionId = `agent-${name}-${contextId}`;
-	const compiled = compileDefinition({
-		agentName: name,
-		text: definitionText,
-		workspaceRoot,
-		sessionId,
-	});
-	const defHash = compiled.hash;
-
-	// The pane discovers its receiver (and tools) from the agent dir, and
-	// the workspace pi/ is the agent home regardless of the caller's cwd or
-	// exported PI_CODING_AGENT_DIR (docs/architecture.md). When the workspace
-	// has a pi/ directory, panes must use it: inheriting a foreign agent dir
-	// would silently serve another checkout's receiver and permission
-	// policy. Credentials live in that directory's auth.json, so a workspace
-	// pi/ without one cannot run a pane at all; fail clearly instead of
-	// falling back. Workspaces without pi/ keep the inherited agent dir.
-	const workspacePiDir = path.join(workspaceRoot, "pi");
-	const effectiveAgentDir = existsSync(workspacePiDir) ? workspacePiDir : "";
-	if (
-		effectiveAgentDir &&
-		!existsSync(path.join(workspacePiDir, "auth.json"))
-	) {
-		throw permanentError(
-			`launch: ${workspacePiDir} has no auth.json; subagent panes use the workspace agent dir and need credentials there (run pi /login with PI_CODING_AGENT_DIR=${workspacePiDir}, or link/copy auth.json into it)`,
-		);
-	}
+	const { workspaceRoot, compiled, defHash, effectiveAgentDir } =
+		loadLaunchTarget(name, contextId, options.workspaceRoot);
 
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
@@ -789,43 +978,13 @@ export async function ensureSubagent(
 		if (existsSync(registryFile) && registryStale(readRegistry(registryFile))) {
 			await closeRegisteredPane();
 		}
-		// One health probe under the lock classifies the registered
-		// port. A live registered pane whose listener does not match
-		// this registry (wrong-protocol rollout, recycled port, wedged
-		// or dead process) is closed and respawned below, never
-		// allocated beside. A pane-less registry whose port is occupied
-		// cannot be closed by id and must not be allocated beside
-		// either: refuse the launch until the listener is gone. If the
-		// pane is gone but a foreign listener remains, drop the stale
-		// registry and let the allocation scan skip the busy port.
-		let gateKnown: { health: HealthState; paneExists: boolean } | undefined;
-		if (existsSync(registryFile) && !signal?.aborted) {
-			const reg = readRegistry(registryFile);
-			if (reg.port) {
-				const state = await healthState(
-					reg.port,
-					name,
-					reg.instanceId ?? "",
-					signal,
-				);
-				if (!reg.paneId) {
-					if (state !== "free") {
-						throw new LauncherError(
-							"launcher_error",
-							`launch: registered port ${reg.port} for ${name} is occupied by a pane-less process; refusing to spawn a duplicate beside it`,
-						);
-					}
-				} else if (await surface.paneExists(reg.paneId)) {
-					gateKnown = { health: state, paneExists: true };
-					if (state !== "match") {
-						gateKnown = undefined;
-						await closeRegisteredPane();
-					}
-				} else if (state === "occupied") {
-					rmSync(registryFile, { force: true });
-				}
-			}
-		}
+		const gateKnown = await applyRegisteredHealthGate({
+			registryFile,
+			name,
+			signal,
+			surface,
+			closeRegisteredPane,
+		});
 		const underLockReuse = await tryReuse(true, gateKnown);
 		if (underLockReuse) {
 			return underLockReuse;
@@ -839,62 +998,24 @@ export async function ensureSubagent(
 		// concurrent launchers for other agents skip registered
 		// ports, so two launches cannot claim one port. Prefer the
 		// registered port when free, else scan upward.
-		let port = 0;
-		let agentToken = "";
-		let agentInstanceId = "";
-		const allocLock = await acquireLock(allocLockDir, {
-			timeoutMs: lockTimeoutMs,
-			staleMs: 30_000,
-			label: "port allocation",
+		const {
+			port,
+			token: agentToken,
+			instanceId: agentInstanceId,
+		} = await allocatePort({
+			stateDir,
+			registryFile,
+			allocLockDir,
+			lockTimeoutMs,
 			signal,
-		});
-		try {
-			const preferred = readRegistry(registryFile).port ?? 0;
-			if (preferred && (await portFree(preferred))) {
-				port = preferred;
-			} else {
-				const usedPorts = new Set<number>();
-				for (const entry of readdirSync(stateDir)) {
-					if (!entry.endsWith(REGISTRY_SUFFIX)) {
-						continue;
-					}
-					const p = readRegistry(path.join(stateDir, entry)).port ?? 0;
-					if (Number.isInteger(p) && p > 0) {
-						usedPorts.add(p);
-					}
-				}
-				for (let candidate = FIRST_PORT; candidate <= LAST_PORT; candidate++) {
-					if (usedPorts.has(candidate)) {
-						continue;
-					}
-					if (await portFree(candidate)) {
-						port = candidate;
-						break;
-					}
-				}
-			}
-			if (!port) {
-				throw new LauncherError(
-					"launcher_error",
-					"launch: no free agent port found",
-				);
-			}
-			agentToken = randomBytes(TOKEN_BYTES).toString("hex");
-			agentInstanceId = randomUUID();
-			writeRegistry(registryFile, {
-				port,
-				paneId: null,
+			reservation: {
 				name,
 				context: contextId,
 				label: paneLabel,
-				token: agentToken,
 				defHash,
 				agentDir: effectiveAgentDir,
-				instanceId: agentInstanceId,
-			});
-		} finally {
-			allocLock.release();
-		}
+			},
+		});
 
 		const paneEnv: Record<string, string> = {
 			AGENT_WORKSPACE_DIR: workspaceRoot,
@@ -936,21 +1057,14 @@ export async function ensureSubagent(
 			instanceId: agentInstanceId,
 		});
 
-		let ready = false;
-		const readyDeadline = Date.now() + readyTimeoutMs;
-		while (Date.now() < readyDeadline) {
-			if (signal?.aborted) {
-				throw abortedError();
-			}
-			if (await healthMatches(port, name, agentInstanceId, signal)) {
-				ready = true;
-				break;
-			}
-			await sleep(readyPollMs, signal);
-		}
-		if (signal?.aborted) {
-			throw abortedError();
-		}
+		const ready = await waitUntilReady({
+			port,
+			name,
+			instanceId: agentInstanceId,
+			signal,
+			timeoutMs: readyTimeoutMs,
+			pollMs: readyPollMs,
+		});
 		if (!ready) {
 			if (paneId) {
 				await surface.closePane(paneId);

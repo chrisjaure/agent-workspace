@@ -10,7 +10,6 @@ import assert from "node:assert/strict";
 import {
 	chmodSync,
 	existsSync,
-	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -21,7 +20,6 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, test } from "node:test";
-import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import type { PeerEntry } from "../pi/extensions/peer-chat/index.ts";
 
 // Private discovery roster and a port range disjoint from the subagent
@@ -58,6 +56,10 @@ interface SentMessage {
 	triggerTurn: boolean;
 }
 
+interface FakeSettings {
+	peerChat?: { inbox?: string };
+}
+
 class FakeSession {
 	handlers = new Map<string, Array<Handler>>();
 	tools = new Map<string, ToolDef>();
@@ -75,7 +77,7 @@ class FakeSession {
 	flagValues = new Map<string, boolean | string>();
 	activeTools = new Set<string>();
 	cwdDir = process.cwd();
-	trusted = true;
+	settings: FakeSettings = {};
 	readonly sessionId: string;
 	readonly label: string;
 
@@ -110,6 +112,7 @@ class FakeSession {
 		getFlag: (name: string) => {
 			return this.flagValues.get(name) ?? this.flagDefs.get(name)?.default;
 		},
+		getSettings: () => this.settings,
 		getActiveTools: () => [...this.activeTools],
 		setActiveTools: (names: Array<string>) => {
 			this.activeTools = new Set(names);
@@ -133,7 +136,6 @@ class FakeSession {
 	ctx = {
 		hasUI: true,
 		cwd: this.cwdDir,
-		isProjectTrusted: () => this.trusted,
 		sessionManager: { getSessionId: () => this.sessionId },
 		ui: {
 			notify: (text: string) => {
@@ -256,7 +258,7 @@ afterEach(async () => {
 async function loadSession(
 	opts: {
 		cwdDir?: string;
-		trusted?: boolean;
+		settings?: FakeSettings;
 		flags?: Map<string, string>;
 	} = {},
 ): Promise<FakeSession> {
@@ -264,12 +266,11 @@ async function loadSession(
 	if (opts.cwdDir !== undefined) {
 		s.cwdDir = opts.cwdDir;
 	} else {
-		// Empty temp project: a stray real .pi/peer-chat.json in the
-		// repo must never flip the inert-default expectation.
+		// Empty temp project: never a real project dir.
 		s.cwdDir = mkdtempSync(path.join(tmpdir(), "peer-chat-session-"));
 	}
-	if (opts.trusted !== undefined) {
-		s.trusted = opts.trusted;
+	if (opts.settings !== undefined) {
+		s.settings = opts.settings;
 	}
 	for (const [name, value] of opts.flags ?? []) {
 		s.flagValues.set(name, value);
@@ -363,14 +364,17 @@ describe("peer-chat load gating", () => {
 	test("registers nothing under subagent-pane env, full surface without", () => {
 		const savedPort = process.env.AGENT_LOCAL_PORT;
 		const savedInstance = process.env.AGENT_INSTANCE_ID;
+		const savedDepth = process.env.AGENT_DEPTH;
 		try {
 			for (const env of [
 				{ AGENT_LOCAL_PORT: "9921" },
 				{ AGENT_INSTANCE_ID: "inst-1" },
 				{ AGENT_LOCAL_PORT: "" },
+				{ AGENT_DEPTH: "1" },
 			]) {
 				delete process.env.AGENT_LOCAL_PORT;
 				delete process.env.AGENT_INSTANCE_ID;
+				delete process.env.AGENT_DEPTH;
 				Object.assign(process.env, env);
 				const gated = new FakeSession(nextId());
 				loadFactory(gated);
@@ -380,6 +384,7 @@ describe("peer-chat load gating", () => {
 			}
 			delete process.env.AGENT_LOCAL_PORT;
 			delete process.env.AGENT_INSTANCE_ID;
+			delete process.env.AGENT_DEPTH;
 			const root = new FakeSession(nextId());
 			loadFactory(root);
 			assert.deepEqual([...root.tools.keys()], ["peer_send"]);
@@ -399,6 +404,11 @@ describe("peer-chat load gating", () => {
 				delete process.env.AGENT_INSTANCE_ID;
 			} else {
 				process.env.AGENT_INSTANCE_ID = savedInstance;
+			}
+			if (savedDepth === undefined) {
+				delete process.env.AGENT_DEPTH;
+			} else {
+				process.env.AGENT_DEPTH = savedDepth;
 			}
 		}
 	});
@@ -605,16 +615,6 @@ describe("peer-chat invite prompt and discovery posture", () => {
 const discoveryFile = (s: FakeSession): string =>
 	path.join(DISCOVERY_DIR, `${s.sessionId}.json`);
 
-function projectWithConfig(peerInbox: string): string {
-	const dir = mkdtempSync(path.join(tmpdir(), "peer-chat-test-"));
-	mkdirSync(path.join(dir, CONFIG_DIR_NAME));
-	writeFileSync(
-		path.join(dir, CONFIG_DIR_NAME, "peer-chat.json"),
-		JSON.stringify({ peerInbox }),
-	);
-	return dir;
-}
-
 describe("peer-chat opt-in", () => {
 	test("inert by default; /peer-inbox enables, off disables", async () => {
 		const s = await loadSession();
@@ -628,39 +628,34 @@ describe("peer-chat opt-in", () => {
 		assert.ok(!s.activeTools.has("peer_send"));
 	});
 
-	test("config replies listens at startup; tool activates on first inbound", async () => {
-		const dir = projectWithConfig("replies");
-		try {
-			const b = await loadSession({ cwdDir: dir });
-			assert.equal(b.entry().inbox, "replies");
-			assert.ok(!b.activeTools.has("peer_send"));
-			const a = await startSession();
-			await a.command("invite", `${b.entry().label} hi`);
-			assert.equal(b.sent.length, 1);
-			assert.ok(b.activeTools.has("peer_send"));
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+	test("settings replies listens at startup; tool activates on first inbound", async () => {
+		const b = await loadSession({
+			settings: { peerChat: { inbox: "replies" } },
+		});
+		assert.equal(b.entry().inbox, "replies");
+		assert.ok(!b.activeTools.has("peer_send"));
+		const a = await startSession();
+		await a.command("invite", `${b.entry().label} hi`);
+		assert.equal(b.sent.length, 1);
+		assert.ok(b.activeTools.has("peer_send"));
 	});
 
-	test("untrusted config ignored; flag beats config", async () => {
-		const dir = projectWithConfig("open");
-		try {
-			const untrusted = await loadSession({ cwdDir: dir, trusted: false });
-			assert.ok(!existsSync(discoveryFile(untrusted)));
-			const flagged = await loadSession({
-				cwdDir: dir,
-				flags: new Map([["peer-inbox", "replies"]]),
-			});
-			assert.equal(flagged.entry().inbox, "replies");
-			const flagOff = await loadSession({
-				cwdDir: dir,
-				flags: new Map([["peer-inbox", "off"]]),
-			});
-			assert.ok(!existsSync(discoveryFile(flagOff)));
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+	test("flag beats settings; invalid settings value stays off", async () => {
+		const settings = { peerChat: { inbox: "open" } };
+		const flagged = await loadSession({
+			settings,
+			flags: new Map([["peer-inbox", "replies"]]),
+		});
+		assert.equal(flagged.entry().inbox, "replies");
+		const flagOff = await loadSession({
+			settings,
+			flags: new Map([["peer-inbox", "off"]]),
+		});
+		assert.ok(!existsSync(discoveryFile(flagOff)));
+		const bogus = await loadSession({
+			settings: { peerChat: { inbox: "bogus" } },
+		});
+		assert.ok(!existsSync(discoveryFile(bogus)));
 	});
 
 	test("/invite enables the inviting pane", async () => {

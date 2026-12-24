@@ -3,10 +3,11 @@
 // ledger), peer-client.ts (SendMessage transport); this file is the pi
 // wiring: opt-in resolution, lifecycle, tool and slash commands.
 //
-// Opt-in is off by default: --peer-inbox/peer-chat.json config,
-// /peer-inbox, or /invite (all startup defaults only; the commands
-// override for the session). Loaded inside a launched subagent pane
-// (AGENT_LOCAL_PORT / AGENT_INSTANCE_ID set) the extension registers
+// Opt-in is off by default: --peer-inbox flag, settings.json
+// `peerChat.inbox`, /peer-inbox, or /invite (all startup defaults only;
+// the commands override for the session). Loaded inside a launched
+// subagent pane (AGENT_LOCAL_PORT / AGENT_INSTANCE_ID set, or
+// AGENT_DEPTH=1) the extension registers
 // nothing: subagents never peer sideways or down.
 // Security posture: loopback only; discovery files are 0600 in a 0700
 // tmpdir subdir and carry that session's bearer token, so the trust
@@ -21,11 +22,10 @@
 // as a followUp custom message, and the model replies later with its own
 // SendMessage in the same contextId.
 import { randomBytes } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import type { Server } from "node:http";
 import path from "node:path";
 import { Type } from "typebox";
-import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -83,11 +83,12 @@ async function pickPeer(
 
 export default function (pi: ExtensionAPI): void {
 	// Load gating: launched subagent panes carry the local-wire env the
-	// launcher sets; peer surface stays off there regardless of how the
-	// extension was loaded.
+	// launcher sets (and depth 1, as in subagents/agent-tools); peer
+	// surface stays off there regardless of how the extension was loaded.
 	if (
 		process.env.AGENT_LOCAL_PORT !== undefined ||
-		process.env.AGENT_INSTANCE_ID !== undefined
+		process.env.AGENT_INSTANCE_ID !== undefined ||
+		process.env.AGENT_DEPTH === "1"
 	) {
 		return;
 	}
@@ -236,10 +237,14 @@ export default function (pi: ExtensionAPI): void {
 		setPeerSendActive(false);
 	};
 
-	// Startup default only: CLI flag beats project config; the
-	// /peer-inbox and /invite commands override it for the session and
-	// never write back. Unset everywhere means off (inert).
+	// Startup default only: CLI flag beats the settings.json
+	// `peerChat.inbox` value (global pi/settings.json, or a trusted
+	// project's .pi/settings.json; Pi's SettingsManager already drops
+	// project settings for untrusted projects, so no trust check here).
+	// The /peer-inbox and /invite commands override it for the session
+	// and never write back. Unset everywhere means off (inert).
 	const resolveInboxSetting = (ctx: ExtensionContext): InboxSetting => {
+		void ctx;
 		const flag = pi.getFlag("peer-inbox");
 		if (flag === "off" || flag === "replies" || flag === "open") {
 			return flag;
@@ -251,25 +256,25 @@ export default function (pi: ExtensionAPI): void {
 			);
 			return "off";
 		}
-		if (ctx.isProjectTrusted?.()) {
-			try {
-				const raw: unknown = JSON.parse(
-					readFileSync(
-						path.join(ctx.cwd, CONFIG_DIR_NAME, "peer-chat.json"),
-						"utf8",
-					),
-				);
-				if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-					const value: unknown = new Map<string, unknown>(
-						Object.entries(raw),
-					).get("peerInbox");
-					if (value === "off" || value === "replies" || value === "open") {
-						return value;
-					}
+		try {
+			const settings = new Map<string, unknown>(
+				Object.entries(pi.getSettings()),
+			);
+			const peerChat = settings.get("peerChat");
+			if (
+				typeof peerChat === "object" &&
+				peerChat !== null &&
+				!Array.isArray(peerChat)
+			) {
+				const inbox: unknown = new Map<string, unknown>(
+					Object.entries(peerChat),
+				).get("inbox");
+				if (inbox === "off" || inbox === "replies" || inbox === "open") {
+					return inbox;
 				}
-			} catch {
-				// Absent or malformed config falls through to off.
 			}
+		} catch {
+			// Malformed settings fall through to off.
 		}
 		return "off";
 	};

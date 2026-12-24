@@ -8,7 +8,12 @@ import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-const NON_COMPONENT_INPUTS = new Set([".gitignore"]);
+const NON_COMPONENT_INPUTS = new Set([
+	".gitignore",
+	// Bundled checker for the skill-writing skill; exercised manually and
+	// by that skill's own validation, with no leaf check component.
+	"pi/skills/skill-writing/scripts/check_skill.py",
+]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against
 // mise.toml by tests/check-audit.test.ts so the audit's claim set

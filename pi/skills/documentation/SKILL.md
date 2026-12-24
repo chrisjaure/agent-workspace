@@ -1,6 +1,7 @@
 ---
 name: documentation
-description: "Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), deciding where a fact belongs, or when a code change alters behavior docs describe — governs duplication, indexes, and canonical homes."
+description: "Decides where each fact belongs in documentation, placing it in one canonical home and linking elsewhere. Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), or when a code change alters what docs describe."
+disable-model-invocation: false
 ---
 
 # documentation
@@ -8,6 +9,8 @@ description: "Use when writing, editing, or reviewing documentation (READMEs, gu
 Posture: documentation is a maintenance liability. Every duplicated fact is a tax on every future code change, because whoever makes the change must find and update all copies. The failure mode being suppressed is _adding text_ (a new section, a summary, a restatement) when fixing the existing text in place, or linking, would do. Code is the source of truth for how something works today, so what a reader can easily infer from the code needs no documentation. Documentation is the source of truth for intent, constraints, and other human judgement, which code cannot say: that is what is valuable to write down.
 
 ## Process
+
+Trivial typo or format-only edits skip steps 1 to 2: verify the fix against the source (step 3) and apply it directly (step 4).
 
 1. **Identify the reader, the change type, and the document kind.** Decide whether this text is for a human at an entry point or for an agent, whether the change is doc-only or accompanies a code change, and whether the document is a living reference or a snapshot (a dated record, not maintained as current truth). Apply _Match duplication and indexes to the reader_.
 2. **Decide whether and where to write.** Find existing docs and the primary source, then apply _One canonical home per fact_, _Link, don't restate_, and _Document what code cannot say_. Record needed, agreed intent and constraints in their canonical doc. Stop when no new prose is needed.
@@ -20,7 +23,7 @@ Posture: documentation is a maintenance liability. Every duplicated fact is a ta
 ### One canonical home per fact
 
 - **Don't:** state the same fact substantively in several docs (e.g. provider-resolution semantics in the README, architecture, and a guide).
-- **Do instead:** state it once in the doc that owns the thing it describes, and link from everywhere else. Choose the home by document kind: `docs/architecture.md` is canonical for cross-cutting system contracts and their specifics (provider resolution, dispatcher mechanics, pager mapping); a component README owns that component's behavior (Zellij layouts in `zellij/README.md`); a script's contract lives in its `--help`. Guides own task procedures and link back to architecture or the component doc for specifications; architecture must never depend on a guide as its only source for a system contract. The only permitted extra copy is a short human entry-point overview (see _Match duplication and indexes to the reader_).
+- **Do instead:** state it once in the doc that owns the thing it describes, and link from everywhere else. Choose the home by document kind: the architecture document is canonical for cross-cutting system contracts and their specifics; a component README owns that component's behavior; a script's contract lives in its `--help`. Guides own task procedures and link back to architecture or the component doc for specifications; architecture must never depend on a guide as its only source for a system contract. The only permitted extra copy is a short human entry-point overview (see _Match duplication and indexes to the reader_).
 
 ### Link, don't restate
 
@@ -29,8 +32,8 @@ Posture: documentation is a maintenance liability. Every duplicated fact is a ta
 
 ### Match duplication and indexes to the reader
 
-- **Don't:** add overviews or indexes for agent readers, or enumerate files anywhere, unless the index is the document's purpose (a landing page); then it must be generated or drift-checked under _Prefer generated or tested claims_. A script section in the README goes stale on the next addition; naming a directory generically is fine, naming its files is an index. Enumerating files that exist in the tree is duplication even on a landing page: the directory listing already indexes them, and a hand-kept list only adds drift. An index earns its place only for entries no listing can show, such as deleted historical records reachable through pinned history links (the research index). ADRs in `docs/adr/` get no index for this reason.
-- **Do instead:** follow the reader identified in Process step 1. A human at an entry point (README, guide landing pages) cannot grep the codebase for the shape of a system, so one short capability overview there is justified, kept at capability level and verified against its generated source (e.g. `bench --help`) in the same edit that touches the underlying thing. An agent needs no overview: the truth is a grep away and always current, so agent-facing docs get pointers, and may be the canonical home only for agent-specific procedures and constraints.
+- **Don't:** add overviews or indexes for agent readers, or enumerate files anywhere, unless the index is the document's purpose (a landing page); then it must be generated or drift-checked under _Prefer generated or tested claims_. A script section in the README goes stale on the next addition; naming a directory generically is fine, naming its files is an index. Enumerating files that exist in the tree is duplication even on a landing page: the directory listing already indexes them, and a hand-kept list only adds drift. An index earns its place only for entries no listing can show, such as deleted historical records reachable through pinned history links (a historical-records index). Decision records get no index for this reason.
+- **Do instead:** follow the reader identified in Process step 1. A human at an entry point (README, guide landing pages) cannot grep the codebase for the shape of a system, so one short capability overview there is justified, kept at capability level and verified against its generated source (for example, a command's `--help` output) in the same edit that touches the underlying thing. An agent needs no overview: the truth is a grep away and always current, so agent-facing docs get pointers, and may be the canonical home only for agent-specific procedures and constraints.
 
 ### Fix in place before adding
 
@@ -55,7 +58,7 @@ Posture: documentation is a maintenance liability. Every duplicated fact is a ta
 ### Prefer generated or tested claims
 
 - **Don't:** hand-maintain an enumerable or assertable fact in prose (a command list, a package list, an exit code).
-- **Do instead:** for volatile, enumerable behavioral facts, generate the documentation from its source (for example `bench --help` output, `settings.json`) or add a check that compares the documentation with that source. A test of the behavior alone does not detect prose drift; the check must compare the documented claim with its source or generated output. If neither is practical, link to the source rather than copying the details, or omit specifics the reader does not need. Intent, constraints, trade-offs, and rationale require human verification, not generation or behavioral tests.
+- **Do instead:** for volatile, enumerable behavioral facts, generate the documentation from its source (for example, a command's `--help` output or a configuration file) or add a check that compares the documentation with that source. A test of the behavior alone does not detect prose drift; the check must compare the documented claim with its source or generated output. If neither is practical, link to the source rather than copying the details, or omit specifics the reader does not need. Intent, constraints, trade-offs, and rationale require human verification, not generation or behavioral tests.
 
 ### Scope follows the problem
 
@@ -65,4 +68,4 @@ Posture: documentation is a maintenance liability. Every duplicated fact is a ta
 ### Current truth, no revision history
 
 - **Don't:** narrate what changed or what the docs used to say.
-- **Do instead:** state how things are. History belongs in commits and PR descriptions. Labelled snapshots (research records, POC notes) are exempt: they state their findings as of a date and are not maintained; say so in the doc or its index so readers do not treat them as current truth. Decision records (ADRs) are snapshots of this kind: state the decision, alternatives, and consequences as of the decision date, and link the living owner (architecture's contract and limitations list) instead of restating its contents, which will drift as the owner is pruned or revised.
+- **Do instead:** state how things are. History belongs in commits and PR descriptions. Labelled snapshots (research records, POC notes) are exempt: they state their findings as of a date and are not maintained; say so in the doc or its index so readers do not treat them as current truth. Decision records (ADRs) are snapshots of this kind: state the decision, alternatives, and consequences as of the decision date, and link the living owner doc instead of restating its contents, which will drift as the owner is pruned or revised.

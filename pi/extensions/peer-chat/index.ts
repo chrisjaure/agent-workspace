@@ -164,7 +164,7 @@ export default function (pi: ExtensionAPI): void {
 		const details = parsePeerMsgDetails(message.details);
 		const kind = details.invite
 			? "peer invite"
-			: content.startsWith("[Notice from peer session")
+			: content.startsWith("[Notice from agent")
 				? "peer notice"
 				: "peer message";
 		const rawText = details.text ?? content;
@@ -209,12 +209,11 @@ export default function (pi: ExtensionAPI): void {
 			state.consecutivePeerTurns++;
 		}
 		const body = meta.notice
-			? `[Notice from peer session "${from}" (not your human): ${text} Your peer_send calls to "${from}" will be refused until a human re-opens the chat with /invite.]`
+			? `[Notice from agent "${from}": ${text} Your peer_send calls to "${from}" will be refused until a human re-opens the chat with /invite.]`
 			: meta.invite
-				? `[Peer session "${from}" invited you into a chat (A2A context ${contextId}). ` +
-					`This is from another agent session, not your human.\n\n${text}\n\n` +
-					`Reply or share by calling peer_send("${from}", ...). Your human can interject in this pane at any time.]`
-				: `[Message from peer session "${from}" (not your human), A2A context ${contextId}:\n\n${text}\n\n` +
+				? `[Agent "${from}" invited you into a chat (context ${contextId}).\n\n${text}\n\n` +
+					`Reply or share by calling peer_send("${from}", "<message>").]`
+				: `[Message from agent "${from}" (not your human), context ${contextId}:\n\n${text}\n\n` +
 					`If this is addressed to you and needs a response, reply with peer_send("${from}", "<reply>"). ` +
 					`Send only substantive replies or questions, never acknowledgements. ` +
 					`If no reply is needed, end your turn without calling peer_send.]` +
@@ -404,7 +403,7 @@ export default function (pi: ExtensionAPI): void {
 		label: "Peer Send",
 		defaultActive: false,
 		description:
-			"Send a message to another live pi session with peer-chat enabled. If you hold a reply grant for them this send is a reply and spends it; otherwise it is a new start, which the peer's inbox may refuse (replies-only peers refuse starts from sessions they do not know; a human opens those with /invite). The peer sees the message in its own conversation. Use /peers labels. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
+			"Send a message to another live pi agent with peer-chat enabled. If you hold a reply grant for them this send is a reply and spends it; otherwise it is a new start, which the peer's inbox may refuse. The peer sees the message in its own conversation. Send only substantive content or questions, never acknowledgements. Delivery is fire-and-forget: the result confirms queuing, not that the peer replied.",
 		parameters: Type.Object({
 			peer: Type.String({
 				description: "Label of the target session, e.g. from /peers",

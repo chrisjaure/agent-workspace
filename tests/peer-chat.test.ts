@@ -918,7 +918,7 @@ describe("peer-msg rendering", () => {
 		const renderer = s.messageRenderers.get("peer-msg");
 		assert.ok(renderer, "peer-msg renderer registered");
 		const rawText = `${"hello ".repeat(40)}TAIL-MARKER`;
-		const content = `[Message from peer session "peer-x" (not your human), A2A context chat-1:\n\n${rawText}\n\nIf this is addressed to you and needs a response, reply with peer_send.]`;
+		const content = `[Message from agent "peer-x" (not your human), context chat-1:\n\n${rawText}\n\nIf this is addressed to you and needs a response, reply with peer_send.]`;
 		const component = renderer(
 			{
 				content,
@@ -949,7 +949,7 @@ describe("peer-msg rendering", () => {
 		component.handleMouse(click("left"));
 		const expanded = rendered();
 		assert.ok(expanded.includes("TAIL-MARKER"));
-		assert.ok(expanded.includes("A2A context chat-1"));
+		assert.ok(expanded.includes("context chat-1"));
 		component.handleMouse(click("left"));
 		assert.ok(!rendered().includes("TAIL-MARKER"));
 	});

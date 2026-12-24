@@ -24,7 +24,7 @@ The [malleable software principles](https://malleable.systems/mission/) bind cha
 
 ## Agent delegation
 
-`talk_to_agent` (`pi/extensions/subagents/agent-tools.ts`) launches subagents through the internal TypeScript launcher and talks to the receiver running in the subagent's pane over a private loopback HTTP/JSON wire (A2A is reserved for external peers). Ownership inside `pi/extensions/subagents/`:
+`talk_to_agent` (`pi/extensions/subagents/agent-tools.ts`) launches subagents through the internal TypeScript launcher and talks to the receiver running in the subagent's pane over a private loopback HTTP/JSON wire (A2A is reserved for peer chat between attended root sessions; see [Peer chat](#peer-chat)). Ownership inside `pi/extensions/subagents/`:
 
 - `job-engine.ts` owns job semantics and is transport-independent: per-context serialization, reply attribution, abort/settle handling, turn budget, and heartbeat touch. It exposes `submit`/`cancel` plus `turn_end`/`agent_settled` seams. There is deliberately no job deadline: how long a caller waits is client-side polling policy, no timer aborts a job mid-response, and the turn budget (fired at `turn_end`) is the only automatic bound.
 - `launcher.ts` and `definition.ts` own subagent launch: definition compilation and validation (frontmatter parsed with the `yaml` package, the same parser Pi uses for skill frontmatter), per-context registry and filesystem locks (shared via `registry.ts` with the receiver heartbeat and the `bench agents` node entry), port allocation, stacked-pane spawn through the surface seam (unfocused, so launching never steals the caller's focus, and close-on-exit, so a pane whose Pi exits does not linger), readiness, and lazy idle reaping. `delegate-instances.ts` calls `ensureSubagent` behind `talk_to_agent` and maps typed `LauncherError`s (permanent vs retryable) to delegate errors; it also resolves already-running instances for `stop_agent` without spawning.
@@ -54,6 +54,28 @@ Accepted current constraints of the shipped delegation mechanism. An item leaves
 - Attachments: image delivery works mechanically but acceptance is per-model, and per-agent permission resolution does not read workspace-root `agents/` definitions.
 - Live-model behaviour is uncovered by tests by design; dogfooding in real sessions is the live check.
 - Hook activation (pre-commit formatting, `Pi-Session` commit stamping) is injected per pi session via `GIT_CONFIG_*` env by the project-local `.pi/extensions/session-provenance.ts` extension; commits outside pi sessions rooted in this repo are unformatted and unstamped, and during such a session a commit in a foreign repo bypasses that repo's own hooks (ours no-op via self-scope). See [ADR-0008](adr/0008-commit-session-provenance.md).
+
+## Peer chat
+
+`peer_send` (`pi/extensions/peer-chat/index.ts`) lets attended root sessions talk to each other over A2A message-mode on loopback, by explicit human invitation. It is the peer channel ADR-0013 reserves A2A for; local subagent dispatch stays on the private wire above, and the peer extension imports nothing from `pi/extensions/subagents/`. Ownership: `index.ts` owns gating, opt-in, lifecycle, and the tool/commands; `peer-app.ts` owns the A2A server and the grant ledger; `peer-client.ts` owns SendMessage transport; `discovery.ts` owns the roster files.
+
+Boundary contract:
+
+- Roots only: the factory registers nothing in a launched subagent pane (local-wire env present, or depth 1). Subagents never peer sideways or down, and peer chat does not implement the deferred upward subagent-to-caller channel (subagent questions stay reply text per ADR-0014).
+- Default inert in root sessions: no listener socket, no own discovery record, and `peer_send` registered inactive until a human opts in (`/peer-inbox`, `/invite`, or the startup default: `--peer-inbox` flag over settings `peerChat.inbox` over off). The slash commands themselves are registered either way.
+- Human-gated starts: a mirror grant ledger per pair bounds who may start a conversation. `/invite` mints the first grant; replies-mode peers refuse starts from unknown sessions with a visible reason; `/kick` cuts both directions until a human re-invites. A loop guard behind the grants caps consecutive peer-woken turns.
+- SessionId-keyed identity: ledgers and kicks key on sessionId, display labels resolve from live discovery records (never sender-claimed metadata), and messages without a sessionId are refused. Labels are the session's `/name` verbatim (cwd-tail fallback), rewritten live on rename; ambiguous labels are refused by the typed human commands and by `peer_send`, while the picker resolves by position.
+- Local discovery only: live sessions announce themselves as 0600 JSON files in a 0700 machine-wide state dir (`agent-workspace/peers` under the XDG state base); readers prune dead-pid entries. There is no cross-machine discovery and no URL invite form.
+
+### Known limitations
+
+Accepted current constraints of the peer channel:
+
+- Same-uid trust boundary: discovery files carry each session's bearer token, so any same-uid process can read tokens and claim any sessionId. SessionId binding stops label spoofing and ledger splitting; it is not authentication.
+- The AgentCard is unauthenticated (it reveals only the label) and declares no security schemes, although RPC requires the bearer token; external-framework interop is out of scope until advertised honestly.
+- Mirror ledgers are per-session memory: a restart, or a `/reload` that builds a fresh extension instance, resets grants, kicks, and any in-session opt-in back to the startup default (the settings file is the durable opt-in).
+- A send ack confirms queuing only, not delivery or reading; the peer model may reply later, or never.
+- Raw notice traffic bypasses ledger and kick admission by design (it is how a kick reaches the kicked pane).
 
 ## How a session starts
 

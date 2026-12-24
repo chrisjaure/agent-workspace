@@ -23,7 +23,7 @@ Read before designing anything; do not guess these from a generic template:
 
 ### 1. Inventory risk surfaces in repo terms
 
-Derive sensitivity categories from the governing documents and the tree, not from a generic list: regulated or irreversible areas, public contracts, shared seams many modules import, infrastructure and CI, persistence and migrations, concurrency, billing, auth-adjacent code, and whatever this repo names in its own documents. Name each category with the repo's own vocabulary and record which documents justify it. Categories with no repo evidence stay out.
+Derive sensitivity categories from the governing documents and the tree, not from a generic list. Examples of places to look, not default categories: regulated or irreversible areas, public contracts, shared seams many modules import, infrastructure and CI, persistence and migrations, concurrency, billing, auth-adjacent code, and whatever this repo names in its own documents. Name each category with the repo's own vocabulary and record which documents justify it. Categories with no repo evidence stay out.
 
 ### 2. Define tiers mapped to real lanes
 
@@ -33,48 +33,48 @@ Write the tiers in the repo's terms (commonly three: trivial/screen, standard, d
 - the exit condition that makes early exit a success at that tier,
 - the escalation trigger that raises a tier mid-review (a specialist finding a real invariant violation raises, it does not silently expand its own scope).
 
-Bias every borderline rule toward justify-downgrading: a tier may be lowered only on positive evidence (docs-only, mechanical change, green checks), never on absence of scary keywords.
+Bias every borderline rule toward justify-downgrading: a tier may be lowered only on positive evidence (docs-only, a mechanical change established by named evidence such as rename-only or generated-output paths, or green checks for the exact current head SHA obtained at dispatch time; checks for an older commit never count), never on absence of scary keywords. State floors with the repo's exact tier names or numeric levels, consistently in rules and tests.
 
 ### 3. Build the deterministic signal extractor
 
-A pure parser over unified diff text, with thin adapters for the repo's diff sources (a commit, a range, the working tree including untracked files, a diff file). Keep it in the target repo, in its dominant script language, using only its standard library. Signals to derive, adapted to step 1's taxonomy:
+A pure parser over unified diff text, with thin adapters for the repo's diff sources (a commit, a range, the working tree including untracked files, a diff file). Keep it in the target repo, in the language of the repo's existing automation provided it is available in the review environment; the pure parser uses only its standard library, while adapters and callers may use repo and harness APIs. Subjects and PR or commit metadata are not diff text: they enter only through a separate optional adapter input, governed by the author-hints decision above, and are absent (no subject signal, no subject-based floor) in diff-file and working-tree modes unless that adapter supplies them. Adapter invariants: synthesize untracked text files as additions without staging or mutating the worktree; surface untracked or binary content as an explicit signal or stated limitation rather than dropping it; exclude `/dev/null` file headers and handle rename headers carrying both old and new paths; normalize paths repo-relative and state the separator and case rules path-token matching uses. Signals to derive, adapted to step 1's taxonomy:
 
 - size: files changed; raw and effective added/removed lines, where lockfiles, snapshots, and generated paths count raw but not effective;
 - shape: code, documentation, and test files changed; tests removed while code changes;
 - comments: comment-only lines changed, counted per code extension's comment syntax. Prose formats have no comment syntax: headings and paragraphs must never count as comments;
-- pattern triggers: new suppressions, error-handling changes, exported-surface changes, dependency changes, breaking-change markers in subjects, large-change thresholds;
+- pattern triggers: new suppressions, error-handling changes, exported-surface changes, dependency changes, large-change thresholds, and breaking-change markers (in diff text, or in subject metadata only when the adapter and the author's-hints decision allow it);
 - sensitivity tags: matched on whole path tokens split on separators, never substrings. Substring matching tags lockfiles as locks and session stores as auth. Stems are allowed only where the repo's own naming justifies them (for example a migrations directory);
 - deleted and renamed files counted under their own paths, taken from diff file headers, not merged into the previous file.
 
-Emit facts, triggers, lane hints, and a hard floor per tier. The floor encodes the repo's non-negotiables: a sensitive-path code change, a breaking marker, or removed tests alongside code floors above trivial regardless of diff size. Small diff is not low risk; a one-line permission or cache-key change must floor by path and pattern, never by line count. The extractor never emits a final tier.
+Emit facts, triggers, lane hints, and a hard floor per tier. The floor encodes the repo's non-negotiables: a sensitive-path code change, a breaking marker, or removed tests alongside code floors at or above the standard tier (exact names here, per step 2) regardless of diff size. A subject-derived marker floors only when the user approved subject floors under the hints decision. Small diff is not low risk; a one-line permission or cache-key change must floor by path and pattern, never by line count. The extractor never emits a final tier.
 
 ### 4. Add a decision model only where rules run out
 
 If the catalog probe found a decision model, ask it typed questions over the extractor's JSON state: one choice for tier, one bool per optional lane, optionally one score for blast radius, each with criteria written in the tier definitions from step 2. Feed signals only. Author reasoning stays out unless the user chose hints in the inputs above, and then as a separate, labelled field the merge rule can discount.
 
-Combine model and floor explicitly and record the rule where future maintainers will find it: a common shape is final tier = max(floor, model) with low-confidence answers surfaced to a human instead of auto-raised. Whatever the shape, probabilities near 0 or 1 are claims, not proof, and a split probability is itself the signal to escalate or ask.
+Combine model and floor explicitly and record the rule where future maintainers will find it. The recorded merge rule must specify: the ordinal mapping of tier names to levels; the exact low-confidence outcome, including whether anything dispatches automatically or a human decides first; which lanes are required versus optional, with model lane booleans only ever adding optional lanes, never suppressing a required or hinted lane; and, for a forced tier, that lanes are recomputed from that tier. A common shape is final tier = max(floor, model) with low-confidence answers escalated to a human decision instead of auto-raised. Whatever the shape, probabilities near 0 or 1 are claims, not proof, and a split probability is itself the signal to escalate or ask. State what confidence means for each question type (choice, bool, score); do not assume they share a measure.
 
 If no decision model is available, ship the deterministic variant: floors and lane hints alone decide. That is a legitimate endpoint, not a degraded one.
 
 ### 5. Calibrate on the repo's own history
 
-Sample historical PRs or commits spanning the expected tiers, including adversarial cases: tiny diffs on sensitive paths, huge mechanical diffs, docs-only changes, generated-output churn. Assign expected tiers before running the classifier. Run extractor plus model, tabulate expected vs actual with probabilities, latency, and token or cost usage per PR, and iterate on the _signals_ when they misclassify, not on the criteria wording alone. Recurring signal defects to test for: prose counted as comments, deleted files merged into neighbours, substring sensitivity false positives, lockfile noise swamping size, subject lines leaking the answer so the corpus flatters the model.
+Sample historical PRs or commits spanning the expected tiers, including adversarial cases: tiny diffs on sensitive paths, huge mechanical diffs, docs-only changes, generated-output churn. Labels need provenance: prefer historical review evidence (what review the change actually received); otherwise maintainer- or user-confirmed labels assigned blind to model output, before running the classifier. Keep a tuning sample separate from a validation sample, and report per-tier results including the high-tier false-low (under-tiered) rate, sample sizes, and label source; overall accuracy alone hides the expensive error. If history is insufficient, say the result is a smoke calibration on synthetic or curated cases, not measured production accuracy. Run extractor plus model, tabulate expected vs actual with probabilities, latency, and token or cost usage per PR where the model API exposes them (N/A for the deterministic variant), and iterate on the _signals_ when they misclassify, not on the criteria wording alone. Classifier cost does not demonstrate review savings; measure downstream review effort separately before claiming any. Recurring signal defects to test for: prose counted as comments, deleted files merged into neighbours, substring sensitivity false positives, lockfile noise swamping size, subject lines leaking the answer so the corpus flatters the model.
 
 ### 6. Pin the behavior with tests
 
-Synthetic diffs for each defect class above, plus: empty diff, docs-only, a one-line sensitive-path change flooring high, removed tests flooring high, lockfile-only churn flooring low. Tests run under the repo's existing test selection so the canonical check exercises them.
+Synthetic diffs for each defect class above, plus: empty diff, docs-only, a one-line sensitive-path change flooring at or above the standard tier, removed tests flooring at or above the standard tier, lockfile-only churn flooring at the trivial tier, a rename with modifications, a path containing spaces, untracked-file synthesis without mutating the worktree, and a test proving that author hints the user disallowed affect neither floors nor model input. Tests run under the repo's existing test selection so the canonical check exercises them.
 
 ### 7. Integrate and leave the override hatch
 
-Place the extractor, its tests, and the caller (a repo-local skill, prompt, or script glue in the repo's own conventions) so a reviewer-facing workflow can: compute signals, classify, dispatch only the lanes the tier names, and re-run only affected lanes after fixes. Always leave a human override: an explicit force-tier ask that beats every rule and model answer. Run the repo's canonical check before calling the classifier done.
+Place the extractor, its tests, and the caller (a repo-local skill, prompt, or script glue in the repo's own conventions) so a reviewer-facing workflow can: compute signals, classify, dispatch only the lanes the tier names, and after fixes recompute signals on the updated diff and re-run the selected lanes (rerunning only affected lanes requires each lane to declare the paths or signals that invalidate it; do not imply tier definitions already provide that). Always leave a human override: an explicit force-tier ask that beats every rule and model answer. Run the repo's canonical check before calling the classifier done.
 
 ## Output contract
 
 Report, for the delivered classifier:
 
 - the tier definitions and which governing documents or repo evidence each sensitivity category rests on;
-- expected-vs-actual calibration table with per-PR probabilities, latency, and cost, including cases it got wrong;
-- the floor/model merge rule, confidence thresholds, and the user decisions taken (author hints, override form);
+- expected-vs-actual calibration table with label provenance, sample sizes, and per-tier results including false-low rates for high tiers, plus per-PR probabilities, latency, and cost where exposed, including cases it got wrong;
+- the floor/model merge rule (ordinal tiers, low-confidence outcome, required vs optional lanes, forced-tier lane recomputation), confidence thresholds per question type, and the user decisions taken (author hints, override form);
 - known blind spots: signal classes the extractor does not see (for example untracked-binary content, semantic risk invisible to path and pattern signals) stated as limitations, not silently absent.
 
 ## Standing rules

@@ -13,7 +13,7 @@ The workspace does not have one setting that recolors everything. Zellij, Pi, th
 1. In Pi, run `/settings` and select **Theme**.
 2. Choose `system`, `dark`, `light`, or an available custom theme.
 
-The choice applies in Pi and is saved in the agent directory’s `settings.json`. In this workspace, `agent-workspace` sets `PI_CODING_AGENT_DIR` to `pi/`, so the setting is shared by Pi sessions launched through this workspace.
+The choice applies in Pi and is saved in the agent directory’s `settings.json`. In this workspace the setting is shared by Pi sessions launched through the workspace launcher (see the [two-directory table](../../pi/README.md#two-pi-directories)).
 
 Pi includes the `system`, `dark`, and `light` themes. `system` derives colors from the terminal palette and follows reported appearance changes; it is the default when no theme is configured. In `/settings`, you can also choose separate themes for light and dark terminal appearances. Pi stores that pair as `<light-theme>/<dark-theme>` (for example, `light/dark`).
 
@@ -31,11 +31,7 @@ Pi hot-reloads edits to the active theme in the agent directory’s `themes/<nam
 
 ### Use one fixed theme
 
-Edit the `theme` setting in [`zellij/config.kdl`](../../zellij/config.kdl). This workspace currently sets:
-
-```kdl
-theme "solarized-dark"
-```
+Edit the `theme` setting in [`zellij/config.kdl`](../../zellij/config.kdl).
 
 Replace it with another built-in theme name, an inline `themes` definition, or a theme from a configured `theme_dir`. Restart the Zellij session to load configuration changes (see the [Zellij guide](../../zellij/README.md)).
 

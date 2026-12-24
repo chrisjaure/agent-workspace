@@ -55,6 +55,11 @@ Trivial typo or format-only edits skip steps 1 to 2: verify the fix against the 
 - **Don't:** hand-copy flag lists, counts, versions, timeouts, or internal file paths into durable prose unless those specifics are the document's purpose (a runbook, a compatibility table, a layout doc).
 - **Do instead:** document the capability, intent, and constraint, which change rarely, and point at `--help`, configuration, or the public entry point for specifics that change often. Refer to components by their public names, not their internal layout, so refactors do not invalidate the doc. When specifics are the document's purpose, prefer generation or a drift check.
 
+### Point to canonical homes, not parenthetical code locations
+
+- **Don't:** swap a specific for a parenthetical pointer to where it lives in code ("timeout defined in the script"): it saves no lookup, rots when the value moves, and must still be maintained.
+- **Do instead:** test each specific, and any pointer to where it lives, by reader value given this document's goal: if it does not help the reader do that job, omit it. Point by linking a canonical home when the specific is a contract the reader needs; in the owning contract doc, naming the owning component is orientation, not a dangling pointer.
+
 ### Prefer generated or tested claims
 
 - **Don't:** hand-maintain an enumerable or assertable fact in prose (a command list, a package list, an exit code).

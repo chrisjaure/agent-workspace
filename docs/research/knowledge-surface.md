@@ -38,6 +38,8 @@ Adoption:
 
 # Malleable knowledge surface: prior art and tentative mapping
 
+Snapshot as of 2026-12-12/13. Dated research record, not maintained as current truth; living summaries are the [glossary](../glossary.md) Surface term and [personas](../personas.md), and adoption is tracked in TODO `e8c53b30`. The header comment's update triggers apply only while this investigation is still active research.
+
 The question is whether this workspace needs an additional surface for persisting and exploring knowledge, where the current terminal surface is said to have inherent limitations and a high bar. This document answers that question from prior art before designing anything.
 
 Open assumption, deliberately not settled here: that a new surface is needed at all. The properties under discussion may or may not be meetable in a terminal. See Tentative mapping.

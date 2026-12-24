@@ -29,7 +29,7 @@ A candidate job should pass all of these before you write a definition. They com
 4. **Non-duplication:** the rules are not already stated in the global `AGENTS.md` or the target repository's `AGENTS.md`. A "docs writer" job for this workspace failed here: its style rules already live in those files.
 5. **Delegation fit:** tasks are scoped, the result can be checked without watching every step, and parallel or unattended execution is welcome. Work you co-design interactively in the main session is that session's job, not a subagent's.
 
-The existing definitions show the portable shapes: [`reviewer`](../../agents/reviewer/AGENT.md) is read-only for code and document review; [`architect`](../../agents/architect/AGENT.md) is read-only and high-thinking, judging direction against whichever repository it is launched in.
+The existing definitions under [`agents/`](../../agents/) show the portable shapes in use.
 
 ## Create the definition
 
@@ -46,8 +46,6 @@ tools: [read, grep, find, ls]
 Instructions appended to the subagent's system prompt.
 ```
 
-There is no ask tool and no pause state: when a subagent cannot proceed without caller information, it asks in its reply text and ends the turn, and the calling root agent answers by delegating again with the same `contextId` (a follow-up job in the same conversation).
-
 The frontmatter is YAML, so block lists and multiline scalars work as written. Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even as `[]`, to scope what loads; for `skills`, undeclared means discovered skills load), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly. `codemode` is excluded unless listed in `tools`; listing it lets the subagent's scripts reach servers granted via `mcp:` whose tools use codemode exposure, while the delegation and tool-discovery exclusions stay unconditional.
 
 Agent-scoped skills live in the same folder: put standard skill definitions at `agents/<name>/skills/<skill>/SKILL.md`. Direct-child folders there always load for this agent, in addition to whatever the `skills` field scopes globally; even `skills: []` only turns off discovered skills, not the private folder. Pi validates each entry and decides name collisions itself. The [`architect`](../../agents/architect/AGENT.md) folder carries this pattern's first real example, its read-only `refactoring` survey skill.
@@ -56,25 +54,13 @@ Agent-scoped skills live in the same folder: put standard skill definitions at `
 
 1. Delegate a trivial task to it from a root session (for example, ask the root agent to delegate “Reply with exactly: OK” to `my-agent`). There is no launch command to run by hand: the launcher inside `talk_to_agent` compiles the definition on first use. Unknown skills or MCP servers, a missing model, and invalid field values fail that first delegation with a specific message.
 2. Open the pane and confirm the footer model and available tools match the definition.
-3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after 2 minutes idle, and closing the pane stops one sooner). A definition or private-skill edit is picked up only by the next fresh pane launch for a context (a new context, or after the pane reaps or is closed by hand); a reused pane keeps the definition it launched with. When updating the subagents extension, close running panes first: registry records written by the previous version are not carried over. [`talk_to_agent`](../../pi/extensions/subagents/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
+3. Observe subagent instances with `bench agents` (list only; subagents reap themselves after an idle interval, and closing the pane stops one sooner). A definition or private-skill edit is picked up only by the next fresh pane launch for a context (a new context, or after the pane reaps or is closed by hand); a reused pane keeps the definition it launched with. When updating the subagents extension, close running panes first: registry records written by the previous version are not carried over. [`talk_to_agent`](../../pi/extensions/subagents/agent-tools.ts) callers see a new or renamed subagent only after `/reload` or a new session, because the agent catalog is built when the extension loads.
 
-Callers can pass `attachments` (local file paths) so a context file lands in the subagent's first prompt without entering the caller's context; the receiver permission-checks each path and fails closed. Peer chat is separate: attended root sessions inviting each other (`peer_send`, `/invite`), and subagents never participate; see [Peer chat](../architecture.md#peer-chat). Contract details are in [architecture](../architecture.md#agent-delegation); the decisions and rejected alternatives behind this design are in the [decision records](../adr/README.md).
+Contract details (attachments, result and error shapes, peer boundary) are in [architecture](../architecture.md#agent-delegation); the decisions and rejected alternatives behind this design are in the [decision records](../adr/README.md).
 
 ## Reading `talk_to_agent` results
 
-Successes come back as `{ "status": "completed", "reply", "contextId", "taskId", "endpoint" }`. A subagent that needs caller input asks in its reply text; answer by delegating again with that `contextId`, which starts a follow-up job in the same conversation. The optional `timeout` (seconds) bounds only the post-dispatch wait (its clock starts at the dispatch ack; pane launch and dispatch are not counted): on expiry it returns `{ "status": "timeout", "contextId", "taskId", "endpoint" }` (not an error, not retryable) while the subagent keeps running, and its reply is delivered later as a message in the caller's session. `wait: false` returns `{ "status": "working", ... }` right after dispatch with the same later delivery; `stop_agent` (by `name`/`contextId`/`taskId`) cancels such a background task and suppresses its delivery. Failures come back as `{ "error": { "kind", "message", "retryable" }, "contextId", "endpoint" }` (endpoint present once the subagent launched). Reacting to `kind` beats retrying blindly:
-
-| `kind` | Meaning | Retryable |
-| --- | --- | --- |
-| `budget_exceeded` | Job hit the definition's `max_turns` | Yes: fresh context or a smaller task |
-| `timeout` | A delegate request timed out (distinct from the per-call wait `timeout`, which is a status, not this error) | Yes |
-| `empty_reply` | Subagent settled with no reply text | Yes |
-| `launcher_error` | Transient spawn failure (retryable), or definition invalid / identity mismatch (message says which; fix the definition) | Yes for spawn; no for invalid definition |
-| `transport_error` | Endpoint refused the connection (stale subagent); re-ensuring respawns it | Yes |
-| `unauthorized` | Subagent instance token rejected (HTTP 401) | No: configuration problem |
-| `malformed_response` | Returned `contextId`/`taskId` did not match what was sent | No |
-| `aborted` | The root agent was interrupted; the subagent job was cancelled | No (deliberate cancel) |
-| `agent_error` | Any other subagent-side failure, including mid-request resets where the job may already have run | No: retry could duplicate work |
+Result and error shapes, wait-timeout semantics, and retryability per error `kind` are specified in [architecture's caller-visible results](../architecture.md#caller-visible-results). Caller procedure: when a subagent asks for input in its reply, answer by delegating again with the same `contextId`; to cancel a background task, use `stop_agent` by `name`/`contextId`/`taskId`, which suppresses its delivery.
 
 ## Malleability scorecard
 

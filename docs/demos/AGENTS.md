@@ -21,11 +21,11 @@ Choose a slug using letters, numbers, underscores, or hyphens. For example:
 ./scripts/demo-record start bench-tour
 ```
 
-The helper prints the unique Zellij session name, cast path, a command for listing its panes, and the matching stop command. It records at 120x36. Run `./scripts/demo-record --help` for the command syntax.
+The helper prints the unique Zellij session name, cast path, a command for listing its panes, and the matching stop command. Run `./scripts/demo-record --help` for the command syntax.
 
 Every recording gets a private Zellij socket directory and cache directory, separating its session list from the normal Zellij environment. The recorded panes inherit the temporary `XDG_CACHE_HOME`; caches created during the recording are discarded when `stop` succeeds. The shell that launched the helper is unchanged.
 
-When `${AGENT:-pi}` has `pi` as the first command token's basename, the helper sends Enter to the `workspace-agent` pane and waits up to 30 seconds for Pi's UI to render before returning. An unset `AGENT` uses the launcher's default, `pi`. The helper sends no prompt. For other `AGENT` commands, the pane remains suspended so you can start it manually. If Pi exits or does not render in time, startup fails and the helper cleans up the partial recording. The helper also dismisses Zellij's generic `About Zellij` popup when it is focused.
+When `${AGENT:-pi}` has `pi` as the first command token's basename, the helper sends Enter to the `workspace-agent` pane and waits for Pi's UI to render before returning. An unset `AGENT` uses the launcher's default, `pi`. The helper sends no prompt. For other `AGENT` commands, the pane remains suspended so you can start it manually. If Pi exits or does not render in time, startup fails and the helper cleans up the partial recording. The helper also dismisses Zellij's generic `About Zellij` popup when it is focused.
 
 ## Finding Zellij controls
 
@@ -106,7 +106,7 @@ The helper does not enable asciinema input capture, but anything rendered in the
 ## Troubleshooting
 
 - **Recording tools are missing:** install them with `mise install --include-lazy`.
-- **Pi does not become ready:** `start` waits up to 30 seconds for Pi's UI. Check the retained launch log and the configured `AGENT` command, then retry after correcting the cause.
+- **Pi does not become ready:** `start` waits for Pi's UI. Check the retained launch log and the configured `AGENT` command, then retry after correcting the cause.
 - **A session name already exists:** `start` creates a fresh session name for each run. Do not substitute `zellij --session NAME` for the helper; that option selects an existing session and does not create one.
 - **The `About Zellij` popup remains visible:** list panes, identify the popup's `plugin_N` pane ID, then close it with `./scripts/demo-record action DEMO_SLUG close-pane --pane-id plugin_N`.
 - **You need to preview the headless recording:** `asciinema play` requires a TTY. Open the rendered GIF or convert the cast with `agg`.

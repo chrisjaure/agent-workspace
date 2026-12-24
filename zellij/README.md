@@ -8,7 +8,7 @@ From the workspace root, run `./agent-workspace`. The launcher opens the `Agent`
 - `layouts/AgentTab.kdl` opens Pi and a shell side by side in a selected project directory; unlike the home agent pane, this one starts immediately.
 - `scripts/pick-cwd.sh` lists top-level, non-hidden directories in `$HOME` for new project tabs.
 
-The `Agent` layout's new-tab template uses POSIX `sh` to run the picker and opens `AgentTab` at the selected directory. Pi inherits the workspace's `PI_CODING_AGENT_DIR` setting in those project tabs too.
+The `Agent` layout's new-tab template uses POSIX `sh` to run the picker and opens `AgentTab` at the selected directory. Pi uses the workspace agent directory in those project tabs too (see the [two-directory table](../pi/README.md#two-pi-directories)).
 
 ## Editing
 

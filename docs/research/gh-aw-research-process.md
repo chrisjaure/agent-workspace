@@ -1,6 +1,8 @@
 # gh aw research: process and pitfalls
 
-How the research behind [gh-aw-research.md](gh-aw-research.md) was conducted, where the process itself nearly went wrong, and what a researcher subagent must do differently. Domain findings about gh aw live in the outcomes doc, not here. Written because delegated research is currently blocked by the 240s job timeout and 40-turn cap (TODO `996319e6`), and neither shipped subagent has web or shell access.
+Snapshot as of 2026-12-20. Dated research record, not maintained as current truth: the researcher subagent this doc specified has since shipped ([`agents/researcher/AGENT.md`](../../agents/researcher/AGENT.md)); effort bounds remain TODO `996319e6`.
+
+How the research behind [gh-aw-research.md](gh-aw-research.md) was conducted, where the process itself nearly went wrong, and what a researcher subagent must do differently. Domain findings about gh aw live in the outcomes doc, not here.
 
 ## Process followed
 

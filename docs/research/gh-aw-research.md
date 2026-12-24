@@ -1,5 +1,7 @@
 # gh aw research outcomes
 
+Snapshot as of 2026-12-20 (supersession note below dated 2026-12-21). Dated research record, not maintained as current truth; the open credential-route decision lives in TODO `66a9f309`.
+
 Research for TODO `66a9f309-6826-49e2-b68e-9f3079e243bc` (explore `gh aw` as a workflows primitive, first workflow: dependency bumps, Pi engine). Method and pitfalls: [gh-aw-research-process.md](gh-aw-research-process.md).
 
 Supersession note (2026-12-21): path references below predate PR #20, which moved the package manifest and lockfile from `pi/` to the repository root. The live Pi version sync pair is `mise.toml` to root `package.json`, enforced in `tests/extension-check.sh`. `.github/workflows/` also exists now (the `check.yml` CI gate), so the "no `.github/` today" remark in Fit is stale. Treat those specifics as superseded; the credential-route verdict is unchanged.

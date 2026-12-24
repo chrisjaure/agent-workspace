@@ -1,6 +1,6 @@
 # 0003. Agent primitive shape: caller-launched, context-addressed, definition at workspace root
 
-Status: accepted Date: 2026-12-20 (PR #4, finalized by PR #9)
+Status: accepted (definition-location bullet superseded by 0016) Date: 2026-12-20 (PR #4, finalized by PR #9)
 
 Provenance: not recorded
 

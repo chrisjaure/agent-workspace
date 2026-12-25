@@ -1,28 +1,19 @@
-#!/usr/bin/env node
-// Deterministic Layer 0 signals for adaptive PR review triage.
-//
-// Parses a unified diff into the JSON state a decision model (Jev via
-// codemode classify) or a root agent consumes to pick a review tier and
-// lanes. This file is the sensor only: it emits facts and hard floors,
-// never a final tier. The classifier questions, thresholds, merge rule,
-// and lane dispatch live with the caller (see scripts/review-merge.ts).
-// Git adapters (commit, range, working tree) are thin wrappers over the
-// pure diff parser. The parser takes diff text only by default, so
-// triage stays blind to commit/PR subjects and author reasoning. One
-// explicit exception: with --subject-breaking-marker, a git adapter
-// computes a breaking-marker boolean from commit subjects (the parser
-// never sees the strings) and passes it in, reported separately as
-// subjectBreakingMarker. Without the flag that input does not exist.
-//
-// Usage:
-//   node scripts/review-signals.ts [--commit REV | --range A..B |
-//                                   --worktree | --diff-file PATH]
-//                                   [--subject-breaking-marker]
-// Default source is the working tree against HEAD (untracked files
-// included as additions). Output is one JSON object on stdout.
+// Layer 0 sensor for adaptive PR review triage: per-file records in,
+// facts, pattern triggers, lane hints, and a hard tier floor out. It
+// never emits a final tier; scripts/review-merge.ts and the classifier
+// caller combine the floor with judgment. Records and plumbing parsing
+// live in scripts/review-records.ts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import {
+	applyPlumbing,
+	isNoisePath,
+	parseNumstatZ,
+	recordsFromAddedEntries,
+	splitDiffSections,
+} from "./review-records.ts";
+import type { FileRecord } from "./review-records.ts";
 
 export type ReviewTier = "tier0_trivial" | "tier1_standard" | "tier2_high_risk";
 
@@ -68,16 +59,6 @@ const MAX_HUNK_HEADERS = 8;
 const MIN_REMOVED_TEST_LINES = 10;
 const LARGE_CHANGE_LINES = 1000;
 const LARGE_CHANGE_FILES = 25;
-const HUNK_MARKER = "@@";
-
-const NOISE_PATTERNS: Array<RegExp> = [
-	/(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|Pipfile\.lock|go\.sum)$/,
-	/(^|\/)__snapshots__\//,
-	/\.snap$/,
-	/(^|\/)generated\//,
-	/\.generated\.[^/]+$/,
-	/(^|\/)vendor\//,
-];
 
 const COMMENT_PREFIXES: Record<string, Array<string>> = {
 	".ts": ["//", "/*", "*"],
@@ -147,6 +128,12 @@ const HARD_FLOOR_TAGS = new Set(["auth", "permissions", "migrations"]);
 
 const SUPPRESSION_PATTERN =
 	/(eslint-disable|@ts-ignore|ts-expect-error|shellcheck disable|noqa|type:\s*ignore|oxlint-disable)/;
+const TRY_CATCH_PATTERN = /\btry\s*\{|\bcatch\s*(\(|\{)/;
+const ERROR_HANDLING_PATTERN = /\b(catch|throw|try)\b/;
+const BREAKING_PATTERN = /\bBREAKING[ -]CHANGE\b/;
+const EXPORT_PATTERN = /^\s*export\b/;
+const DEPENDENCY_FILE_PATTERN =
+	/(^|\/)(package\.json|package-lock\.json|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum|pyproject\.toml|requirements[^/]*\.txt|mise\.toml)$/;
 
 function sensitivityTagsFor(filePath: string): Array<string> {
 	const segments = filePath.toLowerCase().split("/");
@@ -181,10 +168,6 @@ function sensitivityTagsFor(filePath: string): Array<string> {
 	return [...new Set(tags)];
 }
 
-function isNoise(filePath: string): boolean {
-	return NOISE_PATTERNS.some((pattern) => pattern.test(filePath));
-}
-
 function isTestFile(filePath: string): boolean {
 	const lower = filePath.toLowerCase();
 	const segments = lower.split("/");
@@ -216,216 +199,106 @@ function isCommentOnlyLine(filePath: string, text: string): boolean {
 	return prefixes.some((prefix) => trimmed.startsWith(prefix));
 }
 
-interface FileCounts {
-	added: number;
-	removed: number;
-	commentAdded: number;
-	commentRemoved: number;
-	testRemovedLines: number;
-}
-
-function emptyCounts(): FileCounts {
-	return {
-		added: 0,
-		removed: 0,
-		commentAdded: 0,
-		commentRemoved: 0,
-		testRemovedLines: 0,
-	};
-}
-
 export interface SignalOptions {
 	untrackedSkippedFiles?: Array<string>;
 	/** Adapter-computed from subjects; only set under explicit opt-in. */
 	subjectBreakingMarker?: boolean;
 }
 
-function unquoteDiffPath(raw: string): string {
-	const trimmed = raw.trim();
-	if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-		try {
-			const parsed: unknown = JSON.parse(trimmed);
-			if (typeof parsed === "string") {
-				return parsed;
-			}
-		} catch {
-			// Fall through to manual unquoting below.
-		}
-		return trimmed.slice(1, -1);
-	}
-	return trimmed;
-}
-
-/**
- * Synthesizes addition diffs for untracked text files, without staging
- * or mutating the worktree. Binary or unreadable entries are the
- * caller's problem to report (see SignalOptions).
- */
-export function synthesizeAddedFileDiffs(
-	entries: Array<{ path: string; content: string }>,
-): string {
-	let diff = "";
-	for (const entry of entries) {
-		const lines = entry.content.split("\n");
-		if (lines.at(-1) === "") {
-			lines.pop();
-		}
-		diff += `diff --git a/${entry.path} b/${entry.path}\n+++ b/${entry.path}\n@@ -0,0 +1,${lines.length} @@\n`;
-		for (const line of lines) {
-			diff += `+${line}\n`;
-		}
-	}
-	return diff;
-}
-
-/** Parses unified diff text; the only entry point fed by every git adapter. */
+/** Signals from diff text alone (tests and plumbing-free callers). */
 export function signalsFromDiff(
 	diffText: string,
 	options: SignalOptions = {},
 ): ReviewSignals {
-	const counts = new Map<string, FileCounts>();
-	const hunkHeaders: Array<string> = [];
-	const renames: Array<{ from: string; to: string }> = [];
-	let breakingInDiff = false;
-	let current: string | undefined;
-	let pendingFrom: string | undefined;
-	let pendingTo: string | undefined;
-	let suppressionsAdded = 0;
-	let tryCatchAdded = 0;
-	let errorHandlingChanged = 0;
-	let exportedAdded = 0;
-	let exportedRemoved = 0;
-	const ensure = (file: string): FileCounts => {
-		const existing = counts.get(file);
-		if (existing !== undefined) {
-			return existing;
-		}
-		const created = emptyCounts();
-		counts.set(file, created);
-		return created;
-	};
+	return signalsFromRecords(splitDiffSections(diffText), options);
+}
 
-	for (const line of diffText.split("\n")) {
-		if (line.startsWith("diff --git ")) {
-			// Identity comes from this header: the b/ path, or the a/ path
-			// for a deletion (git repeats it). The ---/+++ lines that
-			// follow must not re-key the file, or a rename with edits
-			// splits its counts across the old and new paths.
-			const match = /^diff --git a\/(.*) b\/(.*)$/.exec(line.trim());
-			const [, fromRaw, toRaw] = match ?? [];
-			pendingFrom =
-				fromRaw === undefined ? undefined : unquoteDiffPath(fromRaw);
-			pendingTo = toRaw === undefined ? undefined : unquoteDiffPath(toRaw);
-			current = pendingTo ?? pendingFrom;
-			if (current !== undefined) {
-				ensure(current);
-			}
-			continue;
-		}
-		if (line.startsWith("rename from ")) {
-			pendingFrom = unquoteDiffPath(line.slice("rename from ".length));
-			continue;
-		}
-		if (line.startsWith("rename to ")) {
-			pendingTo = unquoteDiffPath(line.slice("rename to ".length));
-			current = pendingTo;
-			ensure(current);
-			if (pendingFrom !== undefined) {
-				renames.push({ from: pendingFrom, to: pendingTo });
-			}
-			continue;
-		}
-		if (line.startsWith("--- ") || line.startsWith("+++ ")) {
-			// Only a diff fragment without any diff --git header needs
-			// these lines for identity; /dev/null never names a file.
-			if (current === undefined) {
-				const named = unquoteDiffPath(
-					line.replace(/^(?:---|\+\+\+) /, "").replace(/^(a|b)\//, ""),
-				);
-				if (named !== "/dev/null") {
-					current = named;
-					ensure(current);
-				}
-			}
-			continue;
-		}
-		if (line.startsWith(HUNK_MARKER)) {
-			const markerEnd =
-				line.indexOf(HUNK_MARKER, HUNK_MARKER.length) + HUNK_MARKER.length;
-			const header = line.slice(markerEnd).trim();
-			if (header !== "" && hunkHeaders.length < MAX_HUNK_HEADERS) {
-				hunkHeaders.push(header);
-			}
-			continue;
-		}
-		if (current === undefined || (line[0] !== "+" && line[0] !== "-")) {
-			continue;
-		}
-		const body = line.slice(1);
-		const fileCounts = ensure(current);
-		const inCode = isCodeFile(current);
-		if (line[0] === "+") {
-			fileCounts.added++;
-			if (isCommentOnlyLine(current, body)) {
-				fileCounts.commentAdded++;
-			}
-			if (inCode && SUPPRESSION_PATTERN.test(body)) {
-				suppressionsAdded++;
-			}
-			if (inCode && /\btry\s*\{|\bcatch\s*(\(|\{)/.test(body)) {
-				tryCatchAdded++;
-			}
-			if (/\bBREAKING[ -]CHANGE\b/.test(body)) {
-				breakingInDiff = true;
-			}
-			if (inCode && /^\s*export\b/.test(body)) {
-				exportedAdded++;
-			}
-		} else {
-			fileCounts.removed++;
-			if (isCommentOnlyLine(current, body)) {
-				fileCounts.commentRemoved++;
-			}
-			if (inCode && /^\s*export\b/.test(body)) {
-				exportedRemoved++;
-			}
-			if (isTestFile(current)) {
-				fileCounts.testRemovedLines++;
-			}
-		}
-		if (inCode && /\b(catch|throw|try)\b/.test(body)) {
-			errorHandlingChanged++;
-		}
-	}
-
-	const paths = [...counts.keys()].sort();
+/** Signals from per-file records (git adapters supply plumbing-backed ones). */
+export function signalsFromRecords(
+	records: Array<FileRecord>,
+	options: SignalOptions = {},
+): ReviewSignals {
+	const paths = [...new Set(records.map((r) => r.path))].sort();
 	let additions = 0;
 	let deletions = 0;
 	let effectiveAdditions = 0;
 	let effectiveDeletions = 0;
 	let commentLinesAdded = 0;
 	let commentLinesRemoved = 0;
+	let suppressionsAdded = 0;
+	let tryCatchAdded = 0;
+	let errorHandlingChanged = 0;
+	let exportedAdded = 0;
+	let exportedRemoved = 0;
+	let breakingInDiff = false;
+	const hunkHeaders: Array<string> = [];
+	for (const record of records) {
+		additions += record.additions;
+		deletions += record.deletions;
+		if (!isNoisePath(record.path)) {
+			effectiveAdditions += record.additions;
+			effectiveDeletions += record.deletions;
+		}
+		for (const header of record.hunkHeaders) {
+			if (hunkHeaders.length < MAX_HUNK_HEADERS) {
+				hunkHeaders.push(header);
+			}
+		}
+		const inCode = isCodeFile(record.path);
+		for (const line of record.addedLines) {
+			if (isCommentOnlyLine(record.path, line)) {
+				commentLinesAdded++;
+			}
+			if (BREAKING_PATTERN.test(line)) {
+				breakingInDiff = true;
+			}
+			if (inCode) {
+				if (SUPPRESSION_PATTERN.test(line)) {
+					suppressionsAdded++;
+				}
+				if (TRY_CATCH_PATTERN.test(line)) {
+					tryCatchAdded++;
+				}
+				if (EXPORT_PATTERN.test(line)) {
+					exportedAdded++;
+				}
+				if (ERROR_HANDLING_PATTERN.test(line)) {
+					errorHandlingChanged++;
+				}
+			}
+		}
+		for (const line of record.removedLines) {
+			if (isCommentOnlyLine(record.path, line)) {
+				commentLinesRemoved++;
+			}
+			if (inCode) {
+				if (EXPORT_PATTERN.test(line)) {
+					exportedRemoved++;
+				}
+				if (ERROR_HANDLING_PATTERN.test(line)) {
+					errorHandlingChanged++;
+				}
+			}
+		}
+	}
+
+	const renames = records.flatMap((r) =>
+		r.fromPath === undefined ? [] : [{ from: r.fromPath, to: r.path }],
+	);
+	const noiseFiles = paths.filter((file) => isNoisePath(file));
 	let testFilesChanged = 0;
 	let testLinesAdded = 0;
 	let testLinesRemoved = 0;
-	const noiseFiles: Array<string> = [];
 	const sensitivityTags: Record<string, Array<string>> = {};
 	for (const file of paths) {
-		const fileCounts = counts.get(file) ?? emptyCounts();
-		additions += fileCounts.added;
-		deletions += fileCounts.removed;
-		if (isNoise(file)) {
-			noiseFiles.push(file);
-		} else {
-			effectiveAdditions += fileCounts.added;
-			effectiveDeletions += fileCounts.removed;
-		}
-		commentLinesAdded += fileCounts.commentAdded;
-		commentLinesRemoved += fileCounts.commentRemoved;
 		if (isTestFile(file)) {
 			testFilesChanged++;
-			testLinesAdded += fileCounts.added;
-			testLinesRemoved += fileCounts.removed;
+			for (const record of records) {
+				if (record.path === file) {
+					testLinesAdded += record.additions;
+					testLinesRemoved += record.deletions;
+				}
+			}
 		}
 		for (const tag of sensitivityTagsFor(file)) {
 			(sensitivityTags[tag] ??= []).push(file);
@@ -435,9 +308,7 @@ export function signalsFromDiff(
 	const codeFiles = paths.filter((file) => isCodeFile(file));
 	const docsFiles = paths.filter((file) => file.endsWith(".md"));
 	const dependencyFiles = paths.filter((file) =>
-		/(^|\/)(package\.json|package-lock\.json|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum|pyproject\.toml|requirements[^/]*\.txt|mise\.toml)$/.test(
-			file,
-		),
+		DEPENDENCY_FILE_PATTERN.test(file),
 	);
 	const sensitiveTags = Object.keys(sensitivityTags).sort();
 	const breakingMarker =
@@ -512,7 +383,7 @@ export function signalsFromDiff(
 		hardTierFloor = "tier2_high_risk";
 	}
 
-	const signals: ReviewSignals = {
+	return {
 		filesChanged: paths.length,
 		additions,
 		deletions,
@@ -555,7 +426,6 @@ export function signalsFromDiff(
 				dependencyFiles.length > 0,
 		},
 	};
-	return signals;
 }
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -564,7 +434,20 @@ function git(args: Array<string>): string {
 	return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
 }
 
-function untrackedAdditions(): { diff: string; skipped: Array<string> } {
+function plumbedRecords(
+	textArgs: Array<string>,
+	numstatArgs: Array<string>,
+): Array<FileRecord> {
+	return applyPlumbing(
+		splitDiffSections(git(textArgs)),
+		parseNumstatZ(git(numstatArgs)),
+	);
+}
+
+function untrackedEntries(): {
+	entries: Array<{ path: string; content: string }>;
+	skipped: Array<string>;
+} {
 	const listed = git(["ls-files", "--others", "--exclude-standard"])
 		.split("\n")
 		.map((line) => line.trim())
@@ -585,7 +468,7 @@ function untrackedAdditions(): { diff: string; skipped: Array<string> } {
 		}
 		entries.push({ path: file, content });
 	}
-	return { diff: synthesizeAddedFileDiffs(entries), skipped };
+	return { entries, skipped };
 }
 
 function subjectHasBreakingMarker(subjects: Array<string>): boolean {
@@ -620,9 +503,13 @@ function main(argv: Array<string>): void {
 					git(["log", "-1", "--format=%s", value]).trim(),
 				])
 			: undefined;
-		signals = signalsFromDiff(git(["show", "--format=", value]), {
-			subjectBreakingMarker,
-		});
+		signals = signalsFromRecords(
+			plumbedRecords(
+				["show", "--format=", value],
+				["show", "--numstat", "-z", "--find-renames", "--format=", value],
+			),
+			{ subjectBreakingMarker },
+		);
 	} else if (source === "range") {
 		if (value === undefined) {
 			throw new Error("--range needs A..B");
@@ -632,19 +519,36 @@ function main(argv: Array<string>): void {
 					git(["log", "--format=%s", value]).split("\n").filter(Boolean),
 				)
 			: undefined;
-		signals = signalsFromDiff(git(["diff", value]), {
-			subjectBreakingMarker,
-		});
+		signals = signalsFromRecords(
+			plumbedRecords(
+				["diff", "--find-renames", value],
+				["diff", "--numstat", "-z", "--find-renames", value],
+			),
+			{ subjectBreakingMarker },
+		);
 	} else if (source === "diff-file") {
 		if (value === undefined) {
 			throw new Error("--diff-file needs a path");
 		}
-		signals = signalsFromDiff(readFileSync(value, "utf8"));
+		const plumbing = parseNumstatZ(
+			execFileSync("git", ["apply", "--numstat", "-z", value], {
+				cwd: process.cwd(),
+				encoding: "utf8",
+			}),
+		);
+		signals = signalsFromRecords(
+			applyPlumbing(splitDiffSections(readFileSync(value, "utf8")), plumbing),
+		);
 	} else {
-		const untracked = untrackedAdditions();
-		signals = signalsFromDiff(git(["diff", "HEAD"]) + untracked.diff, {
-			untrackedSkippedFiles: untracked.skipped,
-		});
+		const untracked = untrackedEntries();
+		const tracked = plumbedRecords(
+			["diff", "HEAD"],
+			["diff", "--numstat", "-z", "--find-renames", "HEAD"],
+		);
+		signals = signalsFromRecords(
+			[...tracked, ...recordsFromAddedEntries(untracked.entries)],
+			{ untrackedSkippedFiles: untracked.skipped },
+		);
 	}
 	process.stdout.write(`${JSON.stringify(signals, null, "\t")}\n`);
 }

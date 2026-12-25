@@ -1,7 +1,11 @@
 // Per-file diff packing for classifier input: whole files under a token
 // budget, deprioritized paths last, omissions named instead of silent
 // truncation. Adapted from DiffJury's preparePrState strategy.
+// Sections come from scripts/review-records.ts (shared with the signal
+// extractor); noise classification is the shared isNoisePath plus the
+// pack-only priorities below.
 import { readFileSync } from "node:fs";
+import { isNoisePath, splitDiffSections } from "./review-records.ts";
 
 export interface PackedDiff {
 	packed: string;
@@ -10,34 +14,16 @@ export interface PackedDiff {
 	estimatedTokens: number;
 }
 
-const DEPRIORITIZED =
-	/(^|\/)(vendor|generated|dist|build|coverage)\/|\.(min\.|map$)|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum$|\.(png|jpe?g|gif|webp|ico|pdf|zip|woff2?|ttf|eot|mp[34]|wasm)$/;
+// Beyond shared noise: build outputs and binary/media payloads carry no
+// review signal in a packed diff, so they pack last and omit first.
+const PACK_ONLY_PRIORITY =
+	/(^|\/)(dist|build|coverage)\/|\.min\.|\.map$|\.(png|jpe?g|gif|webp|ico|pdf|zip|woff2?|ttf|eot|mp[34]|wasm)$/;
 
 const CHARS_PER_TOKEN = 3.5;
 const DEFAULT_TOKEN_BUDGET = 28_000;
 
-function splitSections(
-	diffText: string,
-): Array<{ path: string; text: string }> {
-	const sections: Array<{ path: string; text: string }> = [];
-	const re = /^diff --git a\/(?<from>.*?) b\/(?<to>.*?)$/gm;
-	let match: RegExpExecArray | null;
-	const headers: Array<{ start: number; path: string }> = [];
-	while ((match = re.exec(diffText)) !== null) {
-		headers.push({
-			start: match.index,
-			path: match.groups?.to ?? match.groups?.from ?? "?",
-		});
-	}
-	for (let i = 0; i < headers.length; i++) {
-		const start = headers[i]?.start ?? 0;
-		const end = headers[i + 1]?.start ?? diffText.length;
-		sections.push({
-			path: headers[i]?.path ?? "?",
-			text: diffText.slice(start, end),
-		});
-	}
-	return sections;
+function isDeprioritized(filePath: string): boolean {
+	return isNoisePath(filePath) || PACK_ONLY_PRIORITY.test(filePath);
 }
 
 export function packDiff(
@@ -45,8 +31,7 @@ export function packDiff(
 	tokenBudget = DEFAULT_TOKEN_BUDGET,
 ): PackedDiff {
 	const budgetChars = Math.floor(tokenBudget * CHARS_PER_TOKEN);
-	const sections = splitSections(diffText);
-	if (sections.length === 0) {
+	if (!/^diff --git /m.test(diffText)) {
 		return {
 			packed: diffText,
 			includedFiles: [],
@@ -54,9 +39,10 @@ export function packDiff(
 			estimatedTokens: Math.ceil(diffText.length / CHARS_PER_TOKEN),
 		};
 	}
+	const sections = splitDiffSections(diffText);
 	const ordered = [...sections].sort((a, b) => {
-		const da = DEPRIORITIZED.test(a.path) ? 1 : 0;
-		const db = DEPRIORITIZED.test(b.path) ? 1 : 0;
+		const da = isDeprioritized(a.path) ? 1 : 0;
+		const db = isDeprioritized(b.path) ? 1 : 0;
 		if (da !== db) {
 			return da - db;
 		}
@@ -73,7 +59,7 @@ export function packDiff(
 			omitted.push({
 				path: section.path,
 				chars: section.text.length,
-				reason: DEPRIORITIZED.test(section.path)
+				reason: isDeprioritized(section.path)
 					? "deprioritized+token_budget"
 					: "token_budget",
 			});

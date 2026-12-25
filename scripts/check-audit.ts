@@ -16,7 +16,6 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Codemode caller scripts: the models.* globals exist only inside the
 	// pi codemode sandbox, so no leaf task can execute them locally; they
 	// are exercised by running them through the codemode tool.
-	"scripts/review-classify.codemode.js",
 	"scripts/review-e2e.codemode.js",
 ]);
 

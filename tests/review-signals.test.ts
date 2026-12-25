@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
 	signalsFromDiff,
-	synthesizeAddedFileDiffs,
+	signalsFromRecords,
 } from "../scripts/review-signals.ts";
+import { recordsFromAddedEntries } from "../scripts/review-records.ts";
 
 function diffFor(
 	file: string,
@@ -182,11 +183,12 @@ describe("signalsFromDiff", () => {
 		assert.equal(signals.exportedSymbolsAdded, 1);
 	});
 
-	test("untracked synthesis counts a spaced path without touching the worktree", () => {
-		const diff = synthesizeAddedFileDiffs([
-			{ path: "src/new file.ts", content: "export const spaced = 1;\n" },
-		]);
-		const signals = signalsFromDiff(diff);
+	test("untracked records count a spaced path without touching the worktree", () => {
+		const signals = signalsFromRecords(
+			recordsFromAddedEntries([
+				{ path: "src/new file.ts", content: "export const spaced = 1;\n" },
+			]),
+		);
 		assert.equal(signals.filesChanged, 1);
 		assert.deepEqual(signals.paths, ["src/new file.ts"]);
 		assert.equal(signals.exportedSymbolsAdded, 1);

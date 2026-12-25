@@ -14,6 +14,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	utimesSync,
@@ -36,6 +37,7 @@ import {
 	defaultSurface,
 	ensureSubagent,
 	loadLaunchTarget,
+	resolveWorktreeSelector,
 	waitUntilReady,
 } from "../pi/extensions/subagents/launcher.ts";
 import type { Surface } from "../pi/extensions/subagents/launcher.ts";
@@ -565,6 +567,101 @@ describe("compileDefinition validation", () => {
 				compile(VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"), ws2.root),
 			/names unknown MCP server ghost/,
 		);
+	});
+});
+
+function gitOk(cwd: string, args: Array<string>) {
+	const res = spawnSync("git", args, { cwd, encoding: "utf8" });
+	assert.equal(res.status, 0, `git ${args.join(" ")}: ${res.stderr}`);
+}
+
+/** Temp git repo with one linked worktree sibling; returns both roots. */
+function makeGitWorktrees() {
+	const parent = mkdtempSync(path.join(tmpdir(), "agent-launcher-git-"));
+	cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
+	const repo = path.join(parent, "repo");
+	const worktree = path.join(parent, "repo-feature");
+	mkdirSync(repo);
+	const git = gitOk;
+	git(repo, ["init", "-b", "main"]);
+	git(repo, ["config", "user.email", "test@example.com"]);
+	git(repo, ["config", "user.name", "Test"]);
+	writeFileSync(path.join(repo, "file.txt"), "hi\n");
+	git(repo, ["add", "file.txt"]);
+	git(repo, ["commit", "-m", "init"]);
+	git(repo, ["worktree", "add", "-b", "feat/feature", worktree]);
+	return { repo, worktree };
+}
+
+async function rejectsPermanent(promise: Promise<unknown>, pattern: RegExp) {
+	await assert.rejects(promise, (err: unknown) => {
+		assert.ok(
+			err instanceof LauncherError,
+			`expected LauncherError, got ${String(err)}`,
+		);
+		assert.equal(err.permanent, true, `expected permanent: ${err.message}`);
+		assert.match(err.message, pattern);
+		return true;
+	});
+}
+
+describe("worktree selector", () => {
+	test("basename and exact path resolve to the realpathed worktree", async () => {
+		const { repo, worktree } = makeGitWorktrees();
+		assert.equal(
+			await resolveWorktreeSelector("repo-feature", repo),
+			realpathSync(worktree),
+		);
+		assert.equal(
+			await resolveWorktreeSelector(worktree, repo),
+			realpathSync(worktree),
+		);
+	});
+
+	test("unknown selector lists candidates; non-git cwd fails clearly", async () => {
+		const { repo } = makeGitWorktrees();
+		const plain = mkdtempSync(path.join(tmpdir(), "agent-launcher-plain-"));
+		cleanups.push(() => rmSync(plain, { recursive: true, force: true }));
+		await rejectsPermanent(
+			resolveWorktreeSelector("nope", repo),
+			/unknown worktree 'nope'; available worktrees: repo, repo-feature/,
+		);
+		await rejectsPermanent(
+			resolveWorktreeSelector("repo-feature", plain),
+			/requires a git working tree/,
+		);
+	});
+
+	test("pane spawns in the selected worktree, registry records cwd, live mismatch errors without closing", async () => {
+		const ws = makeWorkspace();
+		const { repo, worktree } = makeGitWorktrees();
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+			callerCwd: repo,
+			worktree: "repo-feature",
+		};
+		const info = await ensureSubagent("tester", "ctx-wt", opts);
+		const pane = ws.surface.panes.get(info.pane!)!;
+		assert.equal(pane.cwd, realpathSync(worktree));
+		assert.equal(
+			readRegistry(registryPath(ws.stateDir, "ctx-wt")).cwd,
+			realpathSync(worktree),
+		);
+
+		const reused = await ensureSubagent("tester", "ctx-wt", opts);
+		assert.equal(reused.reused, true);
+		assert.equal(ws.surface.panes.size, 1);
+
+		// Same context without the selector targets the caller checkout: a
+		// live pane there must error, never be closed and replaced.
+		await rejectsPermanent(
+			ensureSubagent("tester", "ctx-wt", { ...opts, worktree: undefined }),
+			/is running in .*pass the same worktree/,
+		);
+		assert.deepEqual(ws.surface.closed, []);
+		assert.equal(ws.surface.panes.size, 1);
 	});
 });
 

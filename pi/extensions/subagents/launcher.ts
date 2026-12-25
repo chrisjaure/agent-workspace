@@ -30,6 +30,7 @@ import {
 	mkdirSync,
 	readFileSync,
 	readdirSync,
+	realpathSync,
 	rmSync,
 	rmdirSync,
 	statSync,
@@ -83,6 +84,10 @@ export interface Surface {
 export interface EnsureOptions {
 	signal?: AbortSignal;
 	workspaceRoot?: string;
+	/** Worktree selector (listed path or directory basename) for the pane cwd. */
+	worktree?: string;
+	/** Base for worktree resolution and the default pane cwd (tests shrink it; default process.cwd()). */
+	callerCwd?: string;
 	surface?: Surface;
 	stateDir?: string;
 	readyTimeoutMs?: number;
@@ -137,6 +142,75 @@ function abortedError(): LauncherError {
 		"aborted",
 		"talk_to_agent aborted (caller cancelled)",
 	);
+}
+
+/**
+ * Resolve a worktree selector against `git worktree list` in callerCwd:
+ * exact listed path or directory basename, exactly one match. The
+ * selector is bounded to worktrees git already reports for this repo,
+ * so a caller-supplied value can never aim a pane outside the repo.
+ */
+export async function resolveWorktreeSelector(
+	selector: string,
+	callerCwd: string,
+): Promise<string> {
+	let stdout: string;
+	try {
+		({ stdout } = await execFileAsync(
+			"git",
+			["-c", "core.quotePath=false", "worktree", "list", "--porcelain"],
+			{ cwd: callerCwd, encoding: "utf8", maxBuffer: EXEC_MAX_BUFFER_BYTES },
+		));
+	} catch {
+		throw permanentError(
+			`launch: worktree selector '${selector}' requires a git working tree (caller cwd ${callerCwd})`,
+		);
+	}
+	const listed: Array<string> = [];
+	for (const stanza of stdout.split(/\n\n+/)) {
+		let worktreePath: string | undefined;
+		let bare = false;
+		for (const line of stanza.split("\n")) {
+			if (line.startsWith("worktree ")) {
+				worktreePath = line.slice("worktree ".length);
+			} else if (line === "bare") {
+				bare = true;
+			}
+		}
+		if (worktreePath && !bare) {
+			listed.push(worktreePath);
+		}
+	}
+	const matches = [
+		...new Set(
+			listed.filter((p) => p === selector || path.basename(p) === selector),
+		),
+	];
+	if (matches.length === 0) {
+		throw permanentError(
+			`launch: unknown worktree '${selector}'; available worktrees: ${listed.map((p) => path.basename(p)).join(", ")}`,
+		);
+	}
+	if (matches.length > 1) {
+		throw permanentError(
+			`launch: ambiguous worktree selector '${selector}'; matches: ${matches.join(", ")}`,
+		);
+	}
+	const resolved = realpathSync(matches[0]);
+	if (!statSync(resolved).isDirectory()) {
+		throw permanentError(
+			`launch: worktree '${selector}' is not a directory: ${resolved}`,
+		);
+	}
+	return resolved;
+}
+
+function realpathOrLexical(p: string): string {
+	try {
+		return realpathSync(p);
+	} catch {
+		return path.resolve(p);
+	}
 }
 
 /**
@@ -631,6 +705,7 @@ export async function allocatePort(args: {
 			label: args.reservation.label,
 			token,
 			agentDir: args.reservation.agentDir,
+			cwd: args.reservation.cwd,
 			instanceId,
 		});
 		return { port, token, instanceId };
@@ -835,6 +910,10 @@ export async function ensureSubagent(
 		contextId,
 		options.workspaceRoot,
 	);
+	const callerCwd = options.callerCwd ?? process.cwd();
+	const paneCwd = options.worktree
+		? await resolveWorktreeSelector(options.worktree, callerCwd)
+		: realpathOrLexical(callerCwd);
 
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
@@ -862,7 +941,33 @@ export async function ensureSubagent(
 	});
 
 	const registryStale = (reg: Partial<Registry>) =>
-		(reg.agentDir ?? "") !== effectiveAgentDir;
+		(reg.agentDir ?? "") !== effectiveAgentDir ||
+		(reg.cwd !== undefined && reg.cwd !== paneCwd);
+
+	// A live pane in another cwd must not be closed and replaced under
+	// the same context: the caller has to pick a new context or stop
+	// the old pane explicitly. Dead mismatches fall through to stale.
+	const assertLiveCwdCompatible = async (
+		reg: Partial<Registry>,
+	): Promise<void> => {
+		if (!reg.cwd || reg.cwd === paneCwd) {
+			return;
+		}
+		const live =
+			reg.paneId !== null &&
+			reg.paneId !== undefined &&
+			(await surface.paneExists(reg.paneId));
+		const healthy =
+			live &&
+			reg.port !== undefined &&
+			(await healthState(reg.port, name, reg.instanceId ?? "", signal)) ===
+				"match";
+		if (live && healthy) {
+			throw permanentError(
+				`launch: agent ${name} context ${contextId} is running in ${reg.cwd}; pass the same worktree for this context, use a new contextId, or stop_agent it first`,
+			);
+		}
+	};
 
 	// `known` threads an already-taken health+pane classification into
 	// the under-lock reuse check so a transient second-probe failure
@@ -877,6 +982,9 @@ export async function ensureSubagent(
 			return undefined;
 		}
 		if ((reg.agentDir ?? "") !== effectiveAgentDir) {
+			return undefined;
+		}
+		if (reg.cwd !== undefined && reg.cwd !== paneCwd) {
 			return undefined;
 		}
 		const healthy = known
@@ -913,7 +1021,9 @@ export async function ensureSubagent(
 	};
 
 	if (!existsSync(lockDir) && existsSync(registryFile)) {
-		if (registryStale(readRegistry(registryFile))) {
+		const reg = readRegistry(registryFile);
+		await assertLiveCwdCompatible(reg);
+		if (registryStale(reg)) {
 			await closeRegisteredPane();
 		}
 	}
@@ -962,8 +1072,12 @@ export async function ensureSubagent(
 	}
 
 	try {
-		if (existsSync(registryFile) && registryStale(readRegistry(registryFile))) {
-			await closeRegisteredPane();
+		if (existsSync(registryFile)) {
+			const reg = readRegistry(registryFile);
+			await assertLiveCwdCompatible(reg);
+			if (registryStale(reg)) {
+				await closeRegisteredPane();
+			}
 		}
 		const gateKnown = await applyRegisteredHealthGate({
 			registryFile,
@@ -1000,6 +1114,7 @@ export async function ensureSubagent(
 				context: contextId,
 				label: paneLabel,
 				agentDir: effectiveAgentDir,
+				cwd: paneCwd,
 			},
 		});
 
@@ -1023,7 +1138,7 @@ export async function ensureSubagent(
 		}
 		const paneId = await surface.openStacked(
 			paneLabel,
-			process.cwd(),
+			paneCwd,
 			paneEnv,
 			compiled.argv,
 		);
@@ -1039,6 +1154,7 @@ export async function ensureSubagent(
 			label: paneLabel,
 			token: agentToken,
 			agentDir: effectiveAgentDir,
+			cwd: paneCwd,
 			instanceId: agentInstanceId,
 		});
 
@@ -1069,6 +1185,7 @@ export async function ensureSubagent(
 			label: paneLabel,
 			token: agentToken,
 			agentDir: effectiveAgentDir,
+			cwd: paneCwd,
 			instanceId: agentInstanceId,
 		});
 		return {

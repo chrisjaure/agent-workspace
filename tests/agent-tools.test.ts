@@ -272,6 +272,7 @@ interface ToolDetails {
 	taskId?: string;
 	error?: { kind: string; message: string; retryable: boolean };
 	contextId?: string;
+	agentId?: string;
 	endpoint?: string;
 }
 
@@ -296,6 +297,7 @@ interface RenderContext {
 		name?: string;
 		task?: string;
 		contextId?: string;
+		agentId?: string;
 		taskId?: string;
 	};
 	keyHint: (action: string, fallback: string) => string;
@@ -313,6 +315,7 @@ interface ToolDef {
 			name?: { type?: string };
 			task?: { type?: string };
 			contextId?: { type?: string };
+			agentId?: { type?: string };
 			worktree?: { type?: string };
 			attachments?: { type?: string };
 			wait?: { type?: string };
@@ -323,6 +326,7 @@ interface ToolDef {
 			name?: string;
 			task?: string;
 			contextId?: string;
+			agentId?: string;
 			taskId?: string;
 		},
 		theme: FakeTheme,
@@ -343,6 +347,7 @@ interface ToolDef {
 			name?: string;
 			task?: string;
 			contextId?: string;
+			agentId?: string;
 			worktree?: string;
 			taskId?: string;
 			wait?: boolean;
@@ -729,7 +734,7 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		const res = await tool.execute("t2", {
 			name: "tester",
 			task: "again",
-			contextId: "ctx-fixed-1",
+			agentId: "ctx-fixed-1",
 		});
 		const out = parseResultObject(res.content[0].text);
 		assert.equal(out.contextId, "ctx-fixed-1");
@@ -743,7 +748,7 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		const res = await tool.execute("t-wt", {
 			name: "tester",
 			task: "work in the other checkout",
-			contextId: "ctx-wt-1",
+			agentId: "ctx-wt-1",
 			worktree: "agent-workspace-review-triage",
 		});
 		const out = parseResultObject(res.content[0].text);
@@ -761,7 +766,7 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		const res = await tool.execute("t-ask", {
 			name: "tester",
 			task: "paint it",
-			contextId: "ctx-tool-ask",
+			agentId: "ctx-tool-ask",
 		});
 		const out = parseResultObject(res.content[0].text);
 		assert.equal(out.status, "completed");
@@ -773,7 +778,7 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		const answered = await tool.execute("t-ans", {
 			name: "tester",
 			task: "blue",
-			contextId: String(out.contextId),
+			agentId: String(out.contextId),
 		});
 		const done = parseResultObject(answered.content[0].text);
 		assert.equal(done.status, "completed");
@@ -1335,6 +1340,207 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		}
 	});
 
+	test("session agentIds are returned and resolve for continuation", async () => {
+		resetEnsure();
+		stubJobs.mode = "ok";
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-alias-"));
+		const sessionId = "session-alias-1";
+		const ctx = fakeSessionCtx(sessionId);
+		const session = registerFakeSession({
+			stateDir,
+			endpoint,
+			token: TOKEN,
+		});
+		try {
+			const first = await session.tools[0].execute(
+				"t-alias-1",
+				{ name: "tester", task: "alias first ping" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(first.details.status, "completed");
+			assert.equal(first.details.agentId, "tester-1");
+			const raw = stubJobs.started.find(
+				(s) => s.text === "alias first ping",
+			)?.contextId;
+			assert.ok(raw, "canonical context reached the stub executor");
+			const second = await session.tools[0].execute(
+				"t-alias-2",
+				{
+					name: "tester",
+					task: "alias followup ping",
+					agentId: "tester-1",
+				},
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(second.details.status, "completed");
+			assert.equal(second.details.agentId, "tester-1");
+			assert.equal(
+				stubJobs.started.find((s) => s.text === "alias followup ping")
+					?.contextId,
+				raw,
+				"agentId resolves to the same canonical context",
+			);
+			const third = await session.tools[0].execute(
+				"t-alias-3",
+				{ name: "tester", task: "alias fresh ping" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(third.details.agentId, "tester-2");
+			assert.notEqual(
+				stubJobs.started.find((s) => s.text === "alias fresh ping")?.contextId,
+				raw,
+			);
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	test("agentIds survive a reload via the persisted registry", async () => {
+		resetEnsure();
+		stubJobs.mode = "ok";
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-alias-reload-"));
+		const sessionId = "session-alias-reload";
+		const ctx = fakeSessionCtx(sessionId);
+		const first = registerFakeSession({
+			stateDir,
+			endpoint,
+			token: TOKEN,
+		});
+		try {
+			const dispatched = await first.tools[0].execute(
+				"t-alias-reload-1",
+				{ name: "tester", task: "alias reload ping" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(dispatched.details.agentId, "tester-1");
+			const raw = stubJobs.started.find(
+				(s) => s.text === "alias reload ping",
+			)?.contextId;
+			const second = registerFakeSession({
+				stateDir,
+				endpoint,
+				token: TOKEN,
+			});
+			const continued = await second.tools[0].execute(
+				"t-alias-reload-2",
+				{
+					name: "tester",
+					task: "alias reload followup",
+					agentId: "tester-1",
+				},
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(continued.details.status, "completed");
+			assert.equal(
+				stubJobs.started.find((s) => s.text === "alias reload followup")
+					?.contextId,
+				raw,
+			);
+			const fresh = await second.tools[0].execute(
+				"t-alias-reload-3",
+				{ name: "tester", task: "alias reload fresh" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(
+				fresh.details.agentId,
+				"tester-2",
+				"counter continues across the reload",
+			);
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	test("stop_agent accepts an agentId and watcher delivery carries it", async () => {
+		resetEnsure();
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-alias-stop-"));
+		const sessionId = "session-alias-stop";
+		const ctx = fakeSessionCtx(sessionId);
+		const session = registerFakeSession({
+			stateDir,
+			endpoint,
+			token: TOKEN,
+		});
+		stubJobs.mode = "slow";
+		try {
+			const dispatched = await session.tools[0].execute(
+				"t-alias-stop-1",
+				{
+					name: "tester",
+					task: "alias stop slow job",
+					wait: false,
+				},
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(dispatched.details.status, "working");
+			assert.equal(dispatched.details.agentId, "tester-1");
+			const task = stubJobs.started.find(
+				(s) => s.text === "alias stop slow job",
+			);
+			assert.ok(task, "task reached the stub executor");
+			const stopped = await session.tools[1].execute(
+				"t-alias-stop-2",
+				{ name: "tester", contextId: "tester-1", taskId: task.id },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(stopped.details.status, "cancelled");
+			assert.equal(stopped.details.agentId, "tester-1");
+			assert.equal(stopped.details.contextId, dispatched.details.contextId);
+			assert.ok(
+				stubJobs.cancelSeen.includes(task.id),
+				"cancelTask reached the stub executor",
+			);
+			// A second task proves the delivered message carries the agentId.
+			const second = await session.tools[0].execute(
+				"t-alias-stop-3",
+				{
+					name: "tester",
+					task: "alias delivery slow job",
+					wait: false,
+				},
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(second.details.agentId, "tester-2");
+			const deliveryTask = stubJobs.started.find(
+				(s) => s.text === "alias delivery slow job",
+			);
+			assert.ok(deliveryTask, "task reached the stub executor");
+			stubJobs.releaseSlow(deliveryTask.id);
+			await waitFor(() =>
+				session.sent.some((m) =>
+					(m.message.content ?? "").includes("agent tester-2"),
+				),
+			);
+		} finally {
+			for (const text of ["alias stop slow job", "alias delivery slow job"]) {
+				const t = stubJobs.started.find((s) => s.text === text);
+				if (t) {
+					stubJobs.releaseSlow(t.id);
+				}
+			}
+			stubJobs.mode = "ok";
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
 	test("stop_agent cancels a watched task, confirms cancelled, and suppresses its injection", async () => {
 		resetEnsure();
 		sentMessages.length = 0;
@@ -1497,7 +1703,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			const res = await session.tools[0].execute("t-watcher-streamfail", {
 				name: "tester",
 				task: "fake streamfail job",
-				contextId: "ctx-fake-streamfail",
+				agentId: "ctx-fake-streamfail",
 				wait: false,
 			});
 			assert.equal(res.details.status, "working");
@@ -1549,7 +1755,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				{
 					name: "tester",
 					task: "reload job",
-					contextId: "ctx-reload-1",
+					agentId: "ctx-reload-1",
 					wait: false,
 				},
 				undefined,
@@ -1665,7 +1871,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				{
 					name: "tester",
 					task: "retry job",
-					contextId: "ctx-retry-1",
+					agentId: "ctx-retry-1",
 					wait: false,
 				},
 				undefined,
@@ -1897,6 +2103,7 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 			status: "completed",
 			reply,
 			contextId: "ctx-1",
+			agentId: "advisor-1",
 			taskId: "t1",
 		});
 		const collapsed = rendered(
@@ -1911,6 +2118,7 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 		assert.match(collapsed, /completed/);
 		assert.match(collapsed, /advisor/);
 		assert.match(collapsed, /ctx-1/);
+		assert.match(collapsed, /advisor-1/);
 		assert.match(collapsed, /to expand/);
 		const expanded = rendered(
 			tool.renderResult!(
@@ -1927,14 +2135,14 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 		const longTask = `${"word ".repeat(40)}TAIL-MARKER`;
 		const text = rendered(
 			tool.renderCall!(
-				{ name: "reviewer", task: longTask, contextId: "ctx-9" },
+				{ name: "reviewer", task: longTask, agentId: "reviewer-1" },
 				theme,
 				ctx({ name: "reviewer" }),
 			),
 		);
 		assert.match(text, /talk_to_agent/);
 		assert.match(text, /reviewer/);
-		assert.match(text, /ctx-9/);
+		assert.match(text, /reviewer-1/);
 		assert.ok(!text.includes("TAIL-MARKER"));
 	});
 
@@ -1960,7 +2168,12 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 	test("timeout/working render one line; stop_agent renders status", () => {
 		const timeoutText = rendered(
 			tool.renderResult!(
-				resultFor({ status: "timeout", contextId: "ctx-t", taskId: "task-77" }),
+				resultFor({
+					status: "timeout",
+					contextId: "ctx-t",
+					agentId: "architect-1",
+					taskId: "task-77",
+				}),
 				{ expanded: false, isPartial: false },
 				theme,
 				ctx({ name: "architect" }),
@@ -1968,6 +2181,7 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 		);
 		assert.match(timeoutText, /timeout/);
 		assert.match(timeoutText, /task-77/);
+		assert.match(timeoutText, /architect-1/);
 		const stopText = rendered(
 			stopTool.renderResult!(
 				resultFor({
@@ -1977,7 +2191,7 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 				}),
 				{ expanded: false, isPartial: false },
 				theme,
-				ctx({ name: "architect", taskId: "task-77" }),
+				ctx({ name: "architect", contextId: "ctx-t", taskId: "task-77" }),
 			),
 		);
 		assert.match(stopText, /cancelled/);

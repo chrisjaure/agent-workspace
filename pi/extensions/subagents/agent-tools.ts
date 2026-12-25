@@ -1,13 +1,13 @@
 // Agent tool for root (depth-0) agents: talk_to_agent. It goes through
 // the internal subagent launcher: ensure the target is running, deliver
 // the task over the private local wire (async dispatch + snapshot
-// polling), return the reply plus a context handle. Only caller abort
+// polling), return the reply plus its session agentId. Only caller abort
 // (Ctrl+C in the root session) issues a best-effort cancel with a
 // fresh signal, so the subagent turn actually stops instead of being
 // orphaned; a lost dispatch ack never cancels (see delegate-client.ts).
 // There is deliberately no
 // mode parameter: every delegation is a context-addressed instance
-// (fresh unless the caller threads a previous contextId). Spawning for
+// (fresh unless the caller threads a previous agentId). Spawning for
 // human visibility/interjection is the launcher's stacked pane, not a model
 // tool: an endpoint without the instance token is not callable, so a
 // standalone ensure tool would be a dead end for models.
@@ -15,7 +15,14 @@
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -51,6 +58,7 @@ interface StopDetails {
 	status?: StopStatus;
 	name: string;
 	contextId: string;
+	agentId?: string;
 	taskId: string;
 	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
 }
@@ -95,6 +103,7 @@ interface DelegateDetails {
 	taskId?: string;
 	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
 	contextId: string;
+	agentId?: string;
 	endpoint?: string;
 }
 
@@ -162,6 +171,149 @@ function watcherStateDirFor(stateDirOverride?: string): string | undefined {
 	return root ? agentStateDir(root) : undefined;
 }
 
+/** Session-scoped agentIds (worker-1, worker-2) for canonical contextIds. */
+interface SessionAgentIds {
+	/** Map an agentId to its canonical contextId; other values pass through. */
+	resolve(sessionId: string | undefined, value: string): string;
+	/** Assign (or return the existing) agentId for a fresh context. */
+	register(
+		sessionId: string | undefined,
+		name: string,
+		contextId: string,
+	): string | undefined;
+	agentIdFor(
+		sessionId: string | undefined,
+		contextId: string,
+	): string | undefined;
+}
+
+interface AgentIdFileData {
+	byAgentId: Map<string, string>;
+	byContext: Map<string, string>;
+	counters: Map<string, number>;
+}
+
+function stringMapFrom(value: unknown): Map<string, string> {
+	const map = new Map<string, string>();
+	const obj = toJsonObject(value);
+	if (obj) {
+		for (const [key, entry] of Object.entries(obj)) {
+			if (typeof entry === "string") {
+				map.set(key, entry);
+			}
+		}
+	}
+	return map;
+}
+
+function emptyAgentIdData(): AgentIdFileData {
+	return {
+		byAgentId: new Map(),
+		byContext: new Map(),
+		counters: new Map(),
+	};
+}
+
+function createAgentIdRegistry(
+	getStateDir: () => string | undefined,
+): SessionAgentIds {
+	const cache = new Map<string, AgentIdFileData>();
+	function fileFor(sessionId: string): string | undefined {
+		const base = getStateDir();
+		if (!base) {
+			return undefined;
+		}
+		const safe = sessionId.replaceAll(/[^A-Za-z0-9_-]/g, "_");
+		return path.join(base, "agent-ids", `${safe}.json`);
+	}
+	function load(sessionId: string): AgentIdFileData {
+		const cached = cache.get(sessionId);
+		if (cached) {
+			return cached;
+		}
+		let data = emptyAgentIdData();
+		const file = fileFor(sessionId);
+		if (file) {
+			try {
+				const parsed = toJsonObject(JSON.parse(readFileSync(file, "utf8")));
+				if (parsed) {
+					const counters = new Map<string, number>();
+					const rawCounters = toJsonObject(parsed.counters);
+					if (rawCounters) {
+						for (const [key, entry] of Object.entries(rawCounters)) {
+							if (typeof entry === "number") {
+								counters.set(key, entry);
+							}
+						}
+					}
+					data = {
+						byAgentId: stringMapFrom(parsed.byAgentId),
+						byContext: stringMapFrom(parsed.byContext),
+						counters,
+					};
+				}
+			} catch {
+				// Corrupt or missing agentId file: start empty, ids still work raw.
+			}
+		}
+		cache.set(sessionId, data);
+		return data;
+	}
+	function save(sessionId: string, data: AgentIdFileData): void {
+		const file = fileFor(sessionId);
+		if (!file) {
+			return;
+		}
+		try {
+			mkdirSync(path.dirname(file), { recursive: true });
+			writeFileSync(
+				file,
+				JSON.stringify({
+					byAgentId: Object.fromEntries(data.byAgentId),
+					byContext: Object.fromEntries(data.byContext),
+					counters: Object.fromEntries(data.counters),
+				}),
+			);
+		} catch {
+			// Persistence is best-effort; in-memory agentIds still resolve.
+		}
+	}
+	return {
+		resolve(sessionId, value) {
+			if (!sessionId) {
+				return value;
+			}
+			return load(sessionId).byAgentId.get(value) ?? value;
+		},
+		register(sessionId, name, contextId) {
+			if (!sessionId) {
+				return undefined;
+			}
+			const data = load(sessionId);
+			const existing = data.byContext.get(contextId);
+			if (existing) {
+				return existing;
+			}
+			let agentId: string;
+			do {
+				const next = (data.counters.get(name) ?? 0) + 1;
+				data.counters.set(name, next);
+				agentId = `${name}-${next}`;
+			} while (data.byAgentId.has(agentId));
+			data.byAgentId.set(agentId, contextId);
+			data.byContext.set(contextId, agentId);
+			save(sessionId, data);
+			return agentId;
+		},
+		agentIdFor(sessionId, contextId) {
+			if (!sessionId) {
+				return undefined;
+			}
+			return load(sessionId).byContext.get(contextId);
+		},
+	};
+}
+
 type AgentWatcher = ReturnType<typeof createCompletionWatcher>;
 
 function createAgentWatcher(
@@ -188,6 +340,7 @@ function createAgentWatcher(
 							subagent: delivery.name,
 							taskId: delivery.taskId,
 							contextId: delivery.contextId,
+							...(delivery.agentId ? { agentId: delivery.agentId } : null),
 							status: delivery.status,
 						},
 					},
@@ -203,7 +356,7 @@ function createAgentWatcher(
 interface TalkParams {
 	name: string;
 	task: string;
-	contextId?: string;
+	agentId?: string;
 	worktree?: string;
 	attachments?: Array<string>;
 	wait?: boolean;
@@ -232,6 +385,7 @@ function delegateErrorInfo(
 function detailsFromOutcome(
 	outcome: DelegateOutcome,
 	endpoint: string,
+	agentId?: string,
 ): DelegateDetails & { endpoint: string } {
 	switch (outcome.status) {
 		case "completed":
@@ -239,6 +393,7 @@ function detailsFromOutcome(
 				status: "completed",
 				reply: outcome.reply,
 				contextId: outcome.contextId,
+				...(agentId ? { agentId } : null),
 				taskId: outcome.taskId,
 				endpoint,
 			};
@@ -246,6 +401,7 @@ function detailsFromOutcome(
 			return {
 				status: "timeout",
 				contextId: outcome.contextId,
+				...(agentId ? { agentId } : null),
 				taskId: outcome.taskId,
 				endpoint,
 			};
@@ -253,6 +409,7 @@ function detailsFromOutcome(
 			return {
 				status: "working",
 				contextId: outcome.contextId,
+				...(agentId ? { agentId } : null),
 				taskId: outcome.taskId,
 				endpoint,
 			};
@@ -272,6 +429,7 @@ async function executeTalkToAgent(
 	deps: {
 		ensureLauncher: typeof ensureSubagent;
 		watcher: AgentWatcher;
+		agentIds?: SessionAgentIds;
 		onBackgroundDispatch?: () => void;
 	},
 ): Promise<{
@@ -282,9 +440,18 @@ async function executeTalkToAgent(
 		typeof ctx?.sessionManager?.getSessionId === "function"
 			? ctx.sessionManager.getSessionId()
 			: undefined;
+	const resolvedContextId = params.agentId
+		? (deps.agentIds?.resolve(sessionId, params.agentId) ?? params.agentId)
+		: undefined;
 	const contextId =
-		params.contextId ??
+		resolvedContextId ??
 		`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
+	const freshAgentId =
+		params.agentId === undefined
+			? deps.agentIds?.register(sessionId, params.name, contextId)
+			: undefined;
+	const knownAgentId =
+		freshAgentId ?? deps.agentIds?.agentIdFor(sessionId, contextId);
 	let endpoint: string | undefined;
 	try {
 		const refs = attachmentRefs(params.attachments ?? []);
@@ -306,7 +473,7 @@ async function executeTalkToAgent(
 				wait: params.wait,
 			},
 		);
-		const out = detailsFromOutcome(outcome, info.endpoint);
+		const out = detailsFromOutcome(outcome, info.endpoint, knownAgentId);
 		// Tasks that outlive this call (non-blocking dispatch or a lost
 		// dispatch ack) get a watcher so their result is injected
 		// into this session when they finish. Registered before
@@ -320,6 +487,7 @@ async function executeTalkToAgent(
 				endpoint: info.endpoint,
 				token: info.token,
 				sessionId,
+				agentId: knownAgentId,
 			});
 			deps.onBackgroundDispatch?.();
 		}
@@ -331,6 +499,7 @@ async function executeTalkToAgent(
 		const out = {
 			error: delegateErrorInfo(error, signal, true),
 			contextId,
+			...(knownAgentId ? { agentId: knownAgentId } : null),
 			endpoint,
 		};
 		return {
@@ -341,23 +510,33 @@ async function executeTalkToAgent(
 }
 
 async function executeStopAgent(
-	params: { name: string; contextId: string; taskId: string },
+	params: {
+		name: string;
+		contextId: string;
+		taskId: string;
+		sessionId?: string;
+	},
 	deps: {
 		resolveInstance: (name: string, contextId: string) => RegisteredInstance;
 		watcher: AgentWatcher;
+		agentIds?: SessionAgentIds;
 		stopTimeoutMs?: number;
 	},
 ): Promise<{
 	content: Array<{ type: "text"; text: string }>;
 	details: StopDetails;
 }> {
+	const contextId =
+		deps.agentIds?.resolve(params.sessionId, params.contextId) ??
+		params.contextId;
 	const base = {
 		name: params.name,
-		contextId: params.contextId,
+		contextId,
+		...(params.contextId !== contextId ? { agentId: params.contextId } : null),
 		taskId: params.taskId,
 	};
 	try {
-		const instance = deps.resolveInstance(params.name, params.contextId);
+		const instance = deps.resolveInstance(params.name, contextId);
 		// Suppress delivery before awaiting cancellation to narrow
 		// the completion-versus-stop race.
 		const suppressed = deps.watcher.stopWatching(params.taskId);
@@ -446,6 +625,9 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	});
 
 	const watcher = createAgentWatcher(pi, deps, deps.resolveInstance);
+	const agentIds = createAgentIdRegistry(() =>
+		watcherStateDirFor(deps.stateDir),
+	);
 
 	// stop_agent is useless until a stoppable task exists, so it stays
 	// inactive until a background dispatch or a rehydrated watcher.
@@ -473,15 +655,16 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	pi.registerTool({
 		name: "talk_to_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent; returns its reply and a contextId. Omit contextId for a fresh, isolated instance (parallel-safe); pass a previous contextId to continue it. A subagent needing input asks in its reply text: answer by calling again with that contextId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack returns {status:"timeout",...} likewise.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent; returns its reply, a contextId, and a short session agentId for it. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId (or raw contextId) to continue it. A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack returns {status:"timeout",...} likewise.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
 			name: Type.String({
 				description: "Subagent name",
 			}),
 			task: Type.String({ description: "Task text" }),
-			contextId: Type.Optional(
+			agentId: Type.Optional(
 				Type.String({
-					description: "Previous contextId to continue that conversation",
+					description:
+						"agentId from the first result for an existing conversation (e.g. worker-1); omit for a fresh instance",
 				}),
 			),
 			worktree: Type.Optional(
@@ -510,8 +693,8 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			if (taskPreview) {
 				text += theme.fg("dim", ` ${taskPreview}`);
 			}
-			if (args.contextId) {
-				text += theme.fg("dim", ` (${args.contextId})`);
+			if (args.agentId) {
+				text += theme.fg("dim", ` (${args.agentId})`);
 			}
 			return new Text(text, 0, 0);
 		},
@@ -534,13 +717,14 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						` (${context.keyHint("app.tools.expand", "to expand")})`,
 					);
 			const status = stringField(details, "status");
+			const agentId = stringField(details, "agentId");
 			const contextId = stringField(details, "contextId");
 			if (status === "completed") {
 				const reply = stringField(details, "reply") ?? "";
 				let text = theme.fg("success", "\u2713 completed");
 				text += theme.fg(
 					"dim",
-					` \u00b7 ${name} \u00b7 ${formatCharCount(reply.length)} \u00b7 ${contextId}`,
+					` \u00b7 ${name}${agentId ? ` \u00b7 ${agentId}` : ""} \u00b7 ${formatCharCount(reply.length)} \u00b7 ${contextId}`,
 				);
 				text += expandHint;
 				if (expanded && reply.trim()) {
@@ -552,7 +736,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				let text = theme.fg("warning", status);
 				text += theme.fg(
 					"dim",
-					` \u00b7 ${name} \u00b7 task ${stringField(details, "taskId")} \u00b7 ${contextId}`,
+					` \u00b7 ${name}${agentId ? ` \u00b7 ${agentId}` : ""} \u00b7 task ${stringField(details, "taskId")} \u00b7 ${contextId}`,
 				);
 				return new Text(text, 0, 0);
 			}
@@ -566,6 +750,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			executeTalkToAgent(params, signal, ctx, {
 				ensureLauncher: ensureWithDeps,
 				watcher,
+				agentIds,
 				onBackgroundDispatch: () => setStopActive(),
 			}),
 	});
@@ -575,13 +760,13 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		label: "Stop Agent",
 		defaultActive: false,
 		description:
-			'Stop a running subagent task by name/contextId/taskId from its talk_to_agent result: cancels it, suppresses its completion delivery, and never spawns a pane. Returns {status:"cancelled"|"cancel_requested"|"already_finished",...}.',
+			'Stop a running subagent task by name/contextId/taskId (contextId may be the session agentId): cancels it, suppresses its completion delivery, and never spawns a pane. Returns {status:"cancelled"|"cancel_requested"|"already_finished",...}.',
 		parameters: Type.Object({
 			name: Type.String({
 				description: "Subagent name",
 			}),
 			contextId: Type.String({
-				description: "contextId from the result",
+				description: "contextId or session agentId from the result",
 			}),
 			taskId: Type.String({
 				description: "taskId from the result",
@@ -592,7 +777,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			text += theme.fg("accent", args.name);
 			text += theme.fg(
 				"dim",
-				` ${args.taskId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
+				` ${args.contextId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
 			);
 			return new Text(text, 0, 0);
 		},
@@ -616,15 +801,25 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				theme.fg(color, `${glyph}${status}`) +
 				theme.fg(
 					"dim",
-					` \u00b7 ${context.args.name} \u00b7 ${context.args.taskId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
+					` \u00b7 ${context.args.name} \u00b7 ${context.args.contextId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
 				);
 			return new Text(text, 0, 0);
 		},
-		execute: (_id, params) =>
-			executeStopAgent(params, {
-				resolveInstance: resolveWithDeps,
-				watcher,
-				stopTimeoutMs: deps.stopTimeoutMs,
-			}),
+		execute: (_id, params, _signal, _onUpdate, ctx) =>
+			executeStopAgent(
+				{
+					...params,
+					sessionId:
+						typeof ctx?.sessionManager?.getSessionId === "function"
+							? ctx.sessionManager.getSessionId()
+							: undefined,
+				},
+				{
+					resolveInstance: resolveWithDeps,
+					watcher,
+					agentIds,
+					stopTimeoutMs: deps.stopTimeoutMs,
+				},
+			),
 	});
 }

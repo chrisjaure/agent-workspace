@@ -39,6 +39,8 @@ export interface WatchTask {
 	token: string;
 	/** Root session that owns delivery; undefined disables persistence. */
 	sessionId?: string;
+	/** Session agentId for the context, echoed in delivery for easy continuation. */
+	agentId?: string;
 }
 
 /** One watcher delivery handed to the composition root's deliver closure. */
@@ -48,6 +50,7 @@ export interface WatcherDelivery {
 	taskId: string;
 	status: string;
 	content: string;
+	agentId?: string;
 }
 
 /**
@@ -97,6 +100,7 @@ interface WatcherEntry {
 	endpoint: string;
 	token: string;
 	sessionId: string | undefined;
+	agentId?: string;
 	controller: AbortController;
 	delivered: boolean;
 }
@@ -167,6 +171,7 @@ export function createCompletionWatcher(
 					contextId: entry.contextId,
 					taskId: entry.taskId,
 					sessionId: entry.sessionId,
+					agentId: entry.agentId,
 				}),
 			);
 		} catch {
@@ -212,13 +217,15 @@ export function createCompletionWatcher(
 			headline = `Subagent ${entry.name} ended without completing`;
 			body = detail;
 		}
-		const content = `${headline} (task ${entry.taskId}, context ${entry.contextId}):\n\n${body}`;
+		const agentNote = entry.agentId ? `, agent ${entry.agentId}` : "";
+		const content = `${headline} (task ${entry.taskId}, context ${entry.contextId}${agentNote}):\n\n${body}`;
 		options.deliver({
 			name: entry.name,
 			contextId: entry.contextId,
 			taskId: entry.taskId,
 			status: snapshot.state,
 			content,
+			agentId: entry.agentId,
 		});
 	}
 
@@ -236,8 +243,9 @@ export function createCompletionWatcher(
 			name: entry.name,
 			contextId: entry.contextId,
 			taskId: entry.taskId,
+			agentId: entry.agentId,
 			status: "watcher_failed",
-			content: `Lost track of subagent ${entry.name} (task ${entry.taskId}, context ${entry.contextId}): ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
+			content: `Lost track of subagent ${entry.name} (task ${entry.taskId}, context ${entry.contextId}${entry.agentId ? `, agent ${entry.agentId}` : ""}): ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
 		});
 	}
 
@@ -303,6 +311,7 @@ export function createCompletionWatcher(
 			endpoint: task.endpoint,
 			token: task.token,
 			sessionId: task.sessionId,
+			agentId: task.agentId,
 			controller: new AbortController(),
 			delivered: false,
 		};
@@ -404,6 +413,8 @@ export function createCompletionWatcher(
 					endpoint: instance.endpoint,
 					token: instance.token,
 					sessionId,
+					agentId:
+						typeof parsed?.agentId === "string" ? parsed.agentId : undefined,
 				});
 				restored++;
 			} catch {

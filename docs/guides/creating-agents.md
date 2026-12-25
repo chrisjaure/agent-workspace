@@ -3,7 +3,7 @@
 > [!NOTE]
 > Experimental. This guide may change!
 
-An [agent definition](../glossary.md) in `agents/<name>/AGENT.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `talk_to_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and reusing a returned `contextId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
+An [agent definition](../glossary.md) in `agents/<name>/AGENT.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `talk_to_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and passing a returned `agentId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
 
 ## The trigger
 
@@ -60,7 +60,7 @@ Contract details (attachments, result and error shapes, peer boundary) are in [a
 
 ## Reading `talk_to_agent` results
 
-Result and error shapes, late-delivery semantics, and retryability per error `kind` are specified in [architecture's caller-visible results](../architecture.md#caller-visible-results). Caller procedure: when a subagent asks for input in its reply, answer by delegating again with the same `contextId`; to cancel a background task, use `stop_agent` by `name`/`contextId`/`taskId`, which suppresses its delivery.
+Result and error shapes, late-delivery semantics, and retryability per error `kind` are specified in [architecture's caller-visible results](../architecture.md#caller-visible-results). Caller procedure: when a subagent asks for input in its reply, answer by delegating again with the same `agentId` (from the result, e.g. `worker-1`); to cancel a background task, use `stop_agent` by `name`/`contextId`/`taskId` (the `contextId` may be the `agentId`), which suppresses its delivery.
 
 ## Malleability scorecard
 

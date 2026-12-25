@@ -368,7 +368,7 @@ interface SentMessage {
 	message: {
 		customType?: string;
 		content?: string;
-		details?: { taskId?: string; status?: string };
+		details?: { jobId?: string; status?: string };
 	};
 	options?: { deliverAs?: string; triggerTurn?: boolean };
 }
@@ -483,7 +483,7 @@ function expectErrorKind(res: ToolResult, kind: string, retryable: boolean) {
 		undefined,
 		"no canonical contextId leaks to callers",
 	);
-	assert.equal(out.taskId, undefined, "no taskId leaks to callers");
+	assert.equal(out.jobId, undefined, "no jobId leaks to callers");
 	return {
 		error: {
 			kind: String(errorObj.kind ?? ""),
@@ -708,7 +708,7 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		assert.equal(out.reply, "stub reply");
 		assert.equal(out.endpoint, undefined);
 		assert.equal(out.contextId, undefined);
-		assert.equal(out.taskId, undefined);
+		assert.equal(out.jobId, undefined);
 		assert.equal(out.agentId, undefined, "sessionless calls get no agentId");
 		assert.equal(ensureCalls.length, 1);
 		assert.equal(ensureCalls[0].name, "tester");
@@ -1012,7 +1012,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			assert.equal(out.reply, "stub reply");
 		}
 		assert.equal(out.contextId, "ctx-1");
-		assert.ok(out.taskId.length > 0);
+		assert.ok(out.jobId.length > 0);
 		assert.equal(stubJobs.started.at(-1)?.text, "ping");
 	});
 
@@ -1029,8 +1029,8 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		const answered = await delegateViaLocalWire(infoFor(), "blue", "ctx-ask");
 		assert.equal(answered.status, "completed");
 		assert.notEqual(
-			answered.taskId,
-			first.taskId,
+			answered.jobId,
+			first.jobId,
 			"follow-up is a new job, not a resumed task",
 		);
 		assert.equal(stubJobs.started.at(-1)?.contextId, "ctx-ask");
@@ -1071,7 +1071,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				"ctx-lost-ack",
 			);
 			assert.equal(out.status, "timeout");
-			assert.ok(out.taskId.length > 0);
+			assert.ok(out.jobId.length > 0);
 			assert.equal(fake.state.taskState, "working");
 		} finally {
 			fake.state.destroySubmit = false;
@@ -1135,15 +1135,13 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		await waitFor(() =>
 			stubJobs.started.some((s) => s.text === "slow job abort"),
 		);
-		const taskId = stubJobs.started.find(
-			(s) => s.text === "slow job abort",
-		)!.id;
+		const jobId = stubJobs.started.find((s) => s.text === "slow job abort")!.id;
 		controller.abort();
 		const err = await errorKindOf(pending);
 		assert.equal(err.kind, "aborted");
 		assert.match(err.message, /aborted/);
-		await waitFor(() => stubJobs.cancelSeen.includes(taskId));
-		await waitFor(() => stubJobs.terminalPublished.includes(taskId));
+		await waitFor(() => stubJobs.cancelSeen.includes(jobId));
+		await waitFor(() => stubJobs.terminalPublished.includes(jobId));
 		stubJobs.mode = "ok";
 	});
 
@@ -1160,13 +1158,13 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		await waitFor(() =>
 			stubJobs.started.some((s) => s.text === "abort during dispatch job"),
 		);
-		const taskId = stubJobs.started.find(
+		const jobId = stubJobs.started.find(
 			(s) => s.text === "abort during dispatch job",
 		)!.id;
 		controller.abort();
 		const err = await errorKindOf(pending);
 		assert.equal(err.kind, "aborted");
-		await waitFor(() => stubJobs.cancelSeen.includes(taskId));
+		await waitFor(() => stubJobs.cancelSeen.includes(jobId));
 		stubJobs.mode = "ok";
 	});
 
@@ -1203,7 +1201,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			const injected = sentMessages[0].message;
 			assert.equal(injected.customType, "subagent-result");
 			assert.match(injected.content ?? "", /stub reply/);
-			assert.equal(injected.details?.taskId, undefined);
+			assert.equal(injected.details?.jobId, undefined);
 			assert.deepEqual(sentMessages[0].options, {
 				deliverAs: "steer",
 				triggerTurn: true,
@@ -2014,7 +2012,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				JSON.stringify({
 					name: "tester",
 					contextId: "ctx-9",
-					taskId: "fake-task-9",
+					jobId: "fake-task-9",
 					sessionId: "session-dead-resolve",
 				}),
 			);
@@ -2306,7 +2304,7 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 					content,
 					details: {
 						subagent: "advisor",
-						taskId: "t1",
+						jobId: "t1",
 						contextId: "ctx-1",
 						status,
 					},

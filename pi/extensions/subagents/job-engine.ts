@@ -45,7 +45,7 @@ export type JobOutcome =
 	| { kind: "empty_reply" };
 
 export interface JobHandle {
-	taskId: string;
+	jobId: string;
 	contextId: string;
 	/** Resolves exactly once with the job's outcome. Never rejects. */
 	done: Promise<JobOutcome>;
@@ -64,7 +64,7 @@ export interface JobEngineOptions {
 type AbortReason = "cancelled" | "budget";
 
 interface InternalJob {
-	taskId: string;
+	jobId: string;
 	contextId: string;
 	text: string;
 	content?: Array<JobContentPart>;
@@ -129,13 +129,13 @@ export class HostSessionJobEngine {
 	}
 
 	submit(input: {
-		taskId: string;
+		jobId: string;
 		contextId: string;
 		text: string;
 		content?: Array<JobContentPart>;
 	}): JobHandle {
 		const job: InternalJob = {
-			taskId: input.taskId,
+			jobId: input.jobId,
 			contextId: input.contextId,
 			text: input.text,
 			content: input.content,
@@ -160,17 +160,17 @@ export class HostSessionJobEngine {
 		job.abortPromise = new Promise<void>((r) => {
 			job.wakeAbort = r;
 		});
-		this.jobs.set(job.taskId, job);
+		this.jobs.set(job.jobId, job);
 		this.chain = this.chain.then(() => this.run(job));
 		const self = this;
 		return {
-			taskId: job.taskId,
+			jobId: job.jobId,
 			contextId: job.contextId,
 			done,
 			get settled() {
 				return job.settled;
 			},
-			cancel: () => self.cancel(job.taskId),
+			cancel: () => self.cancel(job.jobId),
 		};
 	}
 
@@ -179,8 +179,8 @@ export class HostSessionJobEngine {
 	 * immediately and never dispatched; running jobs abort and resolve once
 	 * the aborted turn's real settle arrives. False if unknown or settled.
 	 */
-	cancel(taskId: string): boolean {
-		const job = this.jobs.get(taskId);
+	cancel(jobId: string): boolean {
+		const job = this.jobs.get(jobId);
 		if (!job || job.settled) {
 			return false;
 		}
@@ -230,7 +230,7 @@ export class HostSessionJobEngine {
 			return;
 		}
 		job.settled = true;
-		this.jobs.delete(job.taskId);
+		this.jobs.delete(job.jobId);
 		job.resolveDone?.(outcome);
 		job.resolveDone = null;
 	}

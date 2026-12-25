@@ -39,8 +39,8 @@ async function bestEffortCancel(
 function dispatchWithAbortGrace<T>(
 	dispatch: Promise<T>,
 	callerSignal: AbortSignal | undefined,
-	taskIdOf: (ack: T) => string | undefined,
-	onLateTask: (taskId: string) => void,
+	jobIdOf: (ack: T) => string | undefined,
+	onLateJob: (jobId: string) => void,
 ): Promise<T> {
 	if (!callerSignal) {
 		return dispatch;
@@ -75,9 +75,9 @@ function dispatchWithAbortGrace<T>(
 		dispatch.then(
 			(ack) => {
 				if (settled) {
-					const id = taskIdOf(ack);
+					const id = jobIdOf(ack);
 					if (gaveUp && id) {
-						onLateTask(id);
+						onLateJob(id);
 					}
 					return;
 				}
@@ -98,13 +98,13 @@ function dispatchWithAbortGrace<T>(
 }
 
 export type DelegateOutcome =
-	| { status: "completed"; reply: string; contextId: string; taskId: string }
+	| { status: "completed"; reply: string; contextId: string; jobId: string }
 	// Dispatch ack lost: the job may be running receiver-side and its
 	// reply stays in the retained result store; the watcher arms.
 	// Not an error and not retryable (retrying would queue duplicate work).
-	| { status: "timeout"; contextId: string; taskId: string }
+	| { status: "timeout"; contextId: string; jobId: string }
 	// The watcher delivers completion later; wait:false callers do not poll.
-	| { status: "working"; contextId: string; taskId: string };
+	| { status: "working"; contextId: string; jobId: string };
 
 function completedOutcome(snapshot: JobSnapshot): DelegateOutcome {
 	const reply = snapshot.reply ?? "";
@@ -115,7 +115,7 @@ function completedOutcome(snapshot: JobSnapshot): DelegateOutcome {
 		status: "completed",
 		reply,
 		contextId: snapshot.contextId,
-		taskId: snapshot.jobId,
+		jobId: snapshot.jobId,
 	};
 }
 
@@ -164,7 +164,7 @@ export async function delegateViaLocalWire(
 	const timeoutOutcome = (): DelegateOutcome => ({
 		status: "timeout",
 		contextId,
-		taskId: jobId,
+		jobId,
 	});
 	if (callerSignal?.aborted) {
 		throw new DelegateError("aborted", abortError().message);
@@ -215,7 +215,7 @@ export async function delegateViaLocalWire(
 			throw terminalFailure(ack);
 		}
 		if (opts?.wait === false) {
-			return { status: "working", contextId, taskId: jobId };
+			return { status: "working", contextId, jobId };
 		}
 		const outcome = await pollUntil({
 			initial: ack,

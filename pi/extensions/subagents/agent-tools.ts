@@ -180,19 +180,19 @@ interface SessionAgentIds {
 		contextId: string,
 	): string | undefined;
 	/** Remember the latest dispatched task for a context (stop resolution). */
-	recordTask(
+	recordJob(
 		sessionId: string | undefined,
 		contextId: string,
-		taskId: string,
+		jobId: string,
 	): void;
-	taskFor(sessionId: string | undefined, contextId: string): string | undefined;
+	jobFor(sessionId: string | undefined, contextId: string): string | undefined;
 }
 
 interface AgentIdFileData {
 	byAgentId: Map<string, string>;
 	byContext: Map<string, string>;
 	counters: Map<string, number>;
-	latestTaskByContext: Map<string, string>;
+	latestJobByContext: Map<string, string>;
 }
 
 function stringMapFrom(value: unknown): Map<string, string> {
@@ -213,7 +213,7 @@ function emptyAgentIdData(): AgentIdFileData {
 		byAgentId: new Map(),
 		byContext: new Map(),
 		counters: new Map(),
-		latestTaskByContext: new Map(),
+		latestJobByContext: new Map(),
 	};
 }
 
@@ -253,7 +253,9 @@ function createAgentIdRegistry(
 						byAgentId: stringMapFrom(parsed.byAgentId),
 						byContext: stringMapFrom(parsed.byContext),
 						counters,
-						latestTaskByContext: stringMapFrom(parsed.latestTaskByContext),
+						latestJobByContext: stringMapFrom(
+							parsed.latestJobByContext ?? parsed.latestTaskByContext,
+						),
 					};
 				}
 			} catch {
@@ -276,7 +278,7 @@ function createAgentIdRegistry(
 					byAgentId: Object.fromEntries(data.byAgentId),
 					byContext: Object.fromEntries(data.byContext),
 					counters: Object.fromEntries(data.counters),
-					latestTaskByContext: Object.fromEntries(data.latestTaskByContext),
+					latestJobByContext: Object.fromEntries(data.latestJobByContext),
 				}),
 			);
 		} catch {
@@ -316,19 +318,19 @@ function createAgentIdRegistry(
 			}
 			return load(sessionId).byContext.get(contextId);
 		},
-		recordTask(sessionId, contextId, taskId) {
+		recordJob(sessionId, contextId, jobId) {
 			if (!sessionId) {
 				return;
 			}
 			const data = load(sessionId);
-			data.latestTaskByContext.set(contextId, taskId);
+			data.latestJobByContext.set(contextId, jobId);
 			save(sessionId, data);
 		},
-		taskFor(sessionId, contextId) {
+		jobFor(sessionId, contextId) {
 			if (!sessionId) {
 				return undefined;
 			}
-			return load(sessionId).latestTaskByContext.get(contextId);
+			return load(sessionId).latestJobByContext.get(contextId);
 		},
 	};
 }
@@ -478,7 +480,7 @@ async function executeTalkToAgent(
 				wait: params.wait,
 			},
 		);
-		deps.agentIds?.recordTask(sessionId, outcome.contextId, outcome.taskId);
+		deps.agentIds?.recordJob(sessionId, outcome.contextId, outcome.jobId);
 		const out = detailsFromOutcome(outcome, freshAgentId);
 		// Tasks that outlive this call (non-blocking dispatch or a lost
 		// dispatch ack) get a watcher so their result is injected
@@ -489,7 +491,7 @@ async function executeTalkToAgent(
 			deps.watcher.watch({
 				name: params.name,
 				contextId: outcome.contextId,
-				taskId: outcome.taskId,
+				jobId: outcome.jobId,
 				endpoint: info.endpoint,
 				token: info.token,
 				sessionId,
@@ -536,8 +538,8 @@ async function executeStopAgent(
 		agentId: params.agentId,
 	};
 	try {
-		const taskId = deps.agentIds?.taskFor(params.sessionId, contextId);
-		if (!taskId) {
+		const jobId = deps.agentIds?.jobFor(params.sessionId, contextId);
+		if (!jobId) {
 			throw new DelegateError(
 				"agent_error",
 				`no known task for agent '${params.agentId}' in this session`,
@@ -546,10 +548,10 @@ async function executeStopAgent(
 		const instance = deps.resolveInstance(params.name, contextId);
 		// Suppress delivery before awaiting cancellation to narrow
 		// the completion-versus-stop race.
-		const suppressed = deps.watcher.stopWatching(taskId);
+		const suppressed = deps.watcher.stopWatching(jobId);
 		let status: StopStatus;
 		try {
-			status = await stopViaLocalWire(instance, taskId, deps.stopTimeoutMs);
+			status = await stopViaLocalWire(instance, jobId, deps.stopTimeoutMs);
 		} catch (error) {
 			// Restore the suppressed watcher unless a 404 means the
 			// job is already gone receiver-side (restoring would

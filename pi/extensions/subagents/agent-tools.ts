@@ -479,7 +479,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			worktree: Type.Optional(
 				Type.String({
 					description:
-						"Optional git worktree of the caller's repo to run the pane in, named by worktree directory basename (e.g. 'agent-workspace-review-triage') or exact worktree path. Omit to run in the pane's bound cwd (the caller's checkout on first launch; follow-ups with the same contextId reuse the bound worktree without repeating the selector). Switching worktrees mid-context is rejected. Attachment paths stay relative to the caller's cwd, so pass absolute paths for files in the target worktree.",
+						"Optional git worktree to run the pane in, by directory basename or exact listed path. Omit for the pane's bound cwd (caller's checkout on first launch). Use absolute paths for attachments in that worktree.",
 				}),
 			),
 			attachments: Type.Optional(

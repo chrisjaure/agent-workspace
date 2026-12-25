@@ -58,6 +58,7 @@ export interface ReviewSignals {
 	hunkHeadersSample: Array<string>;
 	renames: Array<{ from: string; to: string }>;
 	untrackedSkippedFiles: Array<string>;
+	skipFacts: { renameOnly: boolean; allNoise: boolean; commentOnly: boolean };
 	hardTierFloor: ReviewTier;
 	laneHints: { comment: boolean; architect: boolean };
 }
@@ -186,10 +187,19 @@ function isNoise(filePath: string): boolean {
 
 function isTestFile(filePath: string): boolean {
 	const lower = filePath.toLowerCase();
+	const segments = lower.split("/");
+	if (
+		segments.some((s) => s === "tests" || s === "test" || s === "__tests__")
+	) {
+		return true;
+	}
+	const base = segments.at(-1) ?? "";
 	return (
-		lower.includes("test") ||
-		lower.includes("spec") ||
-		lower.startsWith("tests/")
+		base.startsWith("test-") ||
+		base.startsWith("test_") ||
+		base.includes(".test.") ||
+		base.includes(".spec.") ||
+		base.includes("_test.")
 	);
 }
 
@@ -470,18 +480,33 @@ export function signalsFromDiff(
 	}
 
 	// Floor, not verdict: a cheap caller may raise the tier, never lower it
-	// below this without an explicit human override.
+	// below this without an explicit human override. Floors are policy, not
+	// prediction: only primary sensitive paths and public-api removal floor
+	// tier2. testsRemoved and breakingMarker stay as hints (pattern triggers
+	// above): both are mostly benign in the empirical literature.
+	const skipFacts = {
+		renameOnly:
+			paths.length > 0 &&
+			paths.every((p) => renames.some((r) => r.to === p)) &&
+			effectiveAdditions + effectiveDeletions === 0,
+		allNoise: paths.length > 0 && noiseFiles.length === paths.length,
+		commentOnly:
+			codeFiles.length > 0 &&
+			effectiveAdditions + effectiveDeletions > 0 &&
+			commentLinesAdded + commentLinesRemoved >=
+				effectiveAdditions + effectiveDeletions,
+	};
+	const mechanicalSkip =
+		skipFacts.renameOnly || skipFacts.allNoise || skipFacts.commentOnly;
 	const hasSensitiveCode = codeFiles.some((file) =>
 		sensitivityTagsFor(file).some((tag) => HARD_FLOOR_TAGS.has(tag)),
 	);
 	let hardTierFloor: ReviewTier = "tier0_trivial";
-	if (codeFiles.length > 0) {
+	if (codeFiles.length > 0 && !mechanicalSkip) {
 		hardTierFloor = "tier1_standard";
 	}
 	const floorTier2 =
 		hasSensitiveCode ||
-		breakingMarker ||
-		(testsRemoved && codeFiles.length > 0) ||
 		(exportedRemoved > 0 && (sensitivityTags["public-api"]?.length ?? 0) > 0);
 	if (floorTier2) {
 		hardTierFloor = "tier2_high_risk";
@@ -519,6 +544,7 @@ export function signalsFromDiff(
 		hunkHeadersSample: hunkHeaders,
 		renames,
 		untrackedSkippedFiles: options.untrackedSkippedFiles ?? [],
+		skipFacts,
 		hardTierFloor,
 		laneHints: {
 			comment: commentLinesAdded + commentLinesRemoved > 0,

@@ -66,7 +66,7 @@ describe("signalsFromDiff", () => {
 		assert.ok(signals.patternTriggers.includes("new-dependency"));
 	});
 
-	test("removed tests with code changes floor at tier2", () => {
+	test("removed tests are a hint, not a floor (mostly benign cleanup)", () => {
 		const diff =
 			diffFor(
 				"tests/a.test.ts",
@@ -75,7 +75,7 @@ describe("signalsFromDiff", () => {
 			) + diffFor("src/a.ts", ["export const z = 3;"]);
 		const signals = signalsFromDiff(diff);
 		assert.equal(signals.testsRemoved, true);
-		assert.equal(signals.hardTierFloor, "tier2_high_risk");
+		assert.equal(signals.hardTierFloor, "tier1_standard");
 		assert.ok(signals.patternTriggers.includes("tests-removed"));
 	});
 
@@ -102,7 +102,7 @@ describe("signalsFromDiff", () => {
 		assert.equal(signals.breakingMarker, true);
 		assert.equal(signals.touchesGoverningDocs, true);
 		assert.equal(signals.laneHints.architect, true);
-		assert.equal(signals.hardTierFloor, "tier2_high_risk");
+		assert.equal(signals.hardTierFloor, "tier0_trivial");
 	});
 
 	test("a subject-style marker in diff text is not a breaking signal", () => {
@@ -114,13 +114,13 @@ describe("signalsFromDiff", () => {
 		assert.equal(signals.hardTierFloor, "tier0_trivial");
 	});
 
-	test("an opt-in adapter subject marker floors tier2 with provenance", () => {
+	test("an opt-in adapter subject marker is a hint, not a floor", () => {
 		const signals = signalsFromDiff(diffFor("docs/notes.md", ["Note."]), {
 			subjectBreakingMarker: true,
 		});
 		assert.equal(signals.subjectBreakingMarker, true);
 		assert.equal(signals.breakingMarker, true);
-		assert.equal(signals.hardTierFloor, "tier2_high_risk");
+		assert.equal(signals.hardTierFloor, "tier0_trivial");
 	});
 
 	test("deleted files are counted under their own path", () => {
@@ -145,6 +145,26 @@ describe("signalsFromDiff", () => {
 		assert.ok(!signals.sensitiveTags.includes("concurrency"));
 		assert.ok(signals.sensitiveTags.includes("persistence"));
 		assert.equal(signals.hardTierFloor, "tier1_standard");
+	});
+
+	test("rename-only diffs are a mechanical skip fact at tier0", () => {
+		const diff =
+			"diff --git a/src/old.ts b/src/new.ts\n" +
+			"similarity index 100%\n" +
+			"rename from src/old.ts\n" +
+			"rename to src/new.ts\n";
+		const signals = signalsFromDiff(diff);
+		assert.equal(signals.filesChanged, 1);
+		assert.equal(signals.skipFacts.renameOnly, true);
+		assert.equal(signals.hardTierFloor, "tier0_trivial");
+	});
+
+	test("latest.ts is not a test file (token match, not substring)", () => {
+		const signals = signalsFromDiff(
+			diffFor("src/latest.ts", ["export const v = 2;"]),
+		);
+		assert.equal(signals.testFilesChanged, 0);
+		assert.equal(signals.touchesTests, false);
 	});
 
 	test("a rename with modifications counts once under the new path", () => {

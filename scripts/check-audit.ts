@@ -13,6 +13,11 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Bundled checker for the skill-writing skill; exercised manually and
 	// by that skill's own validation, with no leaf check component.
 	"pi/skills/skill-writing/scripts/check_skill.py",
+	// Codemode caller scripts: the models.* globals exist only inside the
+	// pi codemode sandbox, so no leaf task can execute them locally; they
+	// are exercised by running them through the codemode tool.
+	"scripts/review-classify.codemode.js",
+	"scripts/review-e2e.codemode.js",
 ]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against

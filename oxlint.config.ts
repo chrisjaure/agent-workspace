@@ -38,6 +38,15 @@ export default defineConfig({
 	},
 	overrides: [
 		{
+			// Codemode scripts run inside pi's codemode sandbox, which
+			// provides these globals; no local runtime defines them.
+			files: ["**/*.codemode.js"],
+			globals: {
+				models: "readonly",
+				tools: "readonly",
+			},
+		},
+		{
 			// Tests intentionally fire-and-forget fake-host promises and use
 			// bare ports/timeouts; the substantive type rules still apply.
 			files: ["**/*.{test,spec}.{ts,tsx,mts,cts}"],

@@ -663,10 +663,20 @@ describe("worktree selector", () => {
 		assert.equal(reused.reused, true);
 		assert.equal(ws.surface.panes.size, 1);
 
-		// Same context without the selector targets the caller checkout: a
-		// live pane there must error, never be closed and replaced.
+		// Omitting the selector reuses the bound cwd: the follow-up
+		// reaches the same pane without repeating the worktree.
+		const bound = await ensureSubagent("tester", "ctx-wt", {
+			...opts,
+			worktree: undefined,
+		});
+		assert.equal(bound.reused, true);
+		assert.equal(bound.pane, info.pane);
+		assert.equal(ws.surface.panes.size, 1);
+
+		// An explicit selector for a different worktree against a live
+		// pane must error, never close and replace it.
 		await rejectsPermanent(
-			ensureSubagent("tester", "ctx-wt", { ...opts, worktree: undefined }),
+			ensureSubagent("tester", "ctx-wt", { ...opts, worktree: "repo" }),
 			/is running in .*pass the same worktree/,
 		);
 		assert.deepEqual(ws.surface.closed, []);

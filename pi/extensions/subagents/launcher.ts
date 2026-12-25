@@ -916,13 +916,19 @@ export async function ensureSubagent(
 		options.workspaceRoot,
 	);
 	const callerCwd = options.callerCwd ?? process.cwd();
-	const paneCwd = options.worktree
-		? await resolveWorktreeSelector(options.worktree, callerCwd)
-		: realpathOrLexical(callerCwd);
-
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
 	const registryFile = registryPath(stateDir, name, contextId);
+	// A pane is bound to the cwd recorded at its launch: an omitted
+	// selector reuses that binding instead of forcing callers to
+	// repeat it on follow-ups. A record under a different agent dir
+	// is stale by definition, so its binding does not carry over.
+	const bound = options.worktree ? undefined : readRegistry(registryFile);
+	const paneCwd = options.worktree
+		? await resolveWorktreeSelector(options.worktree, callerCwd)
+		: bound?.cwd && (bound.agentDir ?? "") === effectiveAgentDir
+			? bound.cwd
+			: realpathOrLexical(callerCwd);
 	const lockDir = path.join(stateDir, `${name}--${contextId}.lock.d`);
 	const allocLockDir = path.join(stateDir, ".alloc.lock.d");
 	const paneLabel = `${name}-${contextId}`;

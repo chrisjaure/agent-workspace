@@ -1,6 +1,6 @@
 ---
 name: worker
-description: General-purpose worker for small, scoped tasks with full coding tools. Delegate bounded tasks the caller can specify and verify.
+description: General-purpose worker with full coding tools, for bounded tasks the caller can specify and verify.
 model: opencode-go/muse-ember-1.1
 thinking: medium
 tools: [read, grep, find, ls, bash, edit, write]

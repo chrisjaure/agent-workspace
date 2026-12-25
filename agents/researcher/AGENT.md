@@ -1,6 +1,6 @@
 ---
 name: researcher
-description: Long-context research agent for questions needing wide reading, local files and web sources, with cited findings. Read-only.
+description: Long-context research over local files and the web, with cited findings. Read-only.
 model: opencode-go/subq-savant-1.5
 thinking: high
 tools: [read, grep, find, ls, codemode]

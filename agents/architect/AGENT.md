@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Direction reviewer that judges proposed plans and changes against the current repository's canonical documents.
+description: Direction reviewer that judges plans and changes against the repository's canonical documents.
 model: opencode-go/kimi-k3.2-flash
 thinking: high
 tools: [read, grep, find, ls]

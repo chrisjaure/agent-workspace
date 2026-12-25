@@ -4,8 +4,8 @@
 // polling), return the reply plus a context handle. Only caller abort
 // (Ctrl+C in the root session) issues a best-effort cancel with a
 // fresh signal, so the subagent turn actually stops instead of being
-// orphaned; the per-call wait timeout never cancels (see
-// delegate-client.ts). There is deliberately no
+// orphaned; a lost dispatch ack never cancels (see delegate-client.ts).
+// There is deliberately no
 // mode parameter: every delegation is a context-addressed instance
 // (fresh unless the caller threads a previous contextId). Spawning for
 // human visibility/interjection is the launcher's stacked pane, not a model
@@ -27,11 +27,7 @@ import { ensureSubagent, resolveWorkspaceRoot } from "./launcher.ts";
 import { agentStateDir } from "./registry.ts";
 import { ensure, resolveRegisteredInstance } from "./delegate-instances.ts";
 import type { RegisteredInstance } from "./delegate-instances.ts";
-import {
-	delegateViaLocalWire,
-	resolveTimeoutMs,
-	stopViaLocalWire,
-} from "./delegate-client.ts";
+import { delegateViaLocalWire, stopViaLocalWire } from "./delegate-client.ts";
 import type { DelegateOutcome, StopStatus } from "./delegate-client.ts";
 import {
 	DelegateError,
@@ -46,7 +42,7 @@ import { toJsonObject } from "./wire.ts";
 import type { JsonObject } from "./wire.ts";
 
 export { attachmentRefs, MAX_ATTACHMENTS };
-export { resolveRegisteredInstance, delegateViaLocalWire, resolveTimeoutMs };
+export { resolveRegisteredInstance, delegateViaLocalWire };
 export type { RegisteredInstance, DelegateOutcome };
 
 /** Result details for stop_agent: a confirmed cancel, a cancel whose
@@ -210,7 +206,6 @@ interface TalkParams {
 	contextId?: string;
 	worktree?: string;
 	attachments?: Array<string>;
-	timeout?: number;
 	wait?: boolean;
 }
 
@@ -277,6 +272,7 @@ async function executeTalkToAgent(
 	deps: {
 		ensureLauncher: typeof ensureSubagent;
 		watcher: AgentWatcher;
+		onBackgroundDispatch?: () => void;
 	},
 ): Promise<{
 	content: Array<{ type: "text"; text: string }>;
@@ -291,8 +287,6 @@ async function executeTalkToAgent(
 		`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
 	let endpoint: string | undefined;
 	try {
-		const timeoutMs =
-			params.wait === false ? undefined : resolveTimeoutMs(params.timeout);
 		const refs = attachmentRefs(params.attachments ?? []);
 		const info = await ensure(
 			params.name,
@@ -309,13 +303,12 @@ async function executeTalkToAgent(
 			signal,
 			{
 				attachments: refs.length > 0 ? refs : undefined,
-				timeoutMs,
 				wait: params.wait,
 			},
 		);
 		const out = detailsFromOutcome(outcome, info.endpoint);
-		// Tasks that outlive this call (non-blocking dispatch or an
-		// expired wait) get a watcher so their result is injected
+		// Tasks that outlive this call (non-blocking dispatch or a lost
+		// dispatch ack) get a watcher so their result is injected
 		// into this session when they finish. Registered before
 		// returning: the watcher's first snapshot poll covers a
 		// job that completes before the first poll.
@@ -328,6 +321,7 @@ async function executeTalkToAgent(
 				token: info.token,
 				sessionId,
 			});
+			deps.onBackgroundDispatch?.();
 		}
 		return {
 			content: [{ type: "text", text: JSON.stringify(out) }],
@@ -453,8 +447,23 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 
 	const watcher = createAgentWatcher(pi, deps, deps.resolveInstance);
 
+	// stop_agent is useless until a stoppable task exists, so it stays
+	// inactive until a background dispatch or a rehydrated watcher.
+	const setStopActive = (): void => {
+		try {
+			const current = pi.getActiveTools();
+			if (!current.includes("stop_agent")) {
+				pi.setActiveTools([...current, "stop_agent"]);
+			}
+		} catch {
+			// Hosts without tool-registry access simply never activate it.
+		}
+	};
+
 	pi.on?.("session_start", (_event, ctx) => {
-		watcher.rehydrate(ctx.sessionManager.getSessionId());
+		if (watcher.rehydrate(ctx.sessionManager.getSessionId()) > 0) {
+			setStopActive();
+		}
 	});
 
 	pi.on?.("session_shutdown", () => {
@@ -464,40 +473,33 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	pi.registerTool({
 		name: "talk_to_agent",
 		label: "Delegate Agent",
-		description: `Talk to a named subagent: ensures it is running, sends the task, and returns the reply plus a contextId for follow-ups. Preferred one-step API for root agents. Each new contextId is an isolated subagent instance (parallel-safe); pass a previous contextId to continue that conversation. A subagent that needs caller input asks in its reply text; answer it by calling talk_to_agent again with that contextId. With wait:false the reply is delivered later as a message in this session instead of the tool result; likewise a task left running by an expired wait timeout delivers its reply that way.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent; returns its reply and a contextId. Omit contextId for a fresh, isolated instance (parallel-safe); pass a previous contextId to continue it. A subagent needing input asks in its reply text: answer by calling again with that contextId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack returns {status:"timeout",...} likewise.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
 			name: Type.String({
-				description: "Subagent name (agent definition name)",
+				description: "Subagent name",
 			}),
-			task: Type.String({ description: "Task text for the subagent" }),
+			task: Type.String({ description: "Task text" }),
 			contextId: Type.Optional(
 				Type.String({
-					description:
-						"Optional contextId from a previous talk_to_agent reply to continue that conversation",
+					description: "Previous contextId to continue that conversation",
 				}),
 			),
 			worktree: Type.Optional(
 				Type.String({
 					description:
-						"Optional git worktree to run the pane in, by directory basename or exact listed path. Omit for the pane's bound cwd (caller's checkout on first launch). Use absolute paths for attachments in that worktree.",
+						"Git worktree (basename or listed path) to run the pane in; omit for the context's bound cwd. Use absolute paths for attachments in that worktree.",
 				}),
 			),
 			attachments: Type.Optional(
 				Type.Array(Type.String(), {
 					description:
-						"Optional local file paths to attach to the task (resolved from the working directory). The subagent receives the file contents in its prompt; the receiver permission-checks each path. Use for command output (e.g. a git diff redirected to a scratch file) instead of pasting output into the task.",
-				}),
-			),
-			timeout: Type.Optional(
-				Type.Number({
-					description:
-						'Timeout in seconds (optional, no default timeout): the wait budget for the reply, starting once the dispatch is acknowledged (pane launch and dispatch are not counted). When it expires the subagent keeps running (nothing is cancelled) and the result is {status:"timeout",taskId,contextId} instead of a reply; its reply is then delivered later as a message in this session. Leave unset to wait until the subagent finishes.',
+						"Local file paths to attach to the task prompt (prefer a scratch file over pasting its contents)",
 				}),
 			),
 			wait: Type.Optional(
 				Type.Boolean({
 					description:
-						'Wait for the reply instead of returning immediately (default true). With false the call returns {status:"working",taskId,contextId} right after dispatch (timeout is ignored) and the result is delivered later as a message in this session.',
+						"Return right after dispatch instead of waiting (default true). Reply delivered later as a message.",
 				}),
 			),
 		}),
@@ -564,23 +566,25 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			executeTalkToAgent(params, signal, ctx, {
 				ensureLauncher: ensureWithDeps,
 				watcher,
+				onBackgroundDispatch: () => setStopActive(),
 			}),
 	});
 
 	pi.registerTool({
 		name: "stop_agent",
 		label: "Stop Agent",
+		defaultActive: false,
 		description:
-			'Stop a running subagent task by the handles from its talk_to_agent result (name, contextId, taskId): issues a local-wire cancel to the running instance and suppresses its pending completion delivery. Returns {status:"cancelled"|"cancel_requested"|"already_finished",name,contextId,taskId}. Resolves the instance from the launcher registry only; it never spawns a pane.',
+			'Stop a running subagent task by name/contextId/taskId from its talk_to_agent result: cancels it, suppresses its completion delivery, and never spawns a pane. Returns {status:"cancelled"|"cancel_requested"|"already_finished",...}.',
 		parameters: Type.Object({
 			name: Type.String({
-				description: "Subagent name from the talk_to_agent result",
+				description: "Subagent name",
 			}),
 			contextId: Type.String({
-				description: "contextId from the talk_to_agent result",
+				description: "contextId from the result",
 			}),
 			taskId: Type.String({
-				description: "taskId from the talk_to_agent result",
+				description: "taskId from the result",
 			}),
 		}),
 		renderCall(args, theme) {

@@ -1,6 +1,6 @@
 ---
 name: advisor
-description: Independent second opinion on a plan, draft, or question. Attach any context files with the attachments parameter (for example a scratch file holding git diff output) because this agent cannot run git, tests, or shell commands.
+description: Independent second opinion on a plan, draft, or question; read-only and cannot run commands, so attach context files (e.g. a git diff scratch file).
 model: opencode-go/kimi-k3.2-flash
 thinking: medium
 tools: [read]

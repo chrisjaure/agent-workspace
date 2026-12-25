@@ -307,6 +307,17 @@ interface RenderedComponent {
 interface ToolDef {
 	name: string;
 	description: string;
+	defaultActive?: boolean;
+	parameters?: {
+		properties?: {
+			name?: { type?: string };
+			task?: { type?: string };
+			contextId?: { type?: string };
+			worktree?: { type?: string };
+			attachments?: { type?: string };
+			wait?: { type?: string };
+		};
+	};
 	renderCall?: (
 		args: {
 			name?: string;
@@ -334,7 +345,6 @@ interface ToolDef {
 			contextId?: string;
 			worktree?: string;
 			taskId?: string;
-			timeout?: number;
 			wait?: boolean;
 			attachments?: Array<string>;
 		},
@@ -420,10 +430,15 @@ function registerFakeSession(opts: {
 	>();
 	const sessionTools: Array<ToolDef> = [];
 	const sent: Array<SentMessage> = [];
+	let activeTools = ["talk_to_agent"];
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test registers through a fake pi
 	(mod.default as (pi: unknown, deps: unknown) => void)(
 		{
 			registerTool: (t: ToolDef) => sessionTools.push(t),
+			getActiveTools: () => [...activeTools],
+			setActiveTools: (names: Array<string>) => {
+				activeTools = [...names];
+			},
 			sendMessage: (
 				message: SentMessage["message"],
 				options?: SentMessage["options"],
@@ -450,6 +465,7 @@ function registerFakeSession(opts: {
 	return {
 		tools: sessionTools,
 		sent,
+		getActiveTools: () => [...activeTools],
 		fire: (event: string, payload: unknown, ctx: unknown) => {
 			for (const handler of handlers.get(event) ?? []) {
 				handler(payload, ctx);
@@ -667,6 +683,18 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		assert.deepEqual(
 			tools.map((t) => t.name),
 			["talk_to_agent", "stop_agent"],
+		);
+		const talk = tools.find((t) => t.name === "talk_to_agent");
+		assert.ok(talk, "talk_to_agent registered");
+		assert.equal(
+			"timeout" in (talk.parameters?.properties ?? {}),
+			false,
+			"no per-call wait timeout parameter",
+		);
+		assert.equal(
+			tools.find((t) => t.name === "stop_agent")?.defaultActive,
+			false,
+			"stop_agent starts inactive until a task is stoppable",
 		);
 	});
 
@@ -1135,87 +1163,6 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		stubJobs.mode = "ok";
 	});
 
-	test("wait timeout returns a timeout outcome without cancelling; the task still completes", async () => {
-		stubJobs.mode = "slow";
-		try {
-			const startedAt = Date.now();
-			const outcome = await delegateViaLocalWire(
-				infoFor(),
-				"slow job wait timeout",
-				"ctx-1",
-				undefined,
-				{ timeoutMs: 250 },
-			);
-			assert.equal(outcome.status, "timeout");
-			assert.ok(Date.now() - startedAt < 10_000, "wait timeout fired promptly");
-			const task = stubJobs.started.find(
-				(s) => s.text === "slow job wait timeout",
-			);
-			assert.ok(task, "task reached the stub executor");
-			assert.equal(outcome.taskId, task.id);
-			assert.ok(
-				!stubJobs.cancelSeen.includes(task.id),
-				"wait expiry must not cancel the task",
-			);
-			// The task is still running server-side and completes normally.
-			assert.ok(
-				!stubJobs.terminalPublished.includes(task.id),
-				"task still running after wait expiry",
-			);
-			stubJobs.releaseSlow(task.id);
-			await waitFor(() => stubJobs.terminalPublished.includes(task.id));
-			assert.ok(
-				!stubJobs.cancelSeen.includes(task.id),
-				"task completed without ever being cancelled",
-			);
-		} finally {
-			stubJobs.mode = "ok";
-		}
-	});
-
-	test("tool timeout param: expiry maps to a timeout result; invalid values fail before ensure", async () => {
-		resetEnsure();
-		sentMessages.length = 0;
-		stubJobs.mode = "slow";
-		try {
-			const res = await tool.execute("t-timeout", {
-				name: "tester",
-				task: "tool level slow job",
-				timeout: 0.25,
-			});
-			assert.equal(res.details.status, "timeout");
-			assert.equal(res.details.error, undefined);
-			const task = stubJobs.started.find(
-				(s) => s.text === "tool level slow job",
-			);
-			assert.ok(task, "task reached the stub executor");
-			assert.equal(res.details.taskId, task.id);
-			assert.ok(!stubJobs.cancelSeen.includes(task.id));
-			stubJobs.releaseSlow(task.id);
-			await waitFor(() => stubJobs.terminalPublished.includes(task.id));
-			// The expired-wait watcher delivers the late reply by injection;
-			// drain it here so it cannot land in a later test.
-			await waitFor(() => sentMessages.length >= 1);
-		} finally {
-			stubJobs.mode = "ok";
-		}
-		for (const bad of [0, -5, Number.NaN, 3_000_000]) {
-			resetEnsure();
-			const res = await tool.execute("t-timeout-bad", {
-				name: "tester",
-				task: "never dispatched",
-				timeout: bad,
-			});
-			const err = expectErrorKind(res, "agent_error", false);
-			assert.match(err.error.message, /timeout/);
-			assert.equal(
-				ensureCalls.length,
-				0,
-				"validation fails before ensuring a pane",
-			);
-		}
-	});
-
 	test("wait:false returns working immediately and completion is injected exactly once", async () => {
 		resetEnsure();
 		sentMessages.length = 0;
@@ -1269,35 +1216,122 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		}
 	});
 
-	test("a blocking call that times out still delivers its late reply by injection", async () => {
+	test("stop_agent activates when a background task is dispatched", async () => {
 		resetEnsure();
-		sentMessages.length = 0;
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-stop-active-"));
+		const session = registerFakeSession({
+			stateDir,
+			endpoint,
+			token: TOKEN,
+		});
 		stubJobs.mode = "slow";
 		try {
-			const res = await tool.execute("t-timeout-inject", {
+			assert.ok(
+				!session.getActiveTools().includes("stop_agent"),
+				"inactive before any background dispatch",
+			);
+			const res = await session.tools[0].execute("t-stop-active", {
 				name: "tester",
-				task: "timeout then deliver job",
-				timeout: 0.25,
+				task: "activation slow job",
+				wait: false,
 			});
-			assert.equal(res.details.status, "timeout");
+			assert.equal(res.details.status, "working");
+			assert.ok(
+				session.getActiveTools().includes("stop_agent"),
+				"background dispatch activates stop_agent",
+			);
 			const task = stubJobs.started.find(
-				(s) => s.text === "timeout then deliver job",
+				(s) => s.text === "activation slow job",
 			);
 			assert.ok(task, "task reached the stub executor");
-			assert.equal(res.details.taskId, task.id);
-			assert.ok(!stubJobs.cancelSeen.includes(task.id));
 			stubJobs.releaseSlow(task.id);
-			await waitFor(() => sentMessages.length >= 1);
-			const injected = sentMessages[0].message;
-			assert.match(injected.content ?? "", /stub reply/);
+			await waitFor(() => session.sent.length >= 1);
 		} finally {
-			const t = stubJobs.started.find(
-				(s) => s.text === "timeout then deliver job",
-			);
+			const t = stubJobs.started.find((s) => s.text === "activation slow job");
 			if (t) {
 				stubJobs.releaseSlow(t.id);
 			}
 			stubJobs.mode = "ok";
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	test("a completed blocking call does not activate stop_agent", async () => {
+		resetEnsure();
+		stubJobs.mode = "ok";
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-stop-inactive-"));
+		const session = registerFakeSession({
+			stateDir,
+			endpoint,
+			token: TOKEN,
+		});
+		try {
+			const res = await session.tools[0].execute("t-no-stop-active", {
+				name: "tester",
+				task: "ping",
+			});
+			assert.equal(res.details.status, "completed");
+			assert.ok(
+				!session.getActiveTools().includes("stop_agent"),
+				"nothing stoppable, stop_agent stays inactive",
+			);
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	test("rehydrated background tasks activate stop_agent at session_start", async () => {
+		resetEnsure();
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-stop-reload-"));
+		const sessionId = "session-stop-active-1";
+		const first = registerFakeSession({
+			stateDir,
+			endpoint,
+			token: TOKEN,
+		});
+		stubJobs.mode = "slow";
+		try {
+			const dispatched = await first.tools[0].execute(
+				"t-rehydrate-stop",
+				{ name: "tester", task: "rehydrated slow job", wait: false },
+				undefined,
+				undefined,
+				fakeSessionCtx(sessionId),
+			);
+			assert.equal(dispatched.details.status, "working");
+			first.fire(
+				"session_shutdown",
+				{ type: "session_shutdown", reason: "reload" },
+				fakeSessionCtx(sessionId),
+			);
+			const second = registerFakeSession({
+				stateDir,
+				endpoint,
+				token: TOKEN,
+			});
+			assert.ok(!second.getActiveTools().includes("stop_agent"));
+			second.fire(
+				"session_start",
+				{ type: "session_start", reason: "reload" },
+				fakeSessionCtx(sessionId),
+			);
+			assert.ok(
+				second.getActiveTools().includes("stop_agent"),
+				"rehydration activates stop_agent",
+			);
+			const task = stubJobs.started.find(
+				(s) => s.text === "rehydrated slow job",
+			);
+			assert.ok(task, "task reached the stub executor");
+			stubJobs.releaseSlow(task.id);
+			await waitFor(() => second.sent.length >= 1);
+		} finally {
+			const t = stubJobs.started.find((s) => s.text === "rehydrated slow job");
+			if (t) {
+				stubJobs.releaseSlow(t.id);
+			}
+			stubJobs.mode = "ok";
+			rmSync(stateDir, { recursive: true, force: true });
 		}
 	});
 
@@ -1370,25 +1404,6 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			expectErrorKind(unreachable, "transport_error", true);
 		} finally {
 			stopResolveBehavior = () => ({ endpoint, token: TOKEN });
-		}
-	});
-
-	test("wait:false ignores timeout validation (timeout: 0 still dispatches)", async () => {
-		resetEnsure();
-		sentMessages.length = 0;
-		try {
-			const res = await tool.execute("t-waitfalse-timeout0", {
-				name: "tester",
-				task: "background ignores timeout",
-				wait: false,
-				timeout: 0,
-			});
-			assert.equal(res.details.status, "working");
-			assert.equal(res.details.error, undefined);
-			// Drain the injected completion so later tests start clean.
-			await waitFor(() => sentMessages.length >= 1);
-		} finally {
-			stubJobs.mode = "ok";
 		}
 	});
 

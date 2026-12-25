@@ -1,5 +1,5 @@
 // Completion watcher for delegated jobs that outlive their call: a job
-// dispatched with wait:false, or left running by an expired wait timeout,
+// dispatched with wait:false, or left running by a lost dispatch ack,
 // finishes after talk_to_agent has returned. The watcher polls the
 // retained job snapshot with bounded backoff; a terminal snapshot
 // injects exactly one message into the owning session, and repeated
@@ -66,7 +66,7 @@ export interface CompletionWatcher {
 	/** Restore a suppressed task with a fresh controller after a failed stop. */
 	resumeWatching(entry: SuppressedWatcher | undefined): void;
 	/** Re-register this session's persisted watchers (session_start). */
-	rehydrate(sessionId: string): void;
+	rehydrate(sessionId: string): number;
 	/** Abort and clear in-memory watchers; persisted entries stay for rehydration. */
 	shutdown(): void;
 }
@@ -350,10 +350,10 @@ export function createCompletionWatcher(
 	 * starts (a transient registry failure must not lose the result),
 	 * dropping only after maxRehydrateAttempts failures.
 	 */
-	function rehydrate(sessionId: string): void {
+	function rehydrate(sessionId: string): number {
 		const base = options.getStateDir();
 		if (!base) {
-			return;
+			return 0;
 		}
 		pruneStaleWatcherSessions(sessionId);
 		const dir = path.join(
@@ -365,8 +365,9 @@ export function createCompletionWatcher(
 		try {
 			files = readdirSync(dir);
 		} catch {
-			return;
+			return 0;
 		}
+		let restored = 0;
 		for (const file of files) {
 			if (!file.endsWith(".json")) {
 				continue;
@@ -404,6 +405,7 @@ export function createCompletionWatcher(
 					token: instance.token,
 					sessionId,
 				});
+				restored++;
 			} catch {
 				const attempts =
 					typeof parsed?.attempts === "number" ? parsed.attempts : 0;
@@ -427,6 +429,7 @@ export function createCompletionWatcher(
 				}
 			}
 		}
+		return restored;
 	}
 
 	return {

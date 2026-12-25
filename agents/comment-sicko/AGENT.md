@@ -1,6 +1,6 @@
 ---
 name: comment-sicko
-description: Report-only comment auditor for code diffs. Flags narration, duplication, and unencoded own-code why; never edits.
+description: Report-only comment auditor for a named diff or files; never edits.
 model: opencode-go/kimi-k3.2-flash
 thinking: high
 tools: [read, grep, find, ls, codemode]

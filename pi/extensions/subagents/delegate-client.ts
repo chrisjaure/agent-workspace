@@ -1,12 +1,12 @@
 // Caller-side local-wire request policy for delegation: dispatch with a
-// client-generated job id, snapshot polling, the per-call wait timeout
-// (which never cancels), cancel-on-abort, and the strict stop transport
-// behind stop_agent. Error taxonomy lives in delegate-errors.ts;
+// client-generated job id, snapshot polling (which never cancels on a
+// lost ack), cancel-on-abort, and the strict stop transport behind
+// stop_agent. Error taxonomy lives in delegate-errors.ts;
 // watcher suppression in agent-tools.ts.
 import { randomUUID } from "node:crypto";
 import { cancelJob, getJob, submitJob } from "./client.ts";
 import type { AttachmentRef, JobSnapshot } from "./client.ts";
-import { deadlineSignal, pollUntil } from "./async.ts";
+import { pollUntil } from "./async.ts";
 import type { LaunchInfo } from "./launcher.ts";
 import type { RegisteredInstance } from "./delegate-instances.ts";
 import {
@@ -22,42 +22,6 @@ const CANCEL_TIMEOUT_MS = 5000;
 const ACK_GRACE_MS = 2000;
 /** Bounds a wedged submit fetch. Expiry never auto-cancels (only caller abort may cancel pre-ack); see the catch branch in delegateViaLocalWire. */
 const DISPATCH_TIMEOUT_MS = 30_000;
-const MS_PER_SECOND = 1000;
-/** Max wait timeout in seconds: Pi's bash tool cap (int32 milliseconds). */
-const MAX_TIMEOUT_SECONDS = 2_147_483.647;
-
-/**
- * Validate the caller-facing `timeout` (seconds, Pi bash-tool shape) and
- * convert to milliseconds. Undefined means no wait budget: the call waits
- * for a terminal state or caller abort. Throws DelegateError (agent_error)
- * on non-finite, non-positive, or over-cap values, before any pane is ensured.
- */
-export function resolveTimeoutMs(
-	timeoutSeconds: number | undefined,
-): number | undefined {
-	if (timeoutSeconds === undefined) {
-		return undefined;
-	}
-	if (
-		typeof timeoutSeconds !== "number" ||
-		!Number.isFinite(timeoutSeconds) ||
-		timeoutSeconds <= 0
-	) {
-		throw new DelegateError(
-			"agent_error",
-			`timeout must be a positive number of seconds, got ${String(timeoutSeconds)}`,
-			false,
-		);
-	}
-	if (timeoutSeconds > MAX_TIMEOUT_SECONDS) {
-		throw new DelegateError(
-			"agent_error",
-			`timeout exceeds the maximum of ${MAX_TIMEOUT_SECONDS} seconds`,
-			false,
-		);
-	}
-	return timeoutSeconds * MS_PER_SECOND;
-}
 
 async function bestEffortCancel(
 	endpoint: string,
@@ -135,9 +99,9 @@ function dispatchWithAbortGrace<T>(
 
 export type DelegateOutcome =
 	| { status: "completed"; reply: string; contextId: string; taskId: string }
-	// Wait budget expired: the job keeps running receiver-side and its
-	// reply stays in the retained result store. Not an error and not
-	// retryable (retrying would queue duplicate work).
+	// Dispatch ack lost: the job may be running receiver-side and its
+	// reply stays in the retained result store; the watcher arms.
+	// Not an error and not retryable (retrying would queue duplicate work).
 	| { status: "timeout"; contextId: string; taskId: string }
 	// The watcher delivers completion later; wait:false callers do not poll.
 	| { status: "working"; contextId: string; taskId: string };
@@ -188,15 +152,12 @@ export async function delegateViaLocalWire(
 	callerSignal?: AbortSignal,
 	opts?: {
 		attachments?: Array<AttachmentRef>;
-		/** Wait budget in ms, starting at the dispatch ack; undefined = unbounded. */
-		timeoutMs?: number;
 		wait?: boolean;
 	},
 ): Promise<DelegateOutcome> {
-	const { attachments, timeoutMs } = opts ?? {};
+	const { attachments } = opts ?? {};
 	const endpoint = info.endpoint;
 	const token = info.token || undefined;
-	let waitDeadlineAt = Infinity;
 	// The caller generates the job id, so it is known before the ack and
 	// an abort-before-ack can cancel by id instead of orphaning the job.
 	const jobId = randomUUID();
@@ -211,8 +172,7 @@ export async function delegateViaLocalWire(
 
 	let cancelAttempted = false;
 	// True once the dispatch ack lands. Poll-phase failures never
-	// cancel here (an expired wait returns `timeout` with the job left
-	// running); pre-ack ambiguous failures also never cancel (below).
+	// cancel here; pre-ack ambiguous failures also never cancel (below).
 	let dispatched = false;
 	const cancelOnce = async () => {
 		if (cancelAttempted) {
@@ -234,9 +194,6 @@ export async function delegateViaLocalWire(
 			(id) => void bestEffortCancel(endpoint, token, id),
 		);
 		dispatched = true;
-		if (timeoutMs !== undefined) {
-			waitDeadlineAt = performance.now() + timeoutMs;
-		}
 		if (ack.jobId !== jobId) {
 			await cancelOnce();
 			throw new DelegateError(
@@ -262,26 +219,15 @@ export async function delegateViaLocalWire(
 		}
 		const outcome = await pollUntil({
 			initial: ack,
-			fetchState: () =>
-				getJob(
-					endpoint,
-					token,
-					jobId,
-					Number.isFinite(waitDeadlineAt)
-						? deadlineSignal(callerSignal, waitDeadlineAt)
-						: callerSignal,
-				),
+			fetchState: () => getJob(endpoint, token, jobId, callerSignal),
 			isDone: isTerminal,
-			deadlineAt: waitDeadlineAt,
+			deadlineAt: Number.POSITIVE_INFINITY,
 			signal: callerSignal,
 			intervalMs: POLL_INTERVAL_MS,
 		});
 		if (outcome.kind === "aborted") {
 			await cancelOnce();
 			throw new DelegateError("aborted", abortError().message);
-		}
-		if (outcome.kind === "deadline") {
-			return timeoutOutcome();
 		}
 		const snapshot = outcome.state;
 		if (snapshot.jobId !== jobId) {
@@ -310,14 +256,6 @@ export async function delegateViaLocalWire(
 		if (callerSignal?.aborted) {
 			await cancelOnce();
 			throw new DelegateError("aborted", abortError().message);
-		}
-		if (
-			Number.isFinite(waitDeadlineAt) &&
-			performance.now() >= waitDeadlineAt
-		) {
-			// The poll fetch throws at the deadline instead of returning a
-			// deadline outcome; that expiry never cancels the job.
-			return timeoutOutcome();
 		}
 		if (!dispatched && isPreAckAmbiguous(error)) {
 			// The ack never landed, but the receiver may still create

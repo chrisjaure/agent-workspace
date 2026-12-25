@@ -60,7 +60,7 @@ Contract details (attachments, result and error shapes, peer boundary) are in [a
 
 ## Reading `talk_to_agent` results
 
-Result and error shapes, late-delivery semantics, and retryability per error `kind` are specified in [architecture's caller-visible results](../architecture.md#caller-visible-results). Caller procedure: when a subagent asks for input in its reply, answer by delegating again with the same `agentId` (from the result, e.g. `worker-1`); to cancel a background task, use `stop_agent` by `name`/`contextId`/`taskId` (the `contextId` may be the `agentId`), which suppresses its delivery.
+Result and error shapes, late-delivery semantics, and retryability per error `kind` are specified in [architecture's caller-visible results](../architecture.md#caller-visible-results). Caller procedure: when a subagent asks for input in its reply, answer by delegating again with the same `agentId` (from the first result, e.g. `worker-1`); to cancel a background task, use `stop_agent` by `name`/`agentId`, which suppresses its delivery.
 
 ## Malleability scorecard
 

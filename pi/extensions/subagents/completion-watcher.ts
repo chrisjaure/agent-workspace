@@ -217,8 +217,10 @@ export function createCompletionWatcher(
 			headline = `Subagent ${entry.name} ended without completing`;
 			body = detail;
 		}
-		const agentNote = entry.agentId ? `, agent ${entry.agentId}` : "";
-		const content = `${headline} (task ${entry.taskId}, context ${entry.contextId}${agentNote}):\n\n${body}`;
+		const who = entry.agentId
+			? `agent ${entry.agentId}`
+			: `agent ${entry.name}`;
+		const content = `${headline} (${who}):\n\n${body}`;
 		options.deliver({
 			name: entry.name,
 			contextId: entry.contextId,
@@ -245,7 +247,7 @@ export function createCompletionWatcher(
 			taskId: entry.taskId,
 			agentId: entry.agentId,
 			status: "watcher_failed",
-			content: `Lost track of subagent ${entry.name} (task ${entry.taskId}, context ${entry.contextId}${entry.agentId ? `, agent ${entry.agentId}` : ""}): ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
+			content: `Lost track of subagent ${entry.name}${entry.agentId ? ` (${entry.agentId})` : ""}: ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
 		});
 	}
 

@@ -208,6 +208,7 @@ interface TalkParams {
 	name: string;
 	task: string;
 	contextId?: string;
+	worktree?: string;
 	attachments?: Array<string>;
 	timeout?: number;
 	wait?: boolean;
@@ -298,6 +299,7 @@ async function executeTalkToAgent(
 			contextId,
 			signal,
 			deps.ensureLauncher,
+			params.worktree,
 		);
 		endpoint = info.endpoint;
 		const outcome = await delegateViaLocalWire(
@@ -472,6 +474,12 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				Type.String({
 					description:
 						"Optional contextId from a previous talk_to_agent reply to continue that conversation",
+				}),
+			),
+			worktree: Type.Optional(
+				Type.String({
+					description:
+						"Optional git worktree to run the pane in, by directory basename or exact listed path. Omit for the pane's bound cwd (caller's checkout on first launch). Use absolute paths for attachments in that worktree.",
 				}),
 			),
 			attachments: Type.Optional(

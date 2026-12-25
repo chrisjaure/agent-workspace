@@ -50,6 +50,8 @@ export interface Registry {
 	instanceId?: string;
 	/** Effective pane agent dir at launch ("" when inherited). Absent in registries written without agentDir, which reuse must treat as stale. */
 	agentDir?: string;
+	/** Realpath of the pane's cwd at launch. Absent in registries written before cwd tracking, which reuse must treat as stale (ADR-0016: no carried-over record shapes). */
+	cwd?: string;
 }
 
 export function agentStateDir(
@@ -77,6 +79,7 @@ const REGISTRY_KEYS = new Set([
 	"label",
 	"token",
 	"agentDir",
+	"cwd",
 	"instanceId",
 ]);
 
@@ -108,6 +111,9 @@ function isValidRegistry(value: unknown): value is Registry {
 		(!("agentDir" in value) ||
 			value.agentDir === undefined ||
 			typeof value.agentDir === "string") &&
+		(!("cwd" in value) ||
+			value.cwd === undefined ||
+			typeof value.cwd === "string") &&
 		(!("instanceId" in value) ||
 			value.instanceId === undefined ||
 			(typeof value.instanceId === "string" && value.instanceId.length > 0))

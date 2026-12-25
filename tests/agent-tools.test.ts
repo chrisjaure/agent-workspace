@@ -238,6 +238,7 @@ interface EnsureCall {
 	name: string;
 	contextId: string;
 	signal?: AbortSignal;
+	worktree?: string;
 }
 const ensureCalls: Array<EnsureCall> = [];
 let ensureBehavior: (call: EnsureCall) => Promise<LaunchInfo> = async (call) =>
@@ -245,9 +246,14 @@ let ensureBehavior: (call: EnsureCall) => Promise<LaunchInfo> = async (call) =>
 const fakeEnsure = async (
 	name: string,
 	contextId: string,
-	opts?: { signal?: AbortSignal },
+	opts?: { signal?: AbortSignal; worktree?: string },
 ) => {
-	const call: EnsureCall = { name, contextId, signal: opts?.signal };
+	const call: EnsureCall = {
+		name,
+		contextId,
+		signal: opts?.signal,
+		worktree: opts?.worktree,
+	};
 	ensureCalls.push(call);
 	return ensureBehavior(call);
 };
@@ -326,6 +332,7 @@ interface ToolDef {
 			name?: string;
 			task?: string;
 			contextId?: string;
+			worktree?: string;
 			taskId?: string;
 			timeout?: number;
 			wait?: boolean;
@@ -700,6 +707,24 @@ describe("talk_to_agent tool (injected ensure + SDK stub server)", () => {
 		assert.equal(out.contextId, "ctx-fixed-1");
 		assert.equal(ensureCalls[0].contextId, "ctx-fixed-1");
 		assert.equal(stubJobs.started.at(-1)?.contextId, "ctx-fixed-1");
+	});
+
+	test("worktree selector is forwarded to ensure; omitted stays omitted", async () => {
+		stubJobs.mode = "ok";
+		resetEnsure();
+		const res = await tool.execute("t-wt", {
+			name: "tester",
+			task: "work in the other checkout",
+			contextId: "ctx-wt-1",
+			worktree: "agent-workspace-review-triage",
+		});
+		const out = parseResultObject(res.content[0].text);
+		assert.equal(out.contextId, "ctx-wt-1");
+		assert.equal(ensureCalls[0].worktree, "agent-workspace-review-triage");
+
+		resetEnsure();
+		await tool.execute("t-wt2", { name: "tester", task: "plain" });
+		assert.equal(ensureCalls[0].worktree, undefined);
 	});
 
 	test("a question rides the reply as completed text; answering is a follow-up in the same context", async () => {

@@ -72,9 +72,13 @@ export async function ensure(
 	contextId: string | undefined,
 	signal: AbortSignal | undefined,
 	ensureFn: typeof ensureSubagent = ensureSubagent,
+	worktree?: string,
 ): Promise<LaunchInfo> {
 	try {
-		const info = await ensureFn(name, contextId ?? "", { signal });
+		const info = await ensureFn(name, contextId ?? "", {
+			signal,
+			...(worktree ? { worktree } : null),
+		});
 		// Validate before trusting: a stale or foreign process must never
 		// silently become this delegation's endpoint.
 		if (

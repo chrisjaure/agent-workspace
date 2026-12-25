@@ -1,6 +1,6 @@
 # 0011. Bound delegate waits, never abort subagents on a deadline
 
-Status: accepted Date: 2026-12-22 (PR #25)
+Status: superseded by 0017 (per-call wait timeout bullet only; remaining bullets accepted) Date: 2026-12-22 (PR #25)
 
 Provenance: 01a29f10-2097-72d8-9f24-7dac1202ae42
 

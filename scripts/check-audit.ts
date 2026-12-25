@@ -13,6 +13,9 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Bundled checker for the skill-writing skill; exercised manually and
 	// by that skill's own validation, with no leaf check component.
 	"pi/skills/skill-writing/scripts/check_skill.py",
+	// Permission-system allowlist config; no leaf validates it, and its
+	// behavior is exercised live in sessions (see ADR-0018's live test).
+	"pi/extensions/pi-permission-system/config.json",
 ]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against

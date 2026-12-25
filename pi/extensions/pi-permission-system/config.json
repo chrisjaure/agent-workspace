@@ -4,6 +4,7 @@
   "permission": {
     "*": "ask",
     "talk_to_agent": "allow",
+    "stop_agent": "allow",
     "read": "allow",
     "edit": "allow",
     "write": "allow",

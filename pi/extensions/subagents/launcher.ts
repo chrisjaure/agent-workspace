@@ -84,7 +84,6 @@ export interface Surface {
 export interface EnsureOptions {
 	signal?: AbortSignal;
 	workspaceRoot?: string;
-	/** Worktree selector (listed path or directory basename) for the pane cwd. */
 	worktree?: string;
 	/** Base for worktree resolution and the default pane cwd (tests shrink it; default process.cwd()). */
 	callerCwd?: string;
@@ -919,10 +918,6 @@ export async function ensureSubagent(
 	const stateDir = options.stateDir ?? agentStateDir(workspaceRoot);
 	mkdirSync(stateDir, { recursive: true });
 	const registryFile = registryPath(stateDir, name, contextId);
-	// A pane is bound to the cwd recorded at its launch: an omitted
-	// selector reuses that binding instead of forcing callers to
-	// repeat it on follow-ups. A record under a different agent dir
-	// is stale by definition, so its binding does not carry over.
 	const bound = options.worktree ? undefined : readRegistry(registryFile);
 	const paneCwd = options.worktree
 		? await resolveWorktreeSelector(options.worktree, callerCwd)
@@ -954,22 +949,17 @@ export async function ensureSubagent(
 	const registryStale = (reg: Partial<Registry>) =>
 		(reg.agentDir ?? "") !== effectiveAgentDir || (reg.cwd ?? "") !== paneCwd;
 
-	// A live pane in another cwd must not be closed and replaced under
-	// the same context: the caller has to pick a new context or stop
-	// the old pane explicitly. Dead mismatches fall through to stale.
-	// Liveness is pane existence alone: a live but unhealthy pane is
-	// still a conversation the caller did not ask to move.
 	const assertLiveCwdCompatible = async (
 		reg: Partial<Registry>,
 	): Promise<void> => {
 		if (!reg.cwd || reg.cwd === paneCwd) {
 			return;
 		}
-		const live =
+		const paneStillExists =
 			reg.paneId !== null &&
 			reg.paneId !== undefined &&
 			(await surface.paneExists(reg.paneId));
-		if (live) {
+		if (paneStillExists) {
 			throw permanentError(
 				`launch: agent ${name} context ${contextId} is running in ${reg.cwd}; pass the same worktree for this context, use a new contextId, or stop_agent it first`,
 			);

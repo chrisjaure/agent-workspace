@@ -575,7 +575,6 @@ function gitOk(cwd: string, args: Array<string>) {
 	assert.equal(res.status, 0, `git ${args.join(" ")}: ${res.stderr}`);
 }
 
-/** Temp git repo with one linked worktree sibling; returns both roots. */
 function makeGitWorktrees() {
 	const parent = mkdtempSync(path.join(tmpdir(), "agent-launcher-git-"));
 	cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
@@ -663,8 +662,6 @@ describe("worktree selector", () => {
 		assert.equal(reused.reused, true);
 		assert.equal(ws.surface.panes.size, 1);
 
-		// Omitting the selector reuses the bound cwd: the follow-up
-		// reaches the same pane without repeating the worktree.
 		const bound = await ensureSubagent("tester", "ctx-wt", {
 			...opts,
 			worktree: undefined,
@@ -673,8 +670,6 @@ describe("worktree selector", () => {
 		assert.equal(bound.pane, info.pane);
 		assert.equal(ws.surface.panes.size, 1);
 
-		// An explicit selector for a different worktree against a live
-		// pane must error, never close and replace it.
 		await rejectsPermanent(
 			ensureSubagent("tester", "ctx-wt", { ...opts, worktree: "repo" }),
 			/is running in .*pass the same worktree/,

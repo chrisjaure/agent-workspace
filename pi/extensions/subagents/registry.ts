@@ -50,7 +50,7 @@ export interface Registry {
 	instanceId?: string;
 	/** Effective pane agent dir at launch ("" when inherited). Absent in registries written without agentDir, which reuse must treat as stale. */
 	agentDir?: string;
-	/** Realpath of the pane's cwd at launch. Absent in registries written before cwd tracking; reuse then adopts the caller's cwd. */
+	/** Realpath of the pane's cwd at launch. Absent in registries written before cwd tracking, which reuse must treat as stale (ADR-0016: no carried-over record shapes). */
 	cwd?: string;
 }
 

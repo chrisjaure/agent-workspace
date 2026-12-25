@@ -632,6 +632,15 @@ describe("worktree selector", () => {
 		);
 	});
 
+	test("deleted worktree directory fails permanently instead of a raw fs error", async () => {
+		const { repo, worktree } = makeGitWorktrees();
+		rmSync(worktree, { recursive: true, force: true });
+		await rejectsPermanent(
+			resolveWorktreeSelector("repo-feature", repo),
+			/not a readable directory/,
+		);
+	});
+
 	test("pane spawns in the selected worktree, registry records cwd, live mismatch errors without closing", async () => {
 		const ws = makeWorkspace();
 		const { repo, worktree } = makeGitWorktrees();
@@ -662,6 +671,42 @@ describe("worktree selector", () => {
 		);
 		assert.deepEqual(ws.surface.closed, []);
 		assert.equal(ws.surface.panes.size, 1);
+	});
+
+	test("registry without cwd is stale and respawns, not adopted (ADR-0016)", async () => {
+		const ws = makeWorkspace();
+		const { repo, worktree } = makeGitWorktrees();
+		const opts = {
+			workspaceRoot: ws.root,
+			surface: ws.surface,
+			stateDir: ws.stateDir,
+			callerCwd: repo,
+			worktree: "repo-feature",
+		};
+		const first = await ensureSubagent("tester", "ctx-wt-legacy", opts);
+		const regFile = registryPath(ws.stateDir, "ctx-wt-legacy");
+		// Simulate a pre-upgrade record: same fields, no cwd key on disk.
+		const reg = readRegistry(regFile);
+		writeRegistry(regFile, {
+			port: reg.port!,
+			paneId: reg.paneId!,
+			name: reg.name!,
+			context: reg.context!,
+			label: reg.label!,
+			token: reg.token!,
+			agentDir: reg.agentDir,
+			instanceId: reg.instanceId,
+		});
+		assert.ok(!("cwd" in parseJsonObject(readFileSync(regFile, "utf8"))));
+
+		const second = await ensureSubagent("tester", "ctx-wt-legacy", opts);
+		assert.equal(second.reused, false);
+		assert.deepEqual(ws.surface.closed, [first.pane]);
+		assert.equal(ws.surface.panes.size, 1);
+		assert.equal(
+			ws.surface.panes.get(second.pane!)!.cwd,
+			realpathSync(worktree),
+		);
 	});
 });
 
@@ -1361,6 +1406,7 @@ describe("extracted launcher helpers", () => {
 				label: "tester-ctx-paneless",
 				token: "tok",
 				agentDir: target.effectiveAgentDir,
+				cwd: realpathSync(process.cwd()),
 				instanceId: "inst-paneless",
 			});
 			await assert.rejects(

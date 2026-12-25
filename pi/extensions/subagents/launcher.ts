@@ -196,10 +196,15 @@ export async function resolveWorktreeSelector(
 			`launch: ambiguous worktree selector '${selector}'; matches: ${matches.join(", ")}`,
 		);
 	}
-	const resolved = realpathSync(matches[0]);
-	if (!statSync(resolved).isDirectory()) {
+	let resolved: string;
+	try {
+		resolved = realpathSync(matches[0]);
+		if (!statSync(resolved).isDirectory()) {
+			throw new Error("not a directory");
+		}
+	} catch {
 		throw permanentError(
-			`launch: worktree '${selector}' is not a directory: ${resolved}`,
+			`launch: worktree '${selector}' is not a readable directory: ${matches[0]} (deleted without git worktree prune?)`,
 		);
 	}
 	return resolved;
@@ -941,12 +946,13 @@ export async function ensureSubagent(
 	});
 
 	const registryStale = (reg: Partial<Registry>) =>
-		(reg.agentDir ?? "") !== effectiveAgentDir ||
-		(reg.cwd !== undefined && reg.cwd !== paneCwd);
+		(reg.agentDir ?? "") !== effectiveAgentDir || (reg.cwd ?? "") !== paneCwd;
 
 	// A live pane in another cwd must not be closed and replaced under
 	// the same context: the caller has to pick a new context or stop
 	// the old pane explicitly. Dead mismatches fall through to stale.
+	// Liveness is pane existence alone: a live but unhealthy pane is
+	// still a conversation the caller did not ask to move.
 	const assertLiveCwdCompatible = async (
 		reg: Partial<Registry>,
 	): Promise<void> => {
@@ -957,12 +963,7 @@ export async function ensureSubagent(
 			reg.paneId !== null &&
 			reg.paneId !== undefined &&
 			(await surface.paneExists(reg.paneId));
-		const healthy =
-			live &&
-			reg.port !== undefined &&
-			(await healthState(reg.port, name, reg.instanceId ?? "", signal)) ===
-				"match";
-		if (live && healthy) {
+		if (live) {
 			throw permanentError(
 				`launch: agent ${name} context ${contextId} is running in ${reg.cwd}; pass the same worktree for this context, use a new contextId, or stop_agent it first`,
 			);
@@ -984,7 +985,7 @@ export async function ensureSubagent(
 		if ((reg.agentDir ?? "") !== effectiveAgentDir) {
 			return undefined;
 		}
-		if (reg.cwd !== undefined && reg.cwd !== paneCwd) {
+		if ((reg.cwd ?? "") !== paneCwd) {
 			return undefined;
 		}
 		const healthy = known

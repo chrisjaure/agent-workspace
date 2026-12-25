@@ -43,7 +43,7 @@ Successes return `{status: "completed", reply, contextId, taskId, endpoint}`. Th
 | `budget_exceeded` | Job hit the definition's `max_turns` | Yes: fresh context or a smaller task |
 | `timeout` | A delegate request timed out (distinct from the per-call wait `timeout` status) | Yes |
 | `empty_reply` | Subagent settled with no reply text | Yes |
-| `launcher_error` | Transient spawn failure, or invalid definition / identity mismatch (message says which) | Yes for spawn; no for invalid definition |
+| `launcher_error` | Transient spawn failure, or a permanent launch rejection (invalid definition, identity mismatch, unknown/ambiguous worktree, live cwd mismatch; message says which) | Yes for spawn; no for permanent rejections |
 | `transport_error` | Endpoint refused the connection (stale subagent); re-ensuring respawns it | Yes |
 | `unauthorized` | Subagent instance token rejected (HTTP 401) | No: configuration problem |
 | `malformed_response` | Returned `contextId`/`taskId` did not match what was sent | No |

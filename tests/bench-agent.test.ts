@@ -1,5 +1,14 @@
 // bench agent dispatcher tests: run the real bin/bench with AGENT
 // pointed at a recorder script and assert argv/env/exit propagation.
+//
+// The fzf picker (bare `bench agent` on a TTY) is deliberately not
+// PTY-tested. It mirrors bin/bench's picker, its failures are loud and
+// recoverable via `bench agent <name>`, and named launch (the primary
+// path) shares nothing with it after selection. PTY harnesses proved
+// environment-coupled (shell-rc PATH rewriting once hung the gate for
+// 14 minutes; util-linux `script` flags and $SHELL leaks). Instead,
+// when pickAgent changes, run bare `bench agent` in a terminal and
+// pick/cancel manually. The non-TTY exit-2 path is tested below.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -66,6 +75,7 @@ function runBench(
 	return spawnSync(benchPath, args, {
 		cwd: harness.cwd,
 		encoding: "utf8",
+		timeout: 20_000,
 		env: {
 			...process.env,
 			AGENT: `node ${harness.recorder} --mark`,
@@ -179,6 +189,10 @@ describe("bench agent", () => {
 		const unknown = runBench(h, ["agent", "nope"]);
 		assert.match(unknown.stderr, /unknown agent nope/);
 		assert.match(unknown.stderr, /Available agents:.*advisor/);
+		const bare = runBench(h, ["agent"]);
+		assert.equal(bare.status, 2);
+		assert.match(bare.stderr, /no terminal/);
+		assert.throws(() => readFileSync(h.out, "utf8"));
 	});
 
 	test("--help as first arg prints usage and launches nothing", () => {

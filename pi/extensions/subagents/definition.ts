@@ -230,7 +230,6 @@ export function parseDefinition(text: string): ParsedDefinition {
 	return def;
 }
 
-/** Agent folder names are launchable identifiers, not paths. */
 export const AGENT_NAME_RE = /^[a-z0-9_-]+$/;
 
 export interface AgentDefinitionSummary {
@@ -269,13 +268,12 @@ export function listAgentDefinitions(
 		} catch {
 			continue;
 		}
-		let description = "";
+		let description: string;
 		try {
 			description = parseDefinition(text).description;
 		} catch {
-			// Compile reports the parse failure when this entry is chosen.
+			description = "";
 		}
-		// No text snapshot: launchers re-read definitionPath at compile time.
 		out.push({ name: entry, description, definitionPath });
 	}
 	return out;
@@ -427,7 +425,6 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	let mcpDisabled = false;
 	const mcpToolPatterns: Array<string> = [];
 	const mcpExcludePatterns: Array<string> = [];
-	// Root mode ignores tools/mcp scoping entirely (see toolsCsv below).
 	if (mode !== "root" && def.mcpPresent) {
 		if (def.mcp.length === 0) {
 			mcpDisabled = true;
@@ -473,8 +470,6 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	}
 
 	const declaredTools = def.tools;
-	// Root sessions are attended, so tools/mcp scoping does not apply:
-	// no allowlist, no excludes, every MCP server available.
 	const toolsCsv =
 		mode === "root" ? "" : [...declaredTools, ...mcpToolPatterns].join(",");
 	const excludeCsv =

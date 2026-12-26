@@ -154,6 +154,15 @@ describe("select", () => {
 		return result.tests;
 	};
 
+	test("extensionless bench node entries select the tests that run them", () => {
+		assert.deepEqual(selectedTests(["bin/bench-commands/agent"]), [
+			path.join(root, "tests/bench-agent.test.ts"),
+		]);
+		assert.deepEqual(selectedTests(["bin/bench-commands/agents"]), [
+			path.join(root, "tests/agent-launcher.test.ts"),
+		]);
+	});
+
 	test("a changed test file selects itself", () => {
 		assert.deepEqual(selectedTests(["tests/one.test.ts"]), [one]);
 	});

@@ -35,6 +35,12 @@ const FULL_INPUTS = new Set<string>([
 	"tests/extension-check.sh",
 ]);
 
+// Extensionless bench Node entries and the tests that execute them.
+const BENCH_ENTRY_TESTS = new Map<string, Array<string>>([
+	["bin/bench-commands/agent", ["tests/bench-agent.test.ts"]],
+	["bin/bench-commands/agents", ["tests/agent-launcher.test.ts"]],
+]);
+
 export type Selection =
 	| { full: true; reason: string }
 	| { full: false; tests: Array<string> };
@@ -182,6 +188,15 @@ export function select(
 		}
 		if (rel.endsWith(".ts")) {
 			typescriptFiles.push(rel);
+			continue;
+		}
+		// Extensionless bench Node entries are invisible to the import
+		// graph (nothing imports them); map each to the tests that run it.
+		const entryTests = BENCH_ENTRY_TESTS.get(rel);
+		if (entryTests) {
+			for (const t of entryTests) {
+				tests.add(path.join(root, t));
+			}
 			continue;
 		}
 		// A non-imported file under tests/ (fixture, data) may be read at runtime.

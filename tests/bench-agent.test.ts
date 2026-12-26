@@ -2,13 +2,9 @@
 // pointed at a recorder script and assert argv/env/exit propagation.
 //
 // The fzf picker (bare `bench agent` on a TTY) is deliberately not
-// PTY-tested. It mirrors bin/bench's picker, its failures are loud and
-// recoverable via `bench agent <name>`, and named launch (the primary
-// path) shares nothing with it after selection. PTY harnesses proved
-// environment-coupled (shell-rc PATH rewriting once hung the gate for
-// 14 minutes; util-linux `script` flags and $SHELL leaks). Instead,
-// when pickAgent changes, run bare `bench agent` in a terminal and
-// pick/cancel manually. The non-TTY exit-2 path is tested below.
+// PTY-tested: PTY harnesses are environment-coupled (shell-rc PATH
+// rewriting, util-linux `script` flags, $SHELL leaks). When pickAgent
+// changes, verify manually in a terminal (pick launches, Esc cancels).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {

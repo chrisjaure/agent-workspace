@@ -35,8 +35,6 @@ function exitWithSignal(result) {
 	process.exit(128 + (os.constants.signals[result.signal] ?? 1));
 }
 
-// Not PTY-tested (see tests/bench-agent.test.ts header): if you change
-// this, run bare `bench agent` in a terminal and pick/cancel manually.
 function pickAgent(definitions) {
 	if (definitions.length === 0) {
 		usageError("agent: no agents defined", definitions);

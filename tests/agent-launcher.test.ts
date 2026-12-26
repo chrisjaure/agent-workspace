@@ -29,6 +29,7 @@ import { promisify } from "node:util";
 import { after, describe, test } from "node:test";
 import {
 	compileDefinition,
+	listAgentDefinitions,
 	parseDefinition,
 	LauncherError,
 } from "../pi/extensions/subagents/definition.ts";
@@ -367,10 +368,20 @@ You are tester.
 
 function compile(text: string, root = "/ws") {
 	return compileDefinition({
+		mode: "subagent",
 		agentName: "tester",
 		text,
 		workspaceRoot: root,
 		sessionId: "agent-tester-ctx",
+	});
+}
+
+function compileRoot(text: string, root = "/ws") {
+	return compileDefinition({
+		mode: "root",
+		agentName: "tester",
+		text,
+		workspaceRoot: root,
 	});
 }
 
@@ -534,6 +545,7 @@ describe("compileDefinition validation", () => {
 	test("mcp empty disables servers; selected server augments tools; unknown server is permanent", () => {
 		const ws = makeWorkspace(VALID_DEF.replace("tools:", "mcp: []\ntools:"));
 		const noMcp = compileDefinition({
+			mode: "subagent",
 			agentName: "tester",
 			text: readFileSync(
 				path.join(ws.root, "agents", "tester", "AGENT.md"),
@@ -555,6 +567,7 @@ describe("compileDefinition validation", () => {
 			"utf8",
 		);
 		const compiled2 = compileDefinition({
+			mode: "subagent",
 			agentName: "tester",
 			text: text2,
 			workspaceRoot: ws2.root,
@@ -567,6 +580,123 @@ describe("compileDefinition validation", () => {
 				compile(VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"), ws2.root),
 			/names unknown MCP server ghost/,
 		);
+	});
+
+	test("root mode: tools/mcp scoping ignored entirely; subagent argv unchanged", () => {
+		const root = compileRoot(VALID_DEF);
+		assert.equal(root.argv[0], "pi");
+		assert.equal(root.toolsCsv, "");
+		for (const flag of [
+			"--session-id",
+			"--tools",
+			"--exclude-tools",
+			"--no-mcp",
+		]) {
+			assert.ok(!root.argv.includes(flag), `${flag} leaked into root argv`);
+		}
+		assert.ok(!root.argv.join(" ").includes("a2a_call"));
+
+		const sub = compile(VALID_DEF);
+		assert.equal(sub.toolsCsv, "read,grep");
+		assert.deepEqual(sub.argv, [
+			"pi",
+			"--session-id",
+			"agent-tester-ctx",
+			"--model",
+			"test/model",
+			"--thinking",
+			"low",
+			"--tools",
+			"read,grep",
+			"--append-system-prompt",
+			"You are tester.",
+			"--exclude-tools",
+			"talk_to_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate,codemode",
+		]);
+	});
+
+	test("root mode: codemode, mcp selection, and unknown servers do not affect argv", () => {
+		for (const text of [
+			VALID_DEF.replace("tools: [read, grep]", "tools: [read, codemode]"),
+			VALID_DEF.replace("tools:", "mcp: []\ntools:"),
+			VALID_DEF.replace("tools: [read, grep]\n", ""),
+			VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"),
+		]) {
+			const compiled = compileRoot(text);
+			assert.equal(compiled.toolsCsv, "");
+			assert.ok(!compiled.argv.includes("--tools"));
+			assert.ok(!compiled.argv.includes("--exclude-tools"));
+			assert.ok(!compiled.argv.includes("--no-mcp"));
+		}
+
+		const ws = makeWorkspace(
+			VALID_DEF.replace("tools:", "mcp: [alpha-srv]\ntools:"),
+			{ mcpServers: { "alpha-srv": {} } },
+		);
+		const text = readFileSync(
+			path.join(ws.root, "agents", "tester", "AGENT.md"),
+			"utf8",
+		);
+		const withMcp = compileDefinition({
+			mode: "root",
+			agentName: "tester",
+			text,
+			workspaceRoot: ws.root,
+		});
+		assert.equal(withMcp.toolsCsv, "");
+		assert.ok(!withMcp.argv.join(" ").includes("mcp__alpha_srv"));
+	});
+	test("root mode: skills, harness_override, and max_turns validation carry over; private skills load", () => {
+		const ws = makeWorkspace();
+		const dir = path.join(ws.root, "agents", "tester", "skills", "alpha");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(path.join(dir, "SKILL.md"), "# alpha\n");
+		const text =
+			"---\nname: tester\ndescription: d\nmodel: test/model\n" +
+			"skills: []\nharness_override: [--flag, value]\ntools: [read]\n---\nbody\n";
+		const compiled = compileRoot(text, ws.root);
+		assert.ok(compiled.argv.includes("--no-skills"));
+		assert.deepEqual(compiled.skillPaths, [dir]);
+		const overrideIdx = compiled.argv.indexOf("--flag");
+		assert.equal(compiled.argv[overrideIdx + 1], "value");
+
+		throwsPermanent(
+			() => compileRoot(VALID_DEF.replace("max_turns: 40", "max_turns: 0")),
+			/invalid max_turns 0/,
+		);
+	});
+
+	test("listAgentDefinitions lists launchable folders sorted, skipping invalid names and missing files", () => {
+		const ws = makeWorkspace();
+		writeFileSync(
+			path.join(ws.root, "agents", "tester", "AGENT.md"),
+			VALID_DEF,
+		);
+		mkdirSync(path.join(ws.root, "agents", "alpha"), { recursive: true });
+		writeFileSync(
+			path.join(ws.root, "agents", "alpha", "AGENT.md"),
+			VALID_DEF.replace("name: tester", "name: alpha"),
+		);
+		mkdirSync(path.join(ws.root, "agents", "broken"), { recursive: true });
+		writeFileSync(
+			path.join(ws.root, "agents", "broken", "AGENT.md"),
+			"not frontmatter\n",
+		);
+		mkdirSync(path.join(ws.root, "agents", "Bad Name"), { recursive: true });
+		writeFileSync(
+			path.join(ws.root, "agents", "Bad Name", "AGENT.md"),
+			VALID_DEF,
+		);
+		mkdirSync(path.join(ws.root, "agents", "empty"), { recursive: true });
+		const listed = listAgentDefinitions(ws.root);
+		assert.deepEqual(
+			listed.map((entry) => entry.name),
+			["alpha", "broken", "tester"],
+		);
+		assert.equal(listed[0].description, "Test subagent");
+		assert.equal(listed[1].description, "");
+		assert.match(listed[2].definitionPath, /agents\/tester\/AGENT\.md$/);
+		assert.deepEqual(listAgentDefinitions(path.join(ws.root, "nope")), []);
 	});
 });
 

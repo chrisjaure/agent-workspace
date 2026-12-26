@@ -1,6 +1,7 @@
 // Agent definition compiler: parse an agents/<name>/AGENT.md definition
 // (YAML frontmatter + system prompt body), validate it, and compile
-// it to the Pi argv used for a subagent pane. Frontmatter is parsed
+// it to Pi argv for a subagent pane or a peer root session (mode:
+// "subagent" | "root"). Frontmatter is parsed
 // with the yaml package (the same parser Pi uses for skill
 // frontmatter) and fields must have native YAML types: strings for
 // scalars, sequences of strings for lists, an integer for max_turns.
@@ -224,17 +225,72 @@ export function parseDefinition(text: string): ParsedDefinition {
 	return def;
 }
 
-export interface CompileInput {
+/** Agent folder names are launchable identifiers, not paths. */
+export const AGENT_NAME_RE = /^[a-z0-9_-]+$/;
+
+export interface AgentDefinitionSummary {
+	name: string;
+	description: string;
+	definitionPath: string;
+}
+
+/** Launchable definitions under agents/ (valid name, has AGENT.md), sorted by name. Unparseable files list with an empty description; compileDefinition surfaces the error when one is selected. */
+export function listAgentDefinitions(
+	workspaceRoot: string,
+): Array<AgentDefinitionSummary> {
+	const agentsDir = path.join(workspaceRoot, "agents");
+	let entries: Array<string>;
+	try {
+		entries = readdirSync(agentsDir);
+	} catch {
+		return [];
+	}
+	const out: Array<AgentDefinitionSummary> = [];
+	for (const entry of entries.sort()) {
+		if (!AGENT_NAME_RE.test(entry)) {
+			continue;
+		}
+		const definitionPath = path.join(agentsDir, entry, "AGENT.md");
+		try {
+			if (!statSync(path.join(agentsDir, entry)).isDirectory()) {
+				continue;
+			}
+		} catch {
+			continue;
+		}
+		let text: string;
+		try {
+			text = readFileSync(definitionPath, "utf8");
+		} catch {
+			continue;
+		}
+		let description = "";
+		try {
+			description = parseDefinition(text).description;
+		} catch {
+			// Compile reports the parse failure when this entry is chosen.
+		}
+		// No text snapshot: launchers re-read definitionPath at compile time.
+		out.push({ name: entry, description, definitionPath });
+	}
+	return out;
+}
+
+type CompileModeInput = {
 	agentName: string;
 	text: string;
 	workspaceRoot: string;
-	sessionId: string;
-}
+};
+
+export type CompileInput =
+	| (CompileModeInput & { mode: "subagent"; sessionId: string })
+	| (CompileModeInput & { mode: "root"; sessionId?: never });
 
 export interface CompiledDefinition {
 	definition: ParsedDefinition;
+	/** argv[0] is the pane program ("pi"); translation-layer callers drop it positionally (argv.slice(1)). */
 	argv: Array<string>;
-	/** Comma-joined tools allowlist after MCP augmentation ("" when none). */
+	/** Comma-joined tools allowlist after MCP augmentation ("" when none, and always "" in root mode). */
 	toolsCsv: string;
 	skillPaths: Array<string>;
 }
@@ -281,7 +337,18 @@ function privateSkillPaths(
 }
 
 export function compileDefinition(input: CompileInput): CompiledDefinition {
-	const { agentName, text, workspaceRoot, sessionId } = input;
+	const { agentName, text, workspaceRoot } = input;
+	const mode = input.mode;
+	if (mode !== "subagent" && mode !== "root") {
+		throw permanentError(`launch: unknown compile mode ${String(mode)}`);
+	}
+	const sessionId = mode === "subagent" ? input.sessionId : "";
+	if (
+		mode === "subagent" &&
+		(typeof sessionId !== "string" || sessionId === "")
+	) {
+		throw permanentError("launch: subagent compile requires a sessionId");
+	}
 	const def = parseDefinition(text);
 
 	if (def.name !== agentName) {
@@ -355,7 +422,8 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	let mcpDisabled = false;
 	const mcpToolPatterns: Array<string> = [];
 	const mcpExcludePatterns: Array<string> = [];
-	if (def.mcpPresent) {
+	// Root mode ignores tools/mcp scoping entirely (see toolsCsv below).
+	if (mode !== "root" && def.mcpPresent) {
 		if (def.mcp.length === 0) {
 			mcpDisabled = true;
 		} else {
@@ -400,22 +468,26 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	}
 
 	const declaredTools = def.tools;
-	const toolsCsv = [...declaredTools, ...mcpToolPatterns].join(",");
-	const excludeCsv = [
-		BASE_EXCLUDE_TOOLS,
-		...(declaredTools.includes("codemode") ? [] : ["codemode"]),
-		...mcpExcludePatterns,
-	]
-		.filter(Boolean)
-		.join(",");
+	// Root sessions are attended, so tools/mcp scoping does not apply:
+	// no allowlist, no excludes, every MCP server available.
+	const toolsCsv =
+		mode === "root" ? "" : [...declaredTools, ...mcpToolPatterns].join(",");
+	const excludeCsv =
+		mode === "root"
+			? ""
+			: [
+					BASE_EXCLUDE_TOOLS,
+					...(declaredTools.includes("codemode") ? [] : ["codemode"]),
+					...mcpExcludePatterns,
+				]
+					.filter(Boolean)
+					.join(",");
 
-	const argv: Array<string> = [
-		"pi",
-		"--session-id",
-		sessionId,
-		"--model",
-		def.model,
-	];
+	const argv: Array<string> = ["pi"];
+	if (mode === "subagent") {
+		argv.push("--session-id", sessionId);
+	}
+	argv.push("--model", def.model);
 	if (def.thinking !== "") {
 		argv.push("--thinking", def.thinking);
 	}
@@ -438,7 +510,9 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	for (const token of def.harnessOverride) {
 		argv.push(token);
 	}
-	argv.push("--exclude-tools", excludeCsv);
+	if (excludeCsv !== "") {
+		argv.push("--exclude-tools", excludeCsv);
+	}
 	// Pi auto-discovers extensions/subagents/index.ts in the pane's
 	// agent dir, which composes the receiver; do not also pass -e.
 

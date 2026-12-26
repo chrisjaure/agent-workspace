@@ -2268,16 +2268,16 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 		assert.match(errorText, /Error \(aborted\): caller cancelled/);
 	});
 
-	test("timeout/working render one line; stop_agent renders status", () => {
+	test("working renders one line; stop_agent renders status", () => {
 		const timeoutText = rendered(
 			tool.renderResult!(
-				resultFor({ status: "timeout", agentId: "architect-1" }),
+				resultFor({ status: "working", agentId: "architect-1" }),
 				{ expanded: false, isPartial: false },
 				theme,
 				ctx({ name: "architect" }),
 			),
 		);
-		assert.match(timeoutText, /timeout/);
+		assert.match(timeoutText, /working/);
 		assert.match(timeoutText, /architect-1/);
 		const stopText = rendered(
 			stopTool.renderResult!(

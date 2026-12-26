@@ -95,7 +95,7 @@ function errorText(details: JsonObject | undefined): string | undefined {
 }
 
 interface DelegateDetails {
-	status?: "completed" | "timeout" | "working";
+	status?: "completed" | "working";
 	reply?: string;
 	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
 	agentId?: string;
@@ -418,11 +418,9 @@ function detailsFromOutcome(
 				reply: outcome.reply,
 				...(agentId ? { agentId } : null),
 			};
+		// A lost dispatch ack is caller-visibly just another background
+		// job: same status, same later delivery (and never re-dispatch).
 		case "timeout":
-			return {
-				status: "timeout",
-				...(agentId ? { agentId } : null),
-			};
 		case "working":
 			return {
 				status: "working",
@@ -688,7 +686,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	pi.registerTool({
 		name: "talk_to_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it (name may be omitted then). A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack returns {status:"timeout",...} likewise.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it (name may be omitted then). A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack also returns {status:"working",...}; never re-dispatch then, the job is already running.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
 			name: Type.Optional(
 				Type.String({
@@ -771,7 +769,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				}
 				return new Text(text, 0, 0);
 			}
-			if (status === "timeout" || status === "working") {
+			if (status === "working") {
 				let text = theme.fg("warning", status);
 				text += theme.fg(
 					"dim",

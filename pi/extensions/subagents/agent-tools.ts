@@ -550,7 +550,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	pi.registerTool({
 		name: "talk_to_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it (name may be omitted then). A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack also returns {status:"working",...}; never re-dispatch then; the job may already be running.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation; pass an agentId to continue the conversation. Send attachtments to read-only agents; they can't run commands.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
 			name: Type.Optional(
 				Type.String({
@@ -568,13 +568,13 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			worktree: Type.Optional(
 				Type.String({
 					description:
-						"Git worktree (basename or listed path) to run the pane in; omit for the context's bound cwd. Use absolute paths for attachments in that worktree.",
+						"Git worktree (basename or listed path) to run the pane in; omit for the current cwd. Use absolute paths for attachments in that worktree.",
 				}),
 			),
 			attachments: Type.Optional(
 				Type.Array(Type.String(), {
 					description:
-						"Local file paths to attach to the task prompt (prefer a scratch file over pasting its contents)",
+						"Local file paths to attach to the task prompt (prefer a scratch file over pasting its contents). All agents have `/tmp` access; create scratch files there.",
 				}),
 			),
 			wait: Type.Optional(

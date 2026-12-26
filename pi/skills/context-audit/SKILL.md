@@ -1,6 +1,7 @@
 ---
 name: context-audit
 description: "Use when auditing or refining always-loaded context (AGENTS.md layers, skill metadata, subagent roster), deciding what earns its place every session, or repeating a context-usage audit."
+disable-model-invocation: true
 ---
 
 # context-audit

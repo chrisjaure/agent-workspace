@@ -1,6 +1,6 @@
 # 0003. Agent primitive shape: caller-launched, context-addressed, definition at workspace root
 
-Status: superseded by 0016 (definition-location bullet only) and partially by 0019 (contextId continuity bullet only; remaining bullets accepted) Date: 2026-12-20 (PR #4, finalized by PR #9)
+Status: superseded by 0016 (definition-location bullet only), partially by 0019 (contextId continuity bullet only; remaining bullets accepted), and partially by 0020 (no-manual-launch/picker point) Date: 2026-12-20 (PR #4, finalized by PR #9)
 
 Provenance: not recorded
 

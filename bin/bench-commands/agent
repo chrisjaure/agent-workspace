@@ -67,7 +67,7 @@ function pickAgent(definitions) {
 			"--layout=reverse",
 			"--prompt=bench agent> ",
 			"--header=Root launch does not apply delegation guardrails: subagent.tools, subagent.mcp, subagent.max_turns",
-			"--preview-window=right:50%,wrap-word",
+			"--preview-window=right:50%,wrap-word,<60(down:50%,wrap-word)",
 			`--preview=${preview}`,
 		],
 		{ input, encoding: "utf8" },

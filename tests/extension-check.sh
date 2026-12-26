@@ -88,6 +88,11 @@ if [ "$full" -eq 1 ]; then
 		printf 'extension-check: pi version drift: mise.toml pins %s, package.json pins %s\n' "$mise_pi" "$pkg_pi" >&2
 		exit 1
 	fi
+	changelog_pi=$(node -p "require('./pi/settings.json').lastChangelogVersion || ''")
+	if [ "$mise_pi" != "$changelog_pi" ]; then
+		printf 'extension-check: pi version drift: mise.toml pins %s, pi/settings.json lastChangelogVersion is %s\n' "$mise_pi" "$changelog_pi" >&2
+		exit 1
+	fi
 	pkg_typebox=$(node -p "require('./package.json').dependencies.typebox")
 	pi_typebox=$(node -p "require('./node_modules/@earendil-works/pi-coding-agent/package.json').dependencies.typebox")
 	if [ "$pkg_typebox" != "$pi_typebox" ]; then

@@ -24,6 +24,7 @@ const testsDir = path.join(repoRoot, "tests");
 const FULL_INPUTS = new Set<string>([
 	".oxfmtrc.json",
 	".github/workflows/check.yml",
+	".github/workflows/update-versions.yml",
 	"mise.toml",
 	"package.json",
 	"package-lock.json",

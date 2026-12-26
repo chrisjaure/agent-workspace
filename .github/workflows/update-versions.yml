@@ -26,6 +26,9 @@ jobs:
       # config that update-pi.sh's "mise latest pi" relies on.
       MISE_MINIMUM_RELEASE_AGE: 24h
       MIN_RELEASE_AGE_DAYS: "1"
+      # mise colors task headers when GITHUB_ACTIONS is set, even through tee;
+      # disable color so the logs embedded in the PR body need no cleanup.
+      NO_COLOR: "1"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,8 +67,10 @@ jobs:
             echo "Updater output:"
             echo
             echo '```'
-            cat "$RUNNER_TEMP/update-pi.log"
-            cat "$RUNNER_TEMP/update-extensions.log"
+            # Strip ANSI SGR color sequences defensively: tools may ignore
+            # NO_COLOR, and leftover escape bytes render as garbage in the PR body.
+            sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/update-pi.log"
+            sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/update-extensions.log"
             echo '```'
             echo
             echo "Diffstat:"
@@ -87,4 +92,3 @@ jobs:
             package.json
             package-lock.json
             pi/settings.json
-            pi/README.md

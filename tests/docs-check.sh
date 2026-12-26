@@ -106,18 +106,20 @@ else
     note_failure "bench --help failed for the documentation drift check"
 fi
 
+# Extension versions live only in pi/settings.json; the README lists
+# package names, so compare names (strip the @x.y.z pin, keeping any @scope/).
 packages=$(awk '/"packages"[[:space:]]*:/ { f=1; next } f && /^[[:space:]]*\]/ { f=0 } f' pi/settings.json |
-    sed -n 's/.*"npm:\([^"]*\)".*/\1/p')
-# shellcheck disable=SC2013 # package specs are one token per line
+    sed -n 's/.*"npm:\([^"]*\)".*/\1/p' | sed 's/@[0-9][0-9.]*$//')
+# shellcheck disable=SC2013 # package names are one token per line
 for pkg in $packages; do
     if ! grep -qF "$pkg" pi/README.md; then
         note_failure "pi/README.md does not list the settings.json package: $pkg"
     fi
 done
 printf '%s\n' "$packages" | sort >"$tmp_pkg_settings"
-sed -n 's/.*\[\([^]]*@[0-9][0-9.]*\)\](https:\/\/pi\.dev\/packages\/[^)]*).*/\1/p' pi/README.md | sort >"$tmp_pkg_readme"
+sed -n 's/.*\[\([^]]*\)\](https:\/\/pi\.dev\/packages\/[^)]*).*/\1/p' pi/README.md | sort >"$tmp_pkg_readme"
 if ! cmp -s "$tmp_pkg_settings" "$tmp_pkg_readme"; then
-    note_failure "pi/README.md package list differs from settings.json packages (stale or missing spec): settings=$(tr '\n' ' ' <"$tmp_pkg_settings") readme=$(tr '\n' ' ' <"$tmp_pkg_readme")"
+    note_failure "pi/README.md package list differs from settings.json packages (stale or missing package): settings=$(tr '\n' ' ' <"$tmp_pkg_settings") readme=$(tr '\n' ' ' <"$tmp_pkg_readme")"
 fi
 
 for guide in docs/guides/*.md; do

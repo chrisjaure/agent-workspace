@@ -1,10 +1,18 @@
 #!/bin/sh
 # Update the Pi extension package pins in pi/settings.json to the newest
-# npm release that is at least MIN_RELEASE_AGE_DAYS old, keeping
-# pi/README.md's package list in sync (tests/docs-check.sh requires the
-# README to list each settings.json package spec verbatim). This is the
+# npm release that is at least MIN_RELEASE_AGE_DAYS old. pi/README.md links
+# package names without versions, so bumps need no README edit; the name-set
+# check in tests/docs-check.sh still applies. This is the
 # write side for the pins that Pi itself does not check at startup when
 # they are exact versions; the scheduled update-versions workflow runs it.
+#
+# The write also rebuilds extensionChangelogVersions from the new pins:
+# Pi keys that map by the full "npm:<name>@<version>" source, so every
+# bump otherwise orphans the old key and adds a new line at next launch,
+# dirtying pi/settings.json. Seeding the new key here (and dropping all
+# others) makes that startup write a no-op; it matches Pi's own behavior
+# for a brand-new source key, which records the version without showing
+# a changelog.
 #
 # Usage: sh scripts/update-extensions.sh [--dry-run]
 #   Every npm package in pi/settings.json must be pinned to an exact
@@ -20,7 +28,7 @@ usage() {
 	printf '%s\n' \
 		'Usage: sh scripts/update-extensions.sh [--dry-run]' \
 		'' \
-		"Update the Pi extension pins in pi/settings.json (and pi/README.md specs)" \
+		"Update the Pi extension pins in pi/settings.json" \
 		"to the newest npm release at least MIN_RELEASE_AGE_DAYS (default 1) old." \
 		'Every packages entry must be an npm spec pinned to an exact x.y.z version.'
 }
@@ -52,9 +60,7 @@ for tool in node npm; do
 done
 
 settings=pi/settings.json
-readme=pi/README.md
 [ -f "$settings" ] || die "$settings not found"
-[ -f "$readme" ] || die "$readme not found"
 
 # Print one "<name>\t<current-version>" line per packages entry. Only
 # string npm specs pinned to an exact version are supported.
@@ -137,18 +143,17 @@ while IFS=$(printf '\t') read -r name current target; do
 	printf 'update-extensions: %s %s -> %s\n' "$name" "$current" "$target"
 done <"$plan"
 if [ "$dry_run" -eq 1 ]; then
-	printf 'update-extensions: dry run; would update %s and %s\n' "$settings" "$readme"
+	printf 'update-extensions: dry run; would update %s\n' "$settings"
 	exit 0
 fi
 
 backup_dir=$(mktemp -d)
-cp "$settings" "$readme" "$backup_dir/"
+cp "$settings" "$backup_dir/"
 restore_on_failure() {
 	status=$?
 	if [ "$status" -ne 0 ]; then
 		cp "$backup_dir/settings.json" "$settings"
-		cp "$backup_dir/README.md" "$readme"
-		printf_err 'update-extensions: failed; restored pi/settings.json and pi/README.md from backup'
+		printf_err 'update-extensions: failed; restored pi/settings.json from backup'
 	fi
 	rm -rf "$backup_dir"
 	exit "$status"
@@ -162,14 +167,37 @@ while IFS=$(printf '\t') read -r name current target; do
 	grep -Fxq "    \"npm:$name@$target\"," "$settings" ||
 		grep -Fxq "    \"npm:$name@$target\"" "$settings" ||
 		die "verification failed: $settings pin for $name"
-	tmp_file=$(mktemp)
-	sed "s|$name@$current|$name@$target|" "$readme" >"$tmp_file"
-	mv "$tmp_file" "$readme"
-	grep -Fq "$name@$target" "$readme" ||
-		die "verification failed: $readme spec for $name"
 done <"$plan"
+
+node -e '
+	const fs = require("fs");
+	const path = process.argv[1];
+	const settings = JSON.parse(fs.readFileSync(path, "utf8"));
+	const changelog = {};
+	for (const entry of settings.packages || []) {
+		const spec = entry.slice("npm:".length);
+		const at = spec.lastIndexOf("@");
+		const key = JSON.stringify({ source: entry, scope: "user" });
+		changelog[key] = spec.slice(at + 1);
+	}
+	settings.extensionChangelogVersions = changelog;
+	// No trailing newline, matching the format Pi itself writes.
+	fs.writeFileSync(path, JSON.stringify(settings, null, 2));
+' "$repo_root/$settings" || die "failed to rebuild extensionChangelogVersions in $settings"
+node -e '
+	const fs = require("fs");
+	const settings = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+	const valid = new Set((settings.packages || []).map((entry) => JSON.stringify({ source: entry, scope: "user" })));
+	const seen = settings.extensionChangelogVersions || {};
+	for (const key of Object.keys(seen)) {
+		if (!valid.has(key)) { console.error("stale extensionChangelogVersions key: " + key); process.exit(1); }
+	}
+	for (const key of valid) {
+		if (seen[key] !== JSON.parse(key).source.split("@").pop()) { console.error("extensionChangelogVersions not seeded for: " + key); process.exit(1); }
+	}
+' "$repo_root/$settings" || die "verification failed: $settings extensionChangelogVersions"
 
 trap - EXIT
 rm -rf "$backup_dir"
-printf 'update-extensions: synced (%s, %s)\n' "$settings" "$readme"
+printf 'update-extensions: synced (%s)\n' "$settings"
 printf 'update-extensions: next: review the diff, then run: mise run check\n'

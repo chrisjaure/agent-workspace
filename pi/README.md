@@ -19,10 +19,10 @@ The permission system's global policy is in [`extensions/pi-permission-system/co
 
 These packages are declared in `settings.json`, pinned to exact versions so Pi does not check for updates at startup. Pi's own update notice is likewise suppressed for workspace-launched sessions (`bin/lib/workspace-env.sh` sets `PI_SKIP_VERSION_CHECK=1`). Pins and the Pi pin itself move only through deliberate bumps, either manually or via the scheduled `update-versions` workflow (see `mise run update:extensions` and `mise run update:pi`):
 
-- [@gotgenes/pi-permission-system@58.1.0](https://pi.dev/packages/@gotgenes/pi-permission-system): Pi doesn't ship with a permission system by default. Still evaluating.
-- [pi-context-view@0.10.0](https://pi.dev/packages/pi-context-view): Provides excellent visibility into the context used by the agent. Necessary for context engineering.
-- [pi-zentui@0.36.0](https://pi.dev/packages/pi-zentui): Adds more styling knobs to customize the looks without building my own extension. Not required.
-- [pi-blackhole@0.6.0](https://pi.dev/packages/pi-blackhole): Deterministic compaction plus observational memory in one extension.
+- [@gotgenes/pi-permission-system](https://pi.dev/packages/@gotgenes/pi-permission-system): Pi doesn't ship with a permission system by default. Still evaluating.
+- [pi-context-view](https://pi.dev/packages/pi-context-view): Provides excellent visibility into the context used by the agent. Necessary for context engineering.
+- [pi-zentui](https://pi.dev/packages/pi-zentui): Adds more styling knobs to customize the looks without building my own extension. Not required.
+- [pi-blackhole](https://pi.dev/packages/pi-blackhole): Deterministic compaction plus observational memory in one extension.
 
 ### Custom Extensions
 

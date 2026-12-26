@@ -15,20 +15,15 @@
 // Launched subagents never see these tools: the launcher passes an
 // --exclude-tools list and sets AGENT_DEPTH=1, which also disables
 // registration here as defense in depth.
-import {
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { parseDefinition } from "./definition.ts";
 import { createCompletionWatcher } from "./completion-watcher.ts";
+import { createSessionAgentIds } from "./session-agent-ids.ts";
+import type { SessionAgentIds } from "./session-agent-ids.ts";
 import type { CompletionWatcherOptions } from "./completion-watcher.ts";
 import { ensureSubagent, resolveWorkspaceRoot } from "./launcher.ts";
 import { agentStateDir } from "./registry.ts";
@@ -165,176 +160,6 @@ function watcherStateDirFor(stateDirOverride?: string): string | undefined {
 	return root ? agentStateDir(root) : undefined;
 }
 
-/** Session-scoped agentIds (worker-1, worker-2) for canonical contextIds. */
-interface SessionAgentIds {
-	/** Map an agentId to its canonical contextId; other values pass through. */
-	resolve(sessionId: string | undefined, value: string): string;
-	/** Return the context's existing agentId or assign the next one; undefined without a sessionId. */
-	register(
-		sessionId: string | undefined,
-		name: string,
-		contextId: string,
-	): string | undefined;
-	agentIdFor(
-		sessionId: string | undefined,
-		contextId: string,
-	): string | undefined;
-	/** Keep only the latest dispatched jobId per context for stop_agent resolution. */
-	recordJob(
-		sessionId: string | undefined,
-		contextId: string,
-		jobId: string,
-	): void;
-	jobFor(sessionId: string | undefined, contextId: string): string | undefined;
-}
-
-interface AgentIdFileData {
-	byAgentId: Map<string, string>;
-	byContext: Map<string, string>;
-	counters: Map<string, number>;
-	latestJobByContext: Map<string, string>;
-}
-
-function stringMapFrom(value: unknown): Map<string, string> {
-	const map = new Map<string, string>();
-	const obj = toJsonObject(value);
-	if (obj) {
-		for (const [key, entry] of Object.entries(obj)) {
-			if (typeof entry === "string") {
-				map.set(key, entry);
-			}
-		}
-	}
-	return map;
-}
-
-function emptyAgentIdData(): AgentIdFileData {
-	return {
-		byAgentId: new Map(),
-		byContext: new Map(),
-		counters: new Map(),
-		latestJobByContext: new Map(),
-	};
-}
-
-function createAgentIdRegistry(
-	getStateDir: () => string | undefined,
-): SessionAgentIds {
-	const cache = new Map<string, AgentIdFileData>();
-	function fileFor(sessionId: string): string | undefined {
-		const base = getStateDir();
-		if (!base) {
-			return undefined;
-		}
-		const safe = sessionId.replaceAll(/[^A-Za-z0-9_-]/g, "_");
-		return path.join(base, "agent-ids", `${safe}.json`);
-	}
-	function load(sessionId: string): AgentIdFileData {
-		const cached = cache.get(sessionId);
-		if (cached) {
-			return cached;
-		}
-		let data = emptyAgentIdData();
-		const file = fileFor(sessionId);
-		if (file) {
-			try {
-				const parsed = toJsonObject(JSON.parse(readFileSync(file, "utf8")));
-				if (parsed) {
-					const counters = new Map<string, number>();
-					const rawCounters = toJsonObject(parsed.counters);
-					if (rawCounters) {
-						for (const [key, entry] of Object.entries(rawCounters)) {
-							if (typeof entry === "number") {
-								counters.set(key, entry);
-							}
-						}
-					}
-					data = {
-						byAgentId: stringMapFrom(parsed.byAgentId),
-						byContext: stringMapFrom(parsed.byContext),
-						counters,
-						latestJobByContext: stringMapFrom(
-							parsed.latestJobByContext ?? parsed.latestTaskByContext,
-						),
-					};
-				}
-			} catch {
-				// Corrupt or missing agentId file: start empty, ids still work raw.
-			}
-		}
-		cache.set(sessionId, data);
-		return data;
-	}
-	function save(sessionId: string, data: AgentIdFileData): void {
-		const file = fileFor(sessionId);
-		if (!file) {
-			return;
-		}
-		try {
-			mkdirSync(path.dirname(file), { recursive: true });
-			writeFileSync(
-				file,
-				JSON.stringify({
-					byAgentId: Object.fromEntries(data.byAgentId),
-					byContext: Object.fromEntries(data.byContext),
-					counters: Object.fromEntries(data.counters),
-					latestJobByContext: Object.fromEntries(data.latestJobByContext),
-				}),
-			);
-		} catch {
-			// Persistence is best-effort; in-memory agentIds still resolve.
-		}
-	}
-	return {
-		resolve(sessionId, value) {
-			if (!sessionId) {
-				return value;
-			}
-			return load(sessionId).byAgentId.get(value) ?? value;
-		},
-		register(sessionId, name, contextId) {
-			if (!sessionId) {
-				return undefined;
-			}
-			const data = load(sessionId);
-			const existing = data.byContext.get(contextId);
-			if (existing) {
-				return existing;
-			}
-			let agentId: string;
-			do {
-				const next = (data.counters.get(name) ?? 0) + 1;
-				data.counters.set(name, next);
-				agentId = `${name}-${next}`;
-			} while (data.byAgentId.has(agentId));
-			data.byAgentId.set(agentId, contextId);
-			data.byContext.set(contextId, agentId);
-			save(sessionId, data);
-			return agentId;
-		},
-		agentIdFor(sessionId, contextId) {
-			if (!sessionId) {
-				return undefined;
-			}
-			return load(sessionId).byContext.get(contextId);
-		},
-		recordJob(sessionId, contextId, jobId) {
-			if (!sessionId) {
-				return;
-			}
-			const data = load(sessionId);
-			data.latestJobByContext.set(contextId, jobId);
-			save(sessionId, data);
-		},
-		jobFor(sessionId, contextId) {
-			if (!sessionId) {
-				return undefined;
-			}
-			return load(sessionId).latestJobByContext.get(contextId);
-		},
-	};
-}
-
 type AgentWatcher = ReturnType<typeof createCompletionWatcher>;
 
 function createAgentWatcher(
@@ -370,12 +195,6 @@ function createAgentWatcher(
 			}
 		},
 	});
-}
-
-/** Agent name encoded in a registry agentId (`worker-1` -> `worker`). */
-function agentNameFromAgentId(agentId: string): string | undefined {
-	const match = /^(.*)-\d+$/.exec(agentId);
-	return match?.[1] ? match[1] : undefined;
 }
 
 interface TalkParams {
@@ -451,34 +270,44 @@ async function executeTalkToAgent(
 		typeof ctx?.sessionManager?.getSessionId === "function"
 			? ctx.sessionManager.getSessionId()
 			: undefined;
-	const resolvedContextId = params.agentId
-		? (deps.agentIds?.resolve(sessionId, params.agentId) ?? params.agentId)
-		: undefined;
-	const nameFromAgentId =
-		params.agentId && resolvedContextId !== params.agentId
-			? agentNameFromAgentId(params.agentId)
+	const hit =
+		params.agentId && sessionId
+			? deps.agentIds?.lookup(sessionId, params.agentId)
 			: undefined;
-	const effectiveName = params.name ?? nameFromAgentId;
+	const strictMiss = Boolean(
+		params.agentId && sessionId && deps.agentIds && !hit,
+	);
+	const effectiveName = params.name ?? hit?.name;
 	const contextId =
-		resolvedContextId ??
+		hit?.contextId ??
+		params.agentId ??
 		`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
 	const freshAgentId =
 		params.agentId === undefined && effectiveName
 			? deps.agentIds?.register(sessionId, effectiveName, contextId)
 			: undefined;
 	const knownAgentId =
-		freshAgentId ?? deps.agentIds?.agentIdFor(sessionId, contextId);
+		freshAgentId ??
+		(hit && params.agentId
+			? params.agentId
+			: deps.agentIds?.agentIdFor(sessionId, contextId));
 	try {
+		if (strictMiss) {
+			throw new DelegateError(
+				"agent_error",
+				`unknown agentId '${params.agentId}' in this session`,
+			);
+		}
 		if (!effectiveName) {
 			throw new DelegateError(
 				"agent_error",
 				"name is required for a fresh instance: pass name, or a known agentId from this session",
 			);
 		}
-		if (params.name && nameFromAgentId && params.name !== nameFromAgentId) {
+		if (params.name && hit && params.name !== hit.name) {
 			throw new DelegateError(
 				"agent_error",
-				`agentId '${params.agentId}' belongs to agent '${nameFromAgentId}', not '${params.name}'`,
+				`agentId '${params.agentId}' belongs to agent '${hit.name}', not '${params.name}'`,
 			);
 		}
 		const refs = attachmentRefs(params.attachments ?? []);
@@ -549,17 +378,23 @@ async function executeStopAgent(
 	content: Array<{ type: "text"; text: string }>;
 	details: StopDetails;
 }> {
-	const contextId =
-		deps.agentIds?.resolve(params.sessionId, params.agentId) ?? params.agentId;
-	const name =
-		agentNameFromAgentId(
-			deps.agentIds?.agentIdFor(params.sessionId, contextId) ?? params.agentId,
-		) ?? params.agentId;
+	const hit = params.sessionId
+		? deps.agentIds?.lookup(params.sessionId, params.agentId)
+		: undefined;
+	const strictMiss = Boolean(deps.agentIds && params.sessionId && !hit);
+	const contextId = hit?.contextId ?? params.agentId;
+	const name = hit?.name ?? params.agentId;
 	const base = {
 		name,
 		agentId: params.agentId,
 	};
 	try {
+		if (strictMiss) {
+			throw new DelegateError(
+				"agent_error",
+				`unknown agentId '${params.agentId}' in this session`,
+			);
+		}
 		const jobId = deps.agentIds?.jobFor(params.sessionId, contextId);
 		if (!jobId) {
 			throw new DelegateError(
@@ -652,7 +487,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	});
 
 	const watcher = createAgentWatcher(pi, deps, deps.resolveInstance);
-	const agentIds = createAgentIdRegistry(() =>
+	const agentIds = createSessionAgentIds(() =>
 		watcherStateDirFor(deps.stateDir),
 	);
 

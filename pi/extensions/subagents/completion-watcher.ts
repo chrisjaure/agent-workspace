@@ -29,6 +29,7 @@ import type { JobSnapshot } from "./client.ts";
 import { sleep } from "./async.ts";
 import type { RegisteredInstance } from "./delegate-instances.ts";
 import { errMessage } from "./delegate-errors.ts";
+import { safePathSegment } from "./safe-path-segment.ts";
 
 /** A task to watch until it settles or delivery is suppressed. */
 export interface WatchTask {
@@ -116,11 +117,6 @@ const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
-
-/** Make an id safe to use as a single path segment. */
-function safePathSegment(value: string): string {
-	return value.replaceAll(/[^A-Za-z0-9_-]/g, "_");
-}
 
 /** Create the completion-watcher service for one extension instance. */
 export function createCompletionWatcher(
@@ -392,7 +388,7 @@ export function createCompletionWatcher(
 			}
 			const name = parsed?.name;
 			const contextId = parsed?.contextId;
-			const jobId = parsed?.jobId ?? parsed?.taskId;
+			const jobId = parsed?.jobId;
 			if (
 				typeof name !== "string" ||
 				typeof contextId !== "string" ||
@@ -406,6 +402,8 @@ export function createCompletionWatcher(
 				}
 				continue;
 			}
+			const agentId =
+				typeof parsed?.agentId === "string" ? parsed.agentId : undefined;
 			try {
 				const instance = options.resolveInstance(name, contextId);
 				watch({
@@ -415,8 +413,7 @@ export function createCompletionWatcher(
 					endpoint: instance.endpoint,
 					token: instance.token,
 					sessionId,
-					agentId:
-						typeof parsed?.agentId === "string" ? parsed.agentId : undefined,
+					agentId,
 				});
 				restored++;
 			} catch {
@@ -433,6 +430,7 @@ export function createCompletionWatcher(
 								contextId,
 								jobId,
 								sessionId,
+								agentId,
 								attempts: attempts + 1,
 							}),
 						);

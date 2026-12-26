@@ -1423,6 +1423,19 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				"agent_error",
 				"a fresh instance without name is rejected",
 			);
+			const unknown = await session.tools[0].execute(
+				"t-alias-unknown",
+				{ name: "tester", task: "alias unknown ping", agentId: "tester-99" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(
+				unknown.details.error?.kind,
+				"agent_error",
+				"an unknown agentId is rejected, not passed through as a context",
+			);
+			assert.match(unknown.details.error?.message ?? "", /unknown agentId/);
 		} finally {
 			rmSync(stateDir, { recursive: true, force: true });
 		}
@@ -1786,7 +1799,6 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			const res = await session.tools[0].execute("t-watcher-streamfail", {
 				name: "tester",
 				task: "fake streamfail job",
-				agentId: "ctx-fake-streamfail",
 				wait: false,
 			});
 			assert.equal(res.details.status, "working");
@@ -1838,7 +1850,6 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				{
 					name: "tester",
 					task: "reload job",
-					agentId: "ctx-reload-1",
 					wait: false,
 				},
 				undefined,
@@ -1957,7 +1968,6 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				{
 					name: "tester",
 					task: "retry job",
-					agentId: "ctx-retry-1",
 					wait: false,
 				},
 				undefined,

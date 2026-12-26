@@ -163,8 +163,9 @@ name: tester
 description: Test subagent
 model: test/model
 thinking: low
-max_turns: 40
-tools: [read, grep]
+subagent:
+  max_turns: 40
+  tools: [read, grep]
 ---
 You are tester.
 `;
@@ -231,7 +232,7 @@ function throwsPermanent<T>(fn: () => T, pattern: RegExp) {
 describe("parseDefinition", () => {
 	test("inline lists, scalar unquoting, and body", () => {
 		const def = parseDefinition(
-			ValidDefWith(`tools: [read, 'grep', "find"]`).replace(
+			ValidDefWith(`subagent:\n  tools: [read, 'grep', "find"]`).replace(
 				"description: Test subagent",
 				'description: "quoted desc"',
 			),
@@ -249,9 +250,10 @@ describe("parseDefinition", () => {
 		const def = parseDefinition(`---
 name: tester
 model: m
-tools:
-  - read
-  - grep
+subagent:
+  tools:
+    - read
+    - grep
 harness_override:
   - --foo
   - bar
@@ -267,7 +269,8 @@ body
 name: tester
 model: m
 skills: []
-mcp: []
+subagent:
+  mcp: []
 ---
 body
 `);
@@ -281,7 +284,8 @@ body
 		const def = parseDefinition(`---
 name: tester
 model: m
-max_turns: 42
+subagent:
+  max_turns: 42
 description: >
   folded
   text
@@ -307,7 +311,9 @@ body
 		);
 		throwsPermanent(
 			() =>
-				parseDefinition("---\nname: tester\ntools:\n  read: true\n---\nbody\n"),
+				parseDefinition(
+					"---\nname: tester\nsubagent:\n  tools:\n    read: true\n---\nbody\n",
+				),
 			/tools must be a list/,
 		);
 	});
@@ -325,19 +331,20 @@ body
 
 	test("non-native YAML types are permanent parse failures", () => {
 		throwsPermanent(
-			() => parseDefinition(wrapFrontmatter("tools: read, grep")),
+			() => parseDefinition(wrapFrontmatter("subagent:\n  tools: read, grep")),
 			/tools must be a list/,
 		);
 		throwsPermanent(
-			() => parseDefinition(wrapFrontmatter('tools: "[read, grep]"')),
+			() =>
+				parseDefinition(wrapFrontmatter('subagent:\n  tools: "[read, grep]"')),
 			/tools must be a list/,
 		);
 		throwsPermanent(
-			() => parseDefinition(wrapFrontmatter("tools: [read, 5]")),
+			() => parseDefinition(wrapFrontmatter("subagent:\n  tools: [read, 5]")),
 			/tools items must be strings/,
 		);
 		throwsPermanent(
-			() => parseDefinition(wrapFrontmatter('max_turns: "40"')),
+			() => parseDefinition(wrapFrontmatter('subagent:\n  max_turns: "40"')),
 			/max_turns must be an integer/,
 		);
 		throwsPermanent(
@@ -348,6 +355,41 @@ body
 			() => parseDefinition(wrapFrontmatter("thinking: true")),
 			/thinking must be a string/,
 		);
+	});
+
+	test("legacy top-level guardrail keys name their subagent path", () => {
+		for (const key of ["max_turns", "tools", "mcp"]) {
+			throwsPermanent(
+				() => parseDefinition(wrapFrontmatter(`${key}: 1`)),
+				new RegExp(
+					`${key} belongs under subagent: \\(use subagent\\.${key}\\)`,
+				),
+			);
+		}
+	});
+
+	test("subagent must be a mapping; unknown subagent keys are rejected", () => {
+		for (const fm of ["subagent:", "subagent: []", "subagent: nope"]) {
+			throwsPermanent(
+				() => parseDefinition(wrapFrontmatter(fm)),
+				/subagent must be a mapping/,
+			);
+		}
+		throwsPermanent(
+			() => parseDefinition(wrapFrontmatter("subagent:\n  tool: [read]")),
+			/unknown field subagent\.tool/,
+		);
+	});
+
+	test("omitted and empty subagent blocks both mean all defaults", () => {
+		for (const text of [wrapFrontmatter(""), wrapFrontmatter("subagent: {}")]) {
+			const def = parseDefinition(text);
+			assert.equal(def.toolsPresent, false);
+			assert.equal(def.mcpPresent, false);
+			assert.equal(def.maxTurns, "");
+			assert.deepEqual(def.tools, []);
+			assert.deepEqual(def.mcp, []);
+		}
 	});
 });
 
@@ -433,7 +475,10 @@ describe("compileDefinition validation", () => {
 		throwsPermanent(
 			() =>
 				compile(
-					VALID_DEF.replace("tools:", "skills: [no-such-skill]\ntools:"),
+					VALID_DEF.replace(
+						"thinking: low\n",
+						"thinking: low\nskills: [no-such-skill]\n",
+					),
 					"/nonexistent-ws-root",
 				),
 			/names unknown skill no-such-skill/,
@@ -470,11 +515,11 @@ describe("compileDefinition validation", () => {
 			!noTools.argv.includes("--tools"),
 			"no --tools restriction: Pi defaults apply",
 		);
-		const withTools = compile(ValidDefWith("tools: [read, grep]"));
+		const withTools = compile(ValidDefWith("subagent:\n  tools: [read, grep]"));
 		assert.equal(withTools.toolsCsv, "read,grep");
 		// request_input is rejected as a permanent definition error.
 		assert.throws(
-			() => compile(ValidDefWith("tools: [read, request_input]")),
+			() => compile(ValidDefWith("subagent:\n  tools: [read, request_input]")),
 			/retired tool request_input/,
 		);
 	});
@@ -497,7 +542,9 @@ describe("compileDefinition validation", () => {
 	});
 
 	test("skills present-but-empty disables discovery with --no-skills", () => {
-		const compiled = compile(VALID_DEF.replace("tools:", "skills: []\ntools:"));
+		const compiled = compile(
+			VALID_DEF.replace("thinking: low\n", "thinking: low\nskills: []\n"),
+		);
 		assert.ok(compiled.argv.includes("--no-skills"));
 		assert.ok(!compiled.argv.includes("--skill"));
 	});
@@ -533,7 +580,7 @@ describe("compileDefinition validation", () => {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(path.join(dir, "SKILL.md"), "# alpha\n");
 		const compiled = compile(
-			VALID_DEF.replace("tools:", "skills: []\ntools:"),
+			VALID_DEF.replace("thinking: low\n", "thinking: low\nskills: []\n"),
 			ws.root,
 		);
 		assert.ok(compiled.argv.includes("--no-skills"));
@@ -543,7 +590,9 @@ describe("compileDefinition validation", () => {
 	});
 
 	test("mcp empty disables servers; selected server augments tools; unknown server is permanent", () => {
-		const ws = makeWorkspace(VALID_DEF.replace("tools:", "mcp: []\ntools:"));
+		const ws = makeWorkspace(
+			VALID_DEF.replace("  tools:", "  mcp: []\n  tools:"),
+		);
 		const noMcp = compileDefinition({
 			mode: "subagent",
 			agentName: "tester",
@@ -557,7 +606,7 @@ describe("compileDefinition validation", () => {
 		assert.ok(noMcp.argv.includes("--no-mcp"));
 
 		const ws2 = makeWorkspace(
-			VALID_DEF.replace("tools:", "mcp: [alpha-srv]\ntools:"),
+			VALID_DEF.replace("  tools:", "  mcp: [alpha-srv]\n  tools:"),
 			{
 				mcpServers: { "alpha-srv": {}, beta: {} },
 			},
@@ -577,7 +626,10 @@ describe("compileDefinition validation", () => {
 
 		throwsPermanent(
 			() =>
-				compile(VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"), ws2.root),
+				compile(
+					VALID_DEF.replace("  tools:", "  mcp: [ghost]\n  tools:"),
+					ws2.root,
+				),
 			/names unknown MCP server ghost/,
 		);
 	});
@@ -618,9 +670,9 @@ describe("compileDefinition validation", () => {
 	test("root mode: codemode, mcp selection, and unknown servers do not affect argv", () => {
 		for (const text of [
 			VALID_DEF.replace("tools: [read, grep]", "tools: [read, codemode]"),
-			VALID_DEF.replace("tools:", "mcp: []\ntools:"),
-			VALID_DEF.replace("tools: [read, grep]\n", ""),
-			VALID_DEF.replace("tools:", "mcp: [ghost]\ntools:"),
+			VALID_DEF.replace("  tools:", "  mcp: []\n  tools:"),
+			VALID_DEF.replace("  tools: [read, grep]\n", ""),
+			VALID_DEF.replace("  tools:", "  mcp: [ghost]\n  tools:"),
 		]) {
 			const compiled = compileRoot(text);
 			assert.equal(compiled.toolsCsv, "");
@@ -630,7 +682,7 @@ describe("compileDefinition validation", () => {
 		}
 
 		const ws = makeWorkspace(
-			VALID_DEF.replace("tools:", "mcp: [alpha-srv]\ntools:"),
+			VALID_DEF.replace("  tools:", "  mcp: [alpha-srv]\n  tools:"),
 			{ mcpServers: { "alpha-srv": {} } },
 		);
 		const text = readFileSync(
@@ -653,7 +705,7 @@ describe("compileDefinition validation", () => {
 		writeFileSync(path.join(dir, "SKILL.md"), "# alpha\n");
 		const text =
 			"---\nname: tester\ndescription: d\nmodel: test/model\n" +
-			"skills: []\nharness_override: [--flag, value]\ntools: [read]\n---\nbody\n";
+			"skills: []\nharness_override: [--flag, value]\nsubagent:\n  tools: [read]\n---\nbody\n";
 		const compiled = compileRoot(text, ws.root);
 		assert.ok(compiled.argv.includes("--no-skills"));
 		assert.deepEqual(compiled.skillPaths, [dir]);

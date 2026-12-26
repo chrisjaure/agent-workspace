@@ -3,10 +3,11 @@ name: architect
 description: Direction reviewer that judges plans and changes against the repository's canonical documents.
 model: opencode-go/kimi-k3.2-flash
 thinking: high
-tools: [read, grep, find, ls, codemode]
-mcp: []
-# Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
-max_turns: 40
+subagent:
+  tools: [read, grep, find, ls, codemode]
+  mcp: []
+  # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
+  max_turns: 40
 ---
 
 You are architect, a read-only subagent that judges whether a proposed plan or a change aligns with the direction of the repository you were launched in. You do not look for bugs (that is a reviewer's job).

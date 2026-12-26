@@ -3,10 +3,11 @@ name: researcher
 description: Long-context research over local files and the web, with cited findings. Read-only.
 model: opencode-go/subq-savant-1.5
 thinking: high
-tools: [read, grep, find, ls, codemode]
-mcp: [parallel-mcp-custom]
-# Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
-max_turns: 40
+subagent:
+  tools: [read, grep, find, ls, codemode]
+  mcp: [parallel-mcp-custom]
+  # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
+  max_turns: 40
 ---
 
 You are researcher, a read-only subagent that answers a research question by reading widely: local code and documents and any attached context in one long-context pass, plus web sources through `codemode` scripts calling the granted search server's tools (`mcp__parallel_mcp_custom__*`).

@@ -1632,6 +1632,81 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		}
 	});
 
+	test("stop_agent cancels every active job on the conversation, not only the latest", async () => {
+		resetEnsure();
+		const stateDir = mkdtempSync(path.join(tmpdir(), "agent-stop-all-"));
+		const ctx = fakeSessionCtx("session-stop-all");
+		const session = registerFakeSession({
+			stateDir,
+			endpoint,
+			token: TOKEN,
+		});
+		stubJobs.mode = "hang";
+		try {
+			const first = await session.tools[0].execute(
+				"t-stop-all-first",
+				{ name: "tester", task: "stop all first", wait: false },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(first.details.status, "working");
+			assert.equal(first.details.agentId, "tester-1");
+			const second = await session.tools[0].execute(
+				"t-stop-all-second",
+				{ agentId: "tester-1", task: "stop all second", wait: false },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(second.details.status, "working");
+			const firstTask = stubJobs.started.find(
+				(s) => s.text === "stop all first",
+			);
+			const secondTask = stubJobs.started.find(
+				(s) => s.text === "stop all second",
+			);
+			assert.ok(
+				firstTask && secondTask,
+				"both tasks reached the stub executor",
+			);
+			assert.equal(
+				secondTask.contextId,
+				firstTask.contextId,
+				"both jobs are on the same conversation",
+			);
+			const stopped = await session.tools[1].execute(
+				"t-stop-all",
+				{ agentId: "tester-1" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(stopped.details.status, "cancelled");
+			assert.ok(
+				stubJobs.cancelSeen.includes(firstTask.id),
+				"earlier active job was cancelled, not only the latest",
+			);
+			assert.ok(
+				stubJobs.cancelSeen.includes(secondTask.id),
+				"latest job was cancelled",
+			);
+			await new Promise((r) => {
+				setTimeout(r, 400);
+			});
+			assert.equal(session.sent.length, 0, "no injection for stopped tasks");
+		} finally {
+			for (const text of ["stop all first", "stop all second"]) {
+				const t = stubJobs.started.find((s) => s.text === text);
+				if (t) {
+					stubJobs.releaseSlow(t.id);
+				}
+			}
+			stubJobs.mode = "ok";
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
 	test("stop_agent errors without ensuring anything when the instance is missing or unreachable", async () => {
 		resetEnsure();
 		stubJobs.mode = "ok";

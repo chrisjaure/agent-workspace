@@ -65,6 +65,8 @@ export interface SuppressedWatcher {
 /** Completion-watcher service for one extension instance. */
 export interface CompletionWatcher {
 	watch(task: WatchTask): void;
+	/** Snapshot of currently watched tasks, in registration order. */
+	activeJobs(): Array<WatchTask>;
 	/** Suppress delivery and abort streaming without cancelling the task. */
 	stopWatching(jobId: string): SuppressedWatcher | undefined;
 	/** Restore a suppressed task with a fresh controller after a failed stop. */
@@ -445,6 +447,17 @@ export function createCompletionWatcher(
 
 	return {
 		watch,
+		activeJobs(): Array<WatchTask> {
+			return [...watchers.values()].map((entry) => ({
+				name: entry.name,
+				contextId: entry.contextId,
+				jobId: entry.jobId,
+				endpoint: entry.endpoint,
+				token: entry.token,
+				sessionId: entry.sessionId,
+				agentId: entry.agentId,
+			}));
+		},
 		stopWatching(jobId: string): SuppressedWatcher | undefined {
 			const entry = watchers.get(jobId);
 			if (!entry) {

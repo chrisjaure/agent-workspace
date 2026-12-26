@@ -395,8 +395,17 @@ async function executeStopAgent(
 				`unknown agentId '${params.agentId}' in this session`,
 			);
 		}
-		const jobId = deps.agentIds?.jobFor(params.sessionId, contextId);
-		if (!jobId) {
+		const jobIds = new Set<string>();
+		for (const task of deps.watcher.activeJobs()) {
+			if (task.contextId === contextId) {
+				jobIds.add(task.jobId);
+			}
+		}
+		const latestJobId = deps.agentIds?.jobFor(params.sessionId, contextId);
+		if (latestJobId) {
+			jobIds.add(latestJobId);
+		}
+		if (jobIds.size === 0) {
 			throw new DelegateError(
 				"agent_error",
 				`no known task for agent '${params.agentId}' in this session`,
@@ -405,19 +414,45 @@ async function executeStopAgent(
 		const instance = deps.resolveInstance(name, contextId);
 		// Suppress delivery before awaiting cancellation to narrow
 		// the completion-versus-stop race.
-		const suppressed = deps.watcher.stopWatching(jobId);
+		const suppressed: Array<ReturnType<AgentWatcher["stopWatching"]>> = [];
+		for (const jobId of jobIds) {
+			const entry = deps.watcher.stopWatching(jobId);
+			if (entry) {
+				suppressed.push(entry);
+			}
+		}
 		let status: StopStatus;
+		const completed = new Set<string>();
+		let currentJobId: string | undefined;
 		try {
-			status = await stopViaLocalWire(instance, jobId, deps.stopTimeoutMs);
+			const results: Array<StopStatus> = [];
+			for (const jobId of jobIds) {
+				currentJobId = jobId;
+				results.push(
+					await stopViaLocalWire(instance, jobId, deps.stopTimeoutMs),
+				);
+				completed.add(jobId);
+			}
+			status = results.includes("cancel_requested")
+				? "cancel_requested"
+				: results.includes("cancelled")
+					? "cancelled"
+					: "already_finished";
 		} catch (error) {
-			// Restore the suppressed watcher unless a 404 means the
-			// job is already gone receiver-side (restoring would
+			// Restore suppressed watchers for jobs not confirmed cancelled;
+			// a 404 job is already gone receiver-side (restoring it would
 			// only fail it).
 			const jobGone =
 				error instanceof DelegateError &&
 				error.status === HTTP_STATUS_NOT_FOUND;
-			if (!jobGone) {
-				deps.watcher.resumeWatching(suppressed);
+			for (const entry of suppressed) {
+				if (
+					entry &&
+					!completed.has(entry.task.jobId) &&
+					!(jobGone && entry.task.jobId === currentJobId)
+				) {
+					deps.watcher.resumeWatching(entry);
+				}
 			}
 			throw error;
 		}

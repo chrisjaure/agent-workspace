@@ -24,11 +24,12 @@ Personas describe who we design for; folk describe tailoring roles anyone can oc
 
 ### Root agent
 
-Proposed persona and story authored by a root agent, confirmed in outline by the maintainer (2026-12-25); wording unconfirmed until the maintainer confirms it. This is not yet a settled table row or a `Persona` glossary entry: promoting it takes a maintainer decision and a matching glossary update.
+Proposed persona and stories authored by a root agent, confirmed in outline by the maintainer (2026-12-25); wording unconfirmed until the maintainer confirms it. This is not yet a settled table row or a `Persona` glossary entry: promoting it takes a maintainer decision and a matching glossary update.
 
 Proposed persona: the root agent as a user of this workspace's agent-facing surfaces (tools, context, instructions), whether it primarily reshapes the harness (collaborator agent) or works within it (task agent). It is tool- and CLI-fluent by construction, since its tools are its terminal. It learns mechanisms from loaded context and repository docs rather than lived experience, and its domain knowledge arrives only through what is loaded or read, so undiscoverable knowledge is effectively absent for it. Its scarce resource is its context budget: always-loaded instructions and tool definitions are a budget cost, not a skill cliff. Tailoring cliffs and the terminal entry gate do not apply to it in their human sense.
 
-- As a root agent, I want the tool surface I work through to stay cheap to carry and usable without guessing: always-loaded instructions and tool definitions small; tools appearing when they can be used, yet remaining discoverable; results exposing only identifiers and fields I can act on; and dispatch making scope, inputs, and expected returns explicit and matched to the receiving agent's actual capabilities. I want this so my context budget goes to the task itself, and a correct handoff is the easy path rather than something I must remember to construct.
+- As a root agent, I want always-loaded instructions and tool definitions to stay small, and tools to appear only when they can be used while remaining discoverable, so my context budget is spent on the task rather than on dormant surface carried into every session.
+- As a root agent, I want tool results and dispatches to be usable without guessing: results expose only identifiers and fields I can act on, and dispatch makes scope, inputs, and expected returns explicit and matched to the receiving agent's actual capabilities, so a correct handoff is the easy path and no context is spent carrying identifiers I cannot use.
 
 Other candidate root-agent stories (compaction recovery, concurrent-edit attribution, canonical-document findability) are deferred until evidence or maintainer priority warrants them.
 

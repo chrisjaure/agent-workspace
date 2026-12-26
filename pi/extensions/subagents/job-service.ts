@@ -278,7 +278,7 @@ export class JobService implements JobGateway {
 		let handle: JobHandle;
 		try {
 			handle = this.engine.submit({
-				taskId: entry.jobId,
+				jobId: entry.jobId,
 				contextId: entry.contextId,
 				text,
 				content,

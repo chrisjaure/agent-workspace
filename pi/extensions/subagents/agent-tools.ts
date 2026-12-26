@@ -1,13 +1,13 @@
 // Agent tool for root (depth-0) agents: talk_to_agent. It goes through
 // the internal subagent launcher: ensure the target is running, deliver
 // the task over the private local wire (async dispatch + snapshot
-// polling), return the reply plus a context handle. Only caller abort
+// polling), return the reply plus, on first call, an agentId. Only caller abort
 // (Ctrl+C in the root session) issues a best-effort cancel with a
 // fresh signal, so the subagent turn actually stops instead of being
 // orphaned; a lost dispatch ack never cancels (see delegate-client.ts).
 // There is deliberately no
 // mode parameter: every delegation is a context-addressed instance
-// (fresh unless the caller threads a previous contextId). Spawning for
+// (fresh unless the caller threads a previous agentId). Spawning for
 // human visibility/interjection is the launcher's stacked pane, not a model
 // tool: an endpoint without the instance token is not callable, so a
 // standalone ensure tool would be a dead end for models.
@@ -22,6 +22,8 @@ import { Type } from "typebox";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { parseDefinition } from "./definition.ts";
 import { createCompletionWatcher } from "./completion-watcher.ts";
+import { createSessionAgentIds } from "./session-agent-ids.ts";
+import type { SessionAgentIds } from "./session-agent-ids.ts";
 import type { CompletionWatcherOptions } from "./completion-watcher.ts";
 import { ensureSubagent, resolveWorkspaceRoot } from "./launcher.ts";
 import { agentStateDir } from "./registry.ts";
@@ -50,15 +52,13 @@ export type { RegisteredInstance, DelegateOutcome };
 interface StopDetails {
 	status?: StopStatus;
 	name: string;
-	contextId: string;
-	taskId: string;
+	agentId: string;
 	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
 }
 
 const HTTP_STATUS_NOT_FOUND = 404;
 const TASK_PREVIEW_CHARS = 80;
 const QUESTION_PREVIEW_CHARS = 120;
-const TASK_ID_PREVIEW_CHARS = 13;
 
 // Renderers parse display fields from the JSON content text: execute()
 // returns JSON.stringify(details), while result.details widens to unknown
@@ -90,12 +90,10 @@ function errorText(details: JsonObject | undefined): string | undefined {
 }
 
 interface DelegateDetails {
-	status?: "completed" | "timeout" | "working";
+	status?: "completed" | "working";
 	reply?: string;
-	taskId?: string;
 	error?: { kind: DelegateErrorKind; message: string; retryable: boolean };
-	contextId: string;
-	endpoint?: string;
+	agentId?: string;
 }
 
 function listAgents(): string {
@@ -186,8 +184,7 @@ function createAgentWatcher(
 						display: true,
 						details: {
 							subagent: delivery.name,
-							taskId: delivery.taskId,
-							contextId: delivery.contextId,
+							...(delivery.agentId ? { agentId: delivery.agentId } : null),
 							status: delivery.status,
 						},
 					},
@@ -201,9 +198,9 @@ function createAgentWatcher(
 }
 
 interface TalkParams {
-	name: string;
+	name?: string;
 	task: string;
-	contextId?: string;
+	agentId?: string;
 	worktree?: string;
 	attachments?: Array<string>;
 	wait?: boolean;
@@ -231,30 +228,20 @@ function delegateErrorInfo(
 
 function detailsFromOutcome(
 	outcome: DelegateOutcome,
-	endpoint: string,
-): DelegateDetails & { endpoint: string } {
+	agentId?: string,
+): DelegateDetails {
 	switch (outcome.status) {
 		case "completed":
 			return {
 				status: "completed",
 				reply: outcome.reply,
-				contextId: outcome.contextId,
-				taskId: outcome.taskId,
-				endpoint,
+				...(agentId ? { agentId } : null),
 			};
 		case "timeout":
-			return {
-				status: "timeout",
-				contextId: outcome.contextId,
-				taskId: outcome.taskId,
-				endpoint,
-			};
 		case "working":
 			return {
 				status: "working",
-				contextId: outcome.contextId,
-				taskId: outcome.taskId,
-				endpoint,
+				...(agentId ? { agentId } : null),
 			};
 		default: {
 			const unreachable: never = outcome;
@@ -272,6 +259,7 @@ async function executeTalkToAgent(
 	deps: {
 		ensureLauncher: typeof ensureSubagent;
 		watcher: AgentWatcher;
+		agentIds?: SessionAgentIds;
 		onBackgroundDispatch?: () => void;
 	},
 ): Promise<{
@@ -282,20 +270,54 @@ async function executeTalkToAgent(
 		typeof ctx?.sessionManager?.getSessionId === "function"
 			? ctx.sessionManager.getSessionId()
 			: undefined;
+	const hit =
+		params.agentId && sessionId
+			? deps.agentIds?.lookup(sessionId, params.agentId)
+			: undefined;
+	const strictMiss = Boolean(
+		params.agentId && sessionId && deps.agentIds && !hit,
+	);
+	const effectiveName = params.name ?? hit?.name;
 	const contextId =
-		params.contextId ??
+		hit?.contextId ??
+		params.agentId ??
 		`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
-	let endpoint: string | undefined;
+	const freshAgentId =
+		params.agentId === undefined && effectiveName
+			? deps.agentIds?.register(sessionId, effectiveName, contextId)
+			: undefined;
+	const knownAgentId =
+		freshAgentId ??
+		(hit && params.agentId
+			? params.agentId
+			: deps.agentIds?.agentIdFor(sessionId, contextId));
 	try {
+		if (strictMiss) {
+			throw new DelegateError(
+				"agent_error",
+				`unknown agentId '${params.agentId}' in this session`,
+			);
+		}
+		if (!effectiveName) {
+			throw new DelegateError(
+				"agent_error",
+				"name is required for a fresh instance: pass name, or a known agentId from this session",
+			);
+		}
+		if (params.name && hit && params.name !== hit.name) {
+			throw new DelegateError(
+				"agent_error",
+				`agentId '${params.agentId}' belongs to agent '${hit.name}', not '${params.name}'`,
+			);
+		}
 		const refs = attachmentRefs(params.attachments ?? []);
 		const info = await ensure(
-			params.name,
+			effectiveName,
 			contextId,
 			signal,
 			deps.ensureLauncher,
 			params.worktree,
 		);
-		endpoint = info.endpoint;
 		const outcome = await delegateViaLocalWire(
 			info,
 			params.task,
@@ -306,7 +328,8 @@ async function executeTalkToAgent(
 				wait: params.wait,
 			},
 		);
-		const out = detailsFromOutcome(outcome, info.endpoint);
+		deps.agentIds?.recordJob(sessionId, outcome.contextId, outcome.jobId);
+		const out = detailsFromOutcome(outcome, freshAgentId);
 		// Tasks that outlive this call (non-blocking dispatch or a lost
 		// dispatch ack) get a watcher so their result is injected
 		// into this session when they finish. Registered before
@@ -314,12 +337,13 @@ async function executeTalkToAgent(
 		// job that completes before the first poll.
 		if (outcome.status === "working" || outcome.status === "timeout") {
 			deps.watcher.watch({
-				name: params.name,
+				name: effectiveName,
 				contextId: outcome.contextId,
-				taskId: outcome.taskId,
+				jobId: outcome.jobId,
 				endpoint: info.endpoint,
 				token: info.token,
 				sessionId,
+				agentId: knownAgentId,
 			});
 			deps.onBackgroundDispatch?.();
 		}
@@ -328,10 +352,9 @@ async function executeTalkToAgent(
 			details: out,
 		};
 	} catch (error) {
-		const out = {
+		const out: DelegateDetails = {
 			error: delegateErrorInfo(error, signal, true),
-			contextId,
-			endpoint,
+			...(freshAgentId ? { agentId: freshAgentId } : null),
 		};
 		return {
 			content: [{ type: "text", text: JSON.stringify(out) }],
@@ -341,42 +364,95 @@ async function executeTalkToAgent(
 }
 
 async function executeStopAgent(
-	params: { name: string; contextId: string; taskId: string },
+	params: {
+		agentId: string;
+		sessionId?: string;
+	},
 	deps: {
 		resolveInstance: (name: string, contextId: string) => RegisteredInstance;
 		watcher: AgentWatcher;
+		agentIds?: SessionAgentIds;
 		stopTimeoutMs?: number;
 	},
 ): Promise<{
 	content: Array<{ type: "text"; text: string }>;
 	details: StopDetails;
 }> {
+	const hit = params.sessionId
+		? deps.agentIds?.lookup(params.sessionId, params.agentId)
+		: undefined;
+	const strictMiss = Boolean(deps.agentIds && params.sessionId && !hit);
+	const contextId = hit?.contextId ?? params.agentId;
+	const name = hit?.name ?? params.agentId;
 	const base = {
-		name: params.name,
-		contextId: params.contextId,
-		taskId: params.taskId,
+		name,
+		agentId: params.agentId,
 	};
 	try {
-		const instance = deps.resolveInstance(params.name, params.contextId);
+		if (strictMiss) {
+			throw new DelegateError(
+				"agent_error",
+				`unknown agentId '${params.agentId}' in this session`,
+			);
+		}
+		const jobIds = new Set<string>();
+		for (const task of deps.watcher.activeJobs()) {
+			if (task.contextId === contextId) {
+				jobIds.add(task.jobId);
+			}
+		}
+		const latestJobId = deps.agentIds?.jobFor(params.sessionId, contextId);
+		if (latestJobId) {
+			jobIds.add(latestJobId);
+		}
+		if (jobIds.size === 0) {
+			throw new DelegateError(
+				"agent_error",
+				`no known task for agent '${params.agentId}' in this session`,
+			);
+		}
+		const instance = deps.resolveInstance(name, contextId);
 		// Suppress delivery before awaiting cancellation to narrow
 		// the completion-versus-stop race.
-		const suppressed = deps.watcher.stopWatching(params.taskId);
+		const suppressed: Array<ReturnType<AgentWatcher["stopWatching"]>> = [];
+		for (const jobId of jobIds) {
+			const entry = deps.watcher.stopWatching(jobId);
+			if (entry) {
+				suppressed.push(entry);
+			}
+		}
 		let status: StopStatus;
+		const completed = new Set<string>();
+		let currentJobId: string | undefined;
 		try {
-			status = await stopViaLocalWire(
-				instance,
-				params.taskId,
-				deps.stopTimeoutMs,
-			);
+			const results: Array<StopStatus> = [];
+			for (const jobId of jobIds) {
+				currentJobId = jobId;
+				results.push(
+					await stopViaLocalWire(instance, jobId, deps.stopTimeoutMs),
+				);
+				completed.add(jobId);
+			}
+			status = results.includes("cancel_requested")
+				? "cancel_requested"
+				: results.includes("cancelled")
+					? "cancelled"
+					: "already_finished";
 		} catch (error) {
-			// Restore the suppressed watcher unless a 404 means the
-			// job is already gone receiver-side (restoring would
+			// Restore suppressed watchers for jobs not confirmed cancelled;
+			// a 404 job is already gone receiver-side (restoring it would
 			// only fail it).
 			const jobGone =
 				error instanceof DelegateError &&
 				error.status === HTTP_STATUS_NOT_FOUND;
-			if (!jobGone) {
-				deps.watcher.resumeWatching(suppressed);
+			for (const entry of suppressed) {
+				if (
+					entry &&
+					!completed.has(entry.task.jobId) &&
+					!(jobGone && entry.task.jobId === currentJobId)
+				) {
+					deps.watcher.resumeWatching(entry);
+				}
 			}
 			throw error;
 		}
@@ -408,8 +484,6 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	}
 	const catalog = listAgents();
 
-	// Collapsed-by-default display; model-visible content unchanged
-	// (see completion-watcher.ts).
 	pi.registerMessageRenderer?.("subagent-result", (message, options, theme) => {
 		const { expanded, outputPad } = options;
 		if (typeof message.content !== "string") {
@@ -446,6 +520,9 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	});
 
 	const watcher = createAgentWatcher(pi, deps, deps.resolveInstance);
+	const agentIds = createSessionAgentIds(() =>
+		watcherStateDirFor(deps.stateDir),
+	);
 
 	// stop_agent is useless until a stoppable task exists, so it stays
 	// inactive until a background dispatch or a rehydrated watcher.
@@ -473,15 +550,19 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	pi.registerTool({
 		name: "talk_to_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent; returns its reply and a contextId. Omit contextId for a fresh, isolated instance (parallel-safe); pass a previous contextId to continue it. A subagent needing input asks in its reply text: answer by calling again with that contextId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack returns {status:"timeout",...} likewise.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it (name may be omitted then). A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack also returns {status:"working",...}; never re-dispatch then; the job may already be running.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
-			name: Type.String({
-				description: "Subagent name",
-			}),
-			task: Type.String({ description: "Task text" }),
-			contextId: Type.Optional(
+			name: Type.Optional(
 				Type.String({
-					description: "Previous contextId to continue that conversation",
+					description:
+						"Subagent name; required for a fresh instance, omit when continuing by agentId",
+				}),
+			),
+			task: Type.String({ description: "Task text" }),
+			agentId: Type.Optional(
+				Type.String({
+					description:
+						"agentId from the first result for an existing conversation (e.g. worker-1); omit for a fresh instance",
 				}),
 			),
 			worktree: Type.Optional(
@@ -505,13 +586,13 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		}),
 		renderCall(args, theme) {
 			let text = theme.fg("toolTitle", theme.bold("talk_to_agent "));
-			text += theme.fg("accent", args.name);
+			text += theme.fg("accent", args.name ?? args.agentId ?? "");
 			const taskPreview = previewOneLine(args.task ?? "", TASK_PREVIEW_CHARS);
 			if (taskPreview) {
 				text += theme.fg("dim", ` ${taskPreview}`);
 			}
-			if (args.contextId) {
-				text += theme.fg("dim", ` (${args.contextId})`);
+			if (args.agentId) {
+				text += theme.fg("dim", ` (${args.agentId})`);
 			}
 			return new Text(text, 0, 0);
 		},
@@ -526,7 +607,11 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			if (error) {
 				return new Text(theme.fg("error", error), 0, 0);
 			}
-			const name = context.args.name;
+			const name =
+				context.args.name ??
+				context.args.agentId ??
+				stringField(details, "agentId") ??
+				"agent";
 			const expandHint = expanded
 				? ""
 				: theme.fg(
@@ -534,13 +619,13 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 						` (${context.keyHint("app.tools.expand", "to expand")})`,
 					);
 			const status = stringField(details, "status");
-			const contextId = stringField(details, "contextId");
+			const agentId = stringField(details, "agentId");
 			if (status === "completed") {
 				const reply = stringField(details, "reply") ?? "";
 				let text = theme.fg("success", "\u2713 completed");
 				text += theme.fg(
 					"dim",
-					` \u00b7 ${name} \u00b7 ${formatCharCount(reply.length)} \u00b7 ${contextId}`,
+					` \u00b7 ${name}${agentId ? ` \u00b7 ${agentId}` : ""} \u00b7 ${formatCharCount(reply.length)}`,
 				);
 				text += expandHint;
 				if (expanded && reply.trim()) {
@@ -548,11 +633,11 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 				}
 				return new Text(text, 0, 0);
 			}
-			if (status === "timeout" || status === "working") {
+			if (status === "working") {
 				let text = theme.fg("warning", status);
 				text += theme.fg(
 					"dim",
-					` \u00b7 ${name} \u00b7 task ${stringField(details, "taskId")} \u00b7 ${contextId}`,
+					` \u00b7 ${name}${agentId ? ` \u00b7 ${agentId}` : ""}`,
 				);
 				return new Text(text, 0, 0);
 			}
@@ -566,6 +651,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			executeTalkToAgent(params, signal, ctx, {
 				ensureLauncher: ensureWithDeps,
 				watcher,
+				agentIds,
 				onBackgroundDispatch: () => setStopActive(),
 			}),
 	});
@@ -575,25 +661,15 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		label: "Stop Agent",
 		defaultActive: false,
 		description:
-			'Stop a running subagent task by name/contextId/taskId from its talk_to_agent result: cancels it, suppresses its completion delivery, and never spawns a pane. Returns {status:"cancelled"|"cancel_requested"|"already_finished",...}.',
+			'Stop a running subagent task by agentId: cancels it, suppresses its completion delivery, and never spawns a pane. Returns {status:"cancelled"|"cancel_requested"|"already_finished",...}.',
 		parameters: Type.Object({
-			name: Type.String({
-				description: "Subagent name",
-			}),
-			contextId: Type.String({
-				description: "contextId from the result",
-			}),
-			taskId: Type.String({
-				description: "taskId from the result",
+			agentId: Type.String({
+				description: "agentId from the first result",
 			}),
 		}),
 		renderCall(args, theme) {
 			let text = theme.fg("toolTitle", theme.bold("stop_agent "));
-			text += theme.fg("accent", args.name);
-			text += theme.fg(
-				"dim",
-				` ${args.taskId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
-			);
+			text += theme.fg("accent", args.agentId);
 			return new Text(text, 0, 0);
 		},
 		renderResult(result, _options, theme, context) {
@@ -614,17 +690,24 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			const glyph = status === "cancelled" ? "\u2713 " : "";
 			const text =
 				theme.fg(color, `${glyph}${status}`) +
-				theme.fg(
-					"dim",
-					` \u00b7 ${context.args.name} \u00b7 ${context.args.taskId.slice(0, TASK_ID_PREVIEW_CHARS)}...`,
-				);
+				theme.fg("dim", ` \u00b7 ${context.args.agentId}`);
 			return new Text(text, 0, 0);
 		},
-		execute: (_id, params) =>
-			executeStopAgent(params, {
-				resolveInstance: resolveWithDeps,
-				watcher,
-				stopTimeoutMs: deps.stopTimeoutMs,
-			}),
+		execute: (_id, params, _signal, _onUpdate, ctx) =>
+			executeStopAgent(
+				{
+					...params,
+					sessionId:
+						typeof ctx?.sessionManager?.getSessionId === "function"
+							? ctx.sessionManager.getSessionId()
+							: undefined,
+				},
+				{
+					resolveInstance: resolveWithDeps,
+					watcher,
+					agentIds,
+					stopTimeoutMs: deps.stopTimeoutMs,
+				},
+			),
 	});
 }

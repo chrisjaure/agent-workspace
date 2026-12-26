@@ -29,25 +29,29 @@ import type { JobSnapshot } from "./client.ts";
 import { sleep } from "./async.ts";
 import type { RegisteredInstance } from "./delegate-instances.ts";
 import { errMessage } from "./delegate-errors.ts";
+import { safePathSegment } from "./safe-path-segment.ts";
 
 /** A task to watch until it settles or delivery is suppressed. */
 export interface WatchTask {
 	name: string;
 	contextId: string;
-	taskId: string;
+	jobId: string;
 	endpoint: string;
 	token: string;
 	/** Root session that owns delivery; undefined disables persistence. */
 	sessionId?: string;
+	/** Session agentId for the context, echoed in delivery for easy continuation. */
+	agentId?: string;
 }
 
 /** One watcher delivery handed to the composition root's deliver closure. */
 export interface WatcherDelivery {
 	name: string;
 	contextId: string;
-	taskId: string;
+	jobId: string;
 	status: string;
 	content: string;
+	agentId?: string;
 }
 
 /**
@@ -61,8 +65,10 @@ export interface SuppressedWatcher {
 /** Completion-watcher service for one extension instance. */
 export interface CompletionWatcher {
 	watch(task: WatchTask): void;
+	/** Snapshot of currently watched tasks, in registration order. */
+	activeJobs(): Array<WatchTask>;
 	/** Suppress delivery and abort streaming without cancelling the task. */
-	stopWatching(taskId: string): SuppressedWatcher | undefined;
+	stopWatching(jobId: string): SuppressedWatcher | undefined;
 	/** Restore a suppressed task with a fresh controller after a failed stop. */
 	resumeWatching(entry: SuppressedWatcher | undefined): void;
 	/** Re-register this session's persisted watchers (session_start). */
@@ -93,10 +99,11 @@ export interface CompletionWatcherOptions {
 interface WatcherEntry {
 	name: string;
 	contextId: string;
-	taskId: string;
+	jobId: string;
 	endpoint: string;
 	token: string;
 	sessionId: string | undefined;
+	agentId?: string;
 	controller: AbortController;
 	delivered: boolean;
 }
@@ -112,11 +119,6 @@ const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
-
-/** Make an id safe to use as a single path segment. */
-function safePathSegment(value: string): string {
-	return value.replaceAll(/[^A-Za-z0-9_-]/g, "_");
-}
 
 /** Create the completion-watcher service for one extension instance. */
 export function createCompletionWatcher(
@@ -138,7 +140,7 @@ export function createCompletionWatcher(
 
 	function persistedWatcherFile(entry: {
 		sessionId: string | undefined;
-		taskId: string;
+		jobId: string;
 	}): string | undefined {
 		const base = options.getStateDir();
 		if (!base || !entry.sessionId) {
@@ -148,7 +150,7 @@ export function createCompletionWatcher(
 			base,
 			WATCHER_PERSIST_DIR,
 			safePathSegment(entry.sessionId),
-			`${safePathSegment(entry.taskId)}.json`,
+			`${safePathSegment(entry.jobId)}.json`,
 		);
 	}
 
@@ -165,8 +167,9 @@ export function createCompletionWatcher(
 				JSON.stringify({
 					name: entry.name,
 					contextId: entry.contextId,
-					taskId: entry.taskId,
+					jobId: entry.jobId,
 					sessionId: entry.sessionId,
+					agentId: entry.agentId,
 				}),
 			);
 		} catch {
@@ -195,8 +198,8 @@ export function createCompletionWatcher(
 			return;
 		}
 		entry.delivered = true;
-		if (watchers.get(entry.taskId) === entry) {
-			watchers.delete(entry.taskId);
+		if (watchers.get(entry.jobId) === entry) {
+			watchers.delete(entry.jobId);
 		}
 		removePersistedWatcher(entry);
 		let headline: string;
@@ -212,13 +215,17 @@ export function createCompletionWatcher(
 			headline = `Subagent ${entry.name} ended without completing`;
 			body = detail;
 		}
-		const content = `${headline} (task ${entry.taskId}, context ${entry.contextId}):\n\n${body}`;
+		const who = entry.agentId
+			? `agent ${entry.agentId}`
+			: `agent ${entry.name}`;
+		const content = `${headline} (${who}):\n\n${body}`;
 		options.deliver({
 			name: entry.name,
 			contextId: entry.contextId,
-			taskId: entry.taskId,
+			jobId: entry.jobId,
 			status: snapshot.state,
 			content,
+			agentId: entry.agentId,
 		});
 	}
 
@@ -228,16 +235,17 @@ export function createCompletionWatcher(
 			return;
 		}
 		entry.delivered = true;
-		if (watchers.get(entry.taskId) === entry) {
-			watchers.delete(entry.taskId);
+		if (watchers.get(entry.jobId) === entry) {
+			watchers.delete(entry.jobId);
 		}
 		removePersistedWatcher(entry);
 		options.deliver({
 			name: entry.name,
 			contextId: entry.contextId,
-			taskId: entry.taskId,
+			jobId: entry.jobId,
+			agentId: entry.agentId,
 			status: "watcher_failed",
-			content: `Lost track of subagent ${entry.name} (task ${entry.taskId}, context ${entry.contextId}): ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
+			content: `Lost track of subagent ${entry.name}${entry.agentId ? ` (${entry.agentId})` : ""}: ${errMessage(error)}. The subagent may still be running in its pane; check the pane transcript for its reply.`,
 		});
 	}
 
@@ -249,18 +257,18 @@ export function createCompletionWatcher(
 					const snapshot = await getJob(
 						entry.endpoint,
 						entry.token || undefined,
-						entry.taskId,
+						entry.jobId,
 						entry.controller.signal,
 					);
 					failures = 0;
 					if (
-						snapshot.jobId !== entry.taskId ||
+						snapshot.jobId !== entry.jobId ||
 						snapshot.contextId !== entry.contextId
 					) {
 						failWatcher(
 							entry,
 							new Error(
-								`snapshot identity mismatch: expected job ${entry.taskId} in context ${entry.contextId}, got job ${snapshot.jobId} in context ${snapshot.contextId}`,
+								`snapshot identity mismatch: expected job ${entry.jobId} in context ${entry.contextId}, got job ${snapshot.jobId} in context ${snapshot.contextId}`,
 							),
 						);
 						return;
@@ -286,27 +294,28 @@ export function createCompletionWatcher(
 				}
 			}
 		} finally {
-			if (watchers.get(entry.taskId) === entry) {
-				watchers.delete(entry.taskId);
+			if (watchers.get(entry.jobId) === entry) {
+				watchers.delete(entry.jobId);
 			}
 		}
 	}
 
 	function watch(task: WatchTask): void {
-		if (watchers.has(task.taskId)) {
+		if (watchers.has(task.jobId)) {
 			return;
 		}
 		const entry: WatcherEntry = {
 			name: task.name,
 			contextId: task.contextId,
-			taskId: task.taskId,
+			jobId: task.jobId,
 			endpoint: task.endpoint,
 			token: task.token,
 			sessionId: task.sessionId,
+			agentId: task.agentId,
 			controller: new AbortController(),
 			delivered: false,
 		};
-		watchers.set(task.taskId, entry);
+		watchers.set(task.jobId, entry);
 		persistWatcher(entry);
 		void runWatcher(entry);
 	}
@@ -381,11 +390,11 @@ export function createCompletionWatcher(
 			}
 			const name = parsed?.name;
 			const contextId = parsed?.contextId;
-			const taskId = parsed?.taskId;
+			const jobId = parsed?.jobId;
 			if (
 				typeof name !== "string" ||
 				typeof contextId !== "string" ||
-				typeof taskId !== "string" ||
+				typeof jobId !== "string" ||
 				parsed?.sessionId !== sessionId
 			) {
 				try {
@@ -395,15 +404,18 @@ export function createCompletionWatcher(
 				}
 				continue;
 			}
+			const agentId =
+				typeof parsed?.agentId === "string" ? parsed.agentId : undefined;
 			try {
 				const instance = options.resolveInstance(name, contextId);
 				watch({
 					name,
 					contextId,
-					taskId,
+					jobId,
 					endpoint: instance.endpoint,
 					token: instance.token,
 					sessionId,
+					agentId,
 				});
 				restored++;
 			} catch {
@@ -418,8 +430,9 @@ export function createCompletionWatcher(
 							JSON.stringify({
 								name,
 								contextId,
-								taskId,
+								jobId,
 								sessionId,
+								agentId,
 								attempts: attempts + 1,
 							}),
 						);
@@ -434,23 +447,35 @@ export function createCompletionWatcher(
 
 	return {
 		watch,
-		stopWatching(taskId: string): SuppressedWatcher | undefined {
-			const entry = watchers.get(taskId);
+		activeJobs(): Array<WatchTask> {
+			return [...watchers.values()].map((entry) => ({
+				name: entry.name,
+				contextId: entry.contextId,
+				jobId: entry.jobId,
+				endpoint: entry.endpoint,
+				token: entry.token,
+				sessionId: entry.sessionId,
+				agentId: entry.agentId,
+			}));
+		},
+		stopWatching(jobId: string): SuppressedWatcher | undefined {
+			const entry = watchers.get(jobId);
 			if (!entry) {
 				return undefined;
 			}
 			entry.delivered = true;
 			entry.controller.abort();
-			watchers.delete(taskId);
+			watchers.delete(jobId);
 			removePersistedWatcher(entry);
 			return {
 				task: {
 					name: entry.name,
 					contextId: entry.contextId,
-					taskId: entry.taskId,
+					jobId: entry.jobId,
 					endpoint: entry.endpoint,
 					token: entry.token,
 					sessionId: entry.sessionId,
+					agentId: entry.agentId,
 				},
 			};
 		},

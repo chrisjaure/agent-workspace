@@ -622,7 +622,7 @@ describe("agent-receiver: question-as-message (subagent asks caller)", () => {
 			},
 			maxTurns: 0,
 		});
-		const job = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		const job = engine.submit({ jobId: "t1", contextId: "c1", text: "do it" });
 		await waitFor(() => branch.length === 1);
 		branch.push(
 			{ type: "message", message: { role: "assistant", content: "job reply" } },
@@ -656,7 +656,7 @@ describe("agent-receiver: question-as-message (subagent asks caller)", () => {
 			maxTurns: 1,
 		});
 		const first = engine.submit({
-			taskId: "t1",
+			jobId: "t1",
 			contextId: "c1",
 			text: "do it",
 		});
@@ -688,13 +688,13 @@ describe("agent-receiver: question-as-message (subagent asks caller)", () => {
 			maxTurns: 0,
 		});
 		const first = engine.submit({
-			taskId: "t1",
+			jobId: "t1",
 			contextId: "c1",
 			text: "boom",
 		});
 		assert.deepEqual(await first.done, { kind: "cancelled" });
 		const second = engine.submit({
-			taskId: "t2",
+			jobId: "t2",
 			contextId: "c1",
 			text: "again",
 		});
@@ -726,7 +726,7 @@ describe("agent-receiver: question-as-message (subagent asks caller)", () => {
 			},
 			maxTurns: 1,
 		});
-		const job = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		const job = engine.submit({ jobId: "t1", contextId: "c1", text: "do it" });
 		await waitFor(() => branch.length === 1);
 		engine.handleTurnEnd(); // trips the budget: first abort reason is budget
 		assert.equal(aborts, 1);
@@ -755,7 +755,7 @@ describe("agent-receiver: question-as-message (subagent asks caller)", () => {
 			},
 			maxTurns: 0,
 		});
-		const job = engine.submit({ taskId: "t1", contextId: "c1", text: "do it" });
+		const job = engine.submit({ jobId: "t1", contextId: "c1", text: "do it" });
 		await waitFor(() => branch.length === 1);
 		assert.equal(engine.cancel("t1"), true);
 		engine.handleAgentSettled();
@@ -1300,7 +1300,7 @@ describe("agent-receiver: attachment materialization", () => {
 			submit: () => {
 				submits++;
 				return {
-					taskId: "j",
+					jobId: "j",
 					contextId: "c1",
 					done: Promise.resolve<JobOutcome>({
 						kind: "completed",
@@ -1352,7 +1352,7 @@ describe("job service: settled retention", () => {
 			submit: () => {
 				submits++;
 				return {
-					taskId: "j1",
+					jobId: "j1",
 					contextId: "c1",
 					done: new Promise<JobOutcome>((resolve) => {
 						resolveDone = resolve;

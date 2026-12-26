@@ -3,7 +3,7 @@ name: architect
 description: Direction reviewer that judges plans and changes against the repository's canonical documents.
 model: opencode-go/kimi-k3.2-flash
 thinking: high
-tools: [read, grep, find, ls]
+tools: [read, grep, find, ls, codemode]
 mcp: []
 # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
 max_turns: 40

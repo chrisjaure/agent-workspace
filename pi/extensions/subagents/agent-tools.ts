@@ -482,6 +482,9 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	if (process.env.AGENT_DEPTH === "1") {
 		return;
 	}
+	// Catalog inlined in the tool description, built at extension load.
+	// Accepted only at current roster size; see the trigger in
+	// architecture.md Known limitations (Agent delegation).
 	const catalog = listAgents();
 
 	pi.registerMessageRenderer?.("subagent-result", (message, options, theme) => {

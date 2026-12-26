@@ -16,7 +16,7 @@
 //   harness_override: [--flag, value]
 //   subagent:                (delegation guardrails, see mode scoping)
 //     max_turns: 40          (positive integer, at most 999999)
-//     tools: [read, grep]    (YAML sequence of strings)
+//     tools: [read, grep]    (present-but-empty [] means no tools)
 //     mcp: [server-a]        (present-but-empty disables all servers)
 //   ---
 //   system prompt body...

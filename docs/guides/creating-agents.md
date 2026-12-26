@@ -3,7 +3,7 @@
 > [!NOTE]
 > Experimental. This guide may change!
 
-An [agent definition](../glossary.md) in `agents/<name>/AGENT.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached through `talk_to_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. A human can also launch the same definition directly with `bench agent <name>`: it compiles to an attended peer root session in the current terminal, where the definition's model, instructions, and private skills apply but `tools`/`mcp` restrictions and the `max_turns` cap do not (attended sessions are not scoped or turn-capped the way delegations are). There is still no persistent persona pane: a fresh context is a fresh conversation, and passing a returned `agentId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
+An [agent definition](../glossary.md) in `agents/<name>/AGENT.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached through `talk_to_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. A human can also launch the same definition directly with `bench agent <name>`: it compiles to an attended peer root session in the current terminal, where the definition's model, instructions, and private skills apply but `subagent.tools`/`subagent.mcp` restrictions and the `subagent.max_turns` cap do not (attended sessions are not scoped or turn-capped the way delegations are). There is still no persistent persona pane: a fresh context is a fresh conversation, and passing a returned `agentId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
 
 ## The trigger
 
@@ -33,20 +33,21 @@ The existing definitions under [`agents/`](../../agents/) show the portable shap
 
 ## Create the definition
 
-Create `agents/<name>/AGENT.md`. The `name` must match the folder name, and `model` is required; everything else has a default (omitting `tools` gives the subagent Pi's default tools). There is no `mode` field: subagent lifecycle is always per-context, and `bench agent`'s root launch is a compile-time choice by that command, not a frontmatter field.
+Create `agents/<name>/AGENT.md`. The `name` must match the folder name, and `model` is required; everything else has a default (omitting `subagent.tools` gives the subagent Pi's default tools). There is no `mode` field: subagent lifecycle is always per-context, and `bench agent`'s root launch is a compile-time choice by that command, not a frontmatter field. The `subagent:` block is likewise a namespace for delegation-only guardrails, not a mode selector.
 
 ```markdown
 ---
 name: my-agent
 description: One line root agents see.
 model: provider/model-id
-tools: [read, grep, find, ls]
+subagent:
+  tools: [read, grep, find, ls]
 ---
 
 Instructions appended to the subagent's system prompt.
 ```
 
-The frontmatter is YAML, so block lists and multiline scalars work as written. Optional fields: `thinking` (Pi thinking level), `skills` and `mcp` (declare the field, even as `[]`, to scope what loads; for `skills`, undeclared means discovered skills load), `harness_override` (extra Pi CLI flags), and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly. `codemode` is excluded unless listed in `tools`; listing it lets the subagent's scripts reach servers granted via `mcp:` whose tools use codemode exposure, while the delegation and tool-discovery exclusions stay unconditional.
+The frontmatter is YAML, so block lists and multiline scalars work as written. Top-level fields apply to both launch forms (delegation and `bench agent` root launch): `thinking` (Pi thinking level), `skills` (undeclared means discovered skills load), and `harness_override` (extra Pi CLI flags). The `subagent:` block holds delegation-only guardrails, applied only when another agent delegates via `talk_to_agent`: `tools`, `mcp`, and `max_turns` (a per-job turn budget; prefer thinking levels for effort control, since a hard turn cap the subagent cannot see wastes completed work). For the list fields (`skills`, `subagent.tools`, `subagent.mcp`) the rule is uniform: absent means default, `[]` means none, and a list means only those. See [`pi-permissions.md`](./pi-permissions.md) before granting `bash`: a declared tool is pre-approved in that subagent's pane, and `bash` makes the depth-1 no-delegation boundary porous, because shell access can call the delegation endpoint directly. `codemode` is excluded unless listed in `subagent.tools`; listing it lets the subagent's scripts reach servers granted via `subagent.mcp:` whose tools use codemode exposure, while the delegation and tool-discovery exclusions stay unconditional.
 
 Agent-scoped skills live in the same folder: put standard skill definitions at `agents/<name>/skills/<skill>/SKILL.md`. Direct-child folders there always load for this agent, in addition to whatever the `skills` field scopes globally; even `skills: []` only turns off discovered skills, not the private folder. Pi validates each entry and decides name collisions itself. The [`architect`](../../agents/architect/AGENT.md) folder carries this pattern's first real example, its read-only `refactoring` survey skill.
 

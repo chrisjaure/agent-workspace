@@ -45,7 +45,11 @@ import {
 	healthMatchesSnapshot,
 	probeHealth,
 } from "./wire.ts";
-import { compileDefinition, LauncherError } from "./definition.ts";
+import {
+	AGENT_NAME_RE,
+	compileDefinition,
+	LauncherError,
+} from "./definition.ts";
 import {
 	agentStateDir,
 	readRegistry,
@@ -116,7 +120,6 @@ const SCRUB_VARS = [
 	"WORKSPACE_AGENT_ARGS",
 ];
 
-const NAME_RE = /^[a-z0-9_-]+$/;
 const CONTEXT_RE = /^[A-Za-z0-9_-]+$/;
 const LOCK_POLL_INTERVAL_MS = 200;
 const READY_POLL_INTERVAL_MS = 500;
@@ -838,6 +841,7 @@ export function loadLaunchTarget(
 	const definitionText = readFileSync(definitionPath, "utf8");
 	const sessionId = `agent-${name}-${contextId}`;
 	const compiled = compileDefinition({
+		mode: "subagent",
 		agentName: name,
 		text: definitionText,
 		workspaceRoot,
@@ -890,7 +894,7 @@ export async function ensureSubagent(
 			"launch: subagents cannot launch agents (depth cap 1)",
 		);
 	}
-	if (!NAME_RE.test(name)) {
+	if (!AGENT_NAME_RE.test(name)) {
 		throw permanentError(`launch: invalid agent name: ${name}`);
 	}
 	if (contextId && contextId.length > MAX_CONTEXT_ID_LENGTH) {

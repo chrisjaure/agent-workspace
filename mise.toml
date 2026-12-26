@@ -102,6 +102,8 @@ sources = [
 run = "sh tests/extension-check.sh"
 sources = [
 	"**/*.ts",
+	"bin/bench-commands/agent",
+	"bin/bench-commands/agents",
 	".github/workflows/check.yml",
 	".github/workflows/update-versions.yml",
 	".oxfmtrc.json",

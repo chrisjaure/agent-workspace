@@ -55,9 +55,10 @@ else
 	shellcheck_cmd='shellcheck'
 fi
 
-# bin/bench-commands/agents is a node entry (extensionless JS importing a
-# TS lib); it is covered by tests/agent-launcher.test.ts via
-# tests/extension-check.sh instead of shellcheck.
+# bin/bench-commands/agent(s) are extensionless Node entries importing TS
+# libs, so shellcheck cannot parse them; tests/bench-agent.test.ts and
+# tests/agent-launcher.test.ts cover them via tests/extension-check.sh
+# (selected by scripts/affected.ts).
 shellcheck_files=".githooks/pre-commit .githooks/prepare-commit-msg agent-workspace scripts/pi-session-provenance scripts/*.sh bin/bench bin/bench-commands/diff bin/bench-commands/doctor bin/bench-commands/edit bin/workspace-agent bin/workspace-open bin/lib/*.sh tests/*.sh zellij/scripts/*.sh"
 
 # Word splitting of $shellcheck_cmd and $shellcheck_files is intentional

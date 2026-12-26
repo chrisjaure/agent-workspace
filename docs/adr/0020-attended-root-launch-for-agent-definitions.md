@@ -1,6 +1,6 @@
 # 0020. Attended root launch for agent definitions
 
-Status: accepted Date: 2026-12-26
+Status: accepted Date: 2026-12-26 (PR #49)
 
 Provenance: 01a2b300-4181-73de-8a61-f55821dcaa46
 

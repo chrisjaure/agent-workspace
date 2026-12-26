@@ -524,6 +524,47 @@ describe("compileDefinition validation", () => {
 		);
 	});
 
+	test("present-but-empty tools means no tools; absent tools keeps defaults", () => {
+		const emptyTools = compile(ValidDefWith("subagent:\n  tools: []"));
+		assert.ok(emptyTools.argv.includes("--no-tools"));
+		assert.ok(!emptyTools.argv.includes("--tools"));
+		assert.equal(emptyTools.toolsCsv, "");
+
+		const emptyBoth = compile(
+			ValidDefWith("subagent:\n  tools: []\n  mcp: []"),
+		);
+		assert.ok(emptyBoth.argv.includes("--no-tools"));
+		assert.ok(emptyBoth.argv.includes("--no-mcp"));
+
+		const rootEmpty = compileRoot(ValidDefWith("subagent:\n  tools: []"));
+		assert.ok(
+			!rootEmpty.argv.includes("--no-tools"),
+			"root launch ignores the empty tools list like every guardrail",
+		);
+	});
+
+	test("empty tools with named mcp servers is permanent in both modes; absent tools with mcp stays valid", () => {
+		const combo = ValidDefWith("subagent:\n  tools: []\n  mcp: [alpha-srv]");
+		throwsPermanent(() => compile(combo), /subagent\.tools is empty/);
+		throwsPermanent(() => compileRoot(combo), /subagent\.tools is empty/);
+
+		const ws = makeWorkspace(ValidDefWith("subagent:\n  mcp: [alpha-srv]"), {
+			mcpServers: { "alpha-srv": {}, beta: {} },
+		});
+		const compiled = compileDefinition({
+			mode: "subagent",
+			agentName: "tester",
+			text: readFileSync(
+				path.join(ws.root, "agents", "tester", "AGENT.md"),
+				"utf8",
+			),
+			workspaceRoot: ws.root,
+			sessionId: "s",
+		});
+		assert.ok(!compiled.argv.includes("--no-tools"));
+		assert.equal(compiled.toolsCsv, "");
+	});
+
 	test("codemode excluded unless listed in tools", () => {
 		const excluded = (compiled: ReturnType<typeof compile>) =>
 			compiled.argv[compiled.argv.indexOf("--exclude-tools") + 1].split(",");

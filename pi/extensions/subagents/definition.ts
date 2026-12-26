@@ -432,6 +432,17 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		);
 	}
 
+	if (
+		def.toolsPresent &&
+		def.tools.length === 0 &&
+		def.mcpPresent &&
+		def.mcp.length > 0
+	) {
+		throw permanentError(
+			`launch: definition ${agentName} declares subagent.mcp servers but subagent.tools is empty (no tools can load them; omit tools or mcp)`,
+		);
+	}
+
 	// Skills scoping: when the definition declares skills (even empty),
 	// discovery is disabled and only the named skills load. Bare names
 	// resolve under pi/skills/; values containing / resolve from the
@@ -464,7 +475,8 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	// mcp__<server>__* patterns. With a tools allowlist, appending a
 	// selected pattern filters MCP tools to it; without one,
 	// unselected servers are excluded by pattern instead. An empty
-	// list disables MCP entirely.
+	// list disables MCP entirely. Present-but-empty tools emits
+	// --no-tools, which disables MCP tools directly as well.
 	let mcpDisabled = false;
 	const mcpToolPatterns: Array<string> = [];
 	const mcpExcludePatterns: Array<string> = [];
@@ -542,6 +554,9 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	}
 	if (mcpDisabled) {
 		argv.push("--no-mcp");
+	}
+	if (mode === "subagent" && def.toolsPresent && def.tools.length === 0) {
+		argv.push("--no-tools");
 	}
 	if (toolsCsv !== "") {
 		argv.push("--tools", toolsCsv);

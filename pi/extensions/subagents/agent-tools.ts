@@ -484,8 +484,6 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	}
 	const catalog = listAgents();
 
-	// Collapsed-by-default display; model-visible content unchanged
-	// (see completion-watcher.ts).
 	pi.registerMessageRenderer?.("subagent-result", (message, options, theme) => {
 		const { expanded, outputPad } = options;
 		if (typeof message.content !== "string") {
@@ -552,7 +550,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	pi.registerTool({
 		name: "talk_to_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it (name may be omitted then). A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack also returns {status:"working",...}; never re-dispatch then, the job is already running.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it (name may be omitted then). A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack also returns {status:"working",...}; never re-dispatch then; the job may already be running.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
 			name: Type.Optional(
 				Type.String({

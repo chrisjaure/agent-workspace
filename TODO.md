@@ -11,23 +11,25 @@ Instructions:
 
 After using it for a couple days, I found the current pi permission plugin to be more annoying than safe, with too many prompts and speed bumps. Probably a container would be the safest method as explained in [Run Pi in an isolated environment](https://docs.pi.dev/latest/containerization). That will increase complexity though. Maybe the current plugin is a good enough default, and users can add more advanced permissions if they want?
 
+Update 2026-12-26: I discovered auto-approve mode which eases the friction and is a good alternative in a low-stakes environment (like the one I use it in now). I added some mechanisms to make it easier to enable so this is lower priority now.
+
 ## 7ab78e6b-b352-48c5-a6c2-a3c93d72513e: Teach in layers -- 2026-11-29
 
 I want to expose the user to each layer successively so they can see why each layer is necessary for themselves and only proceed when they're ready. This will help them gain intellectual control over the system. I know this is vague. Needs more thought.
 
 ## 996319e6-2685-4284-a05d-6f4485a26d16: Agent effort control -- 2026-12-20
 
-The intent is to control how much effort (tokens, cost, wall-clock) a delegated agent spends on a task. Evidence motivating it: the first real reviewer delegation ran 17 assistant turns and 57 tool calls (615,889 tokens, $0.51) where the advisor spends one turn. `max_turns` (agent primitive slice 6) is a poor proxy: it counts assistant rounds only (tool calls within a turn are not counted), so turns of wildly different token cost count equally, and the agent is never told its budget.
+Effort is currently controlled by a hard `max_turns` cap. Definitions mark the caps temporary and point here.
 
-The core problem is not where in a turn an abort lands, or which unit the budget counts: it is aborting after the agent has done substantial work but before it has returned a reply, so the spend is stranded in the subagent's context and never reaches the caller. Any budget (tokens, wall-clock, or turns) therefore needs a soft threshold well before the hard stop that prompts the agent to stop gathering work and return what it already has as a partial reply; the hard abort is only a backstop if the agent ignores the wrap-up prompt.
+Whether stronger machinery (token budgets, engine-injected soft thresholds, visible budgets) is needed is unproven: the original motivation was a single pre-cap reviewer run (2026-12-20, 17 turns, $0.51 at earlier pricing). `max_turns` counts `turn_end` rounds only, so per-turn token cost varies widely (roughly 5k-135k across recent subagent sessions); that variance is acceptable while the dollar bound stays small. There is deliberately no job deadline to reuse for wall-clock budgets (`delegate-client` polls with an infinite deadline; see architecture).
 
-Open directions: measure spend in tokens (per-turn usage is visible to the receiver) or wall-clock (the job deadline already exists) rather than rounds; make any budget visible to the agent so it can pace itself; and give the agent a wrap-up opportunity at the soft threshold instead of discarding its work at a hard abort. Stopgap in place: all shipped definitions set a temporary turn cap so effort is bounded by default (`reviewer` and `architect` at `max_turns: 40`; `advisor` at `max_turns: 4` with read-only tools and a visible read budget), marked temporary in each definition. It inherits the stranded-work problem above; removing it waits on the soft-threshold wrap-up mechanism landing. `thinking` remains the only other effort knob.
+Revisit only on a trigger: a single delegated run whose cost is materially painful. Record the threshold when it happens. Until then, do not build budget machinery on assumptions.
 
 ## 66a9f309-6826-49e2-b68e-9f3079e243bc: Explore gh aw for a workflows primitive -- 2026-12-20
 
 Experimental. Explore `gh aw` to add another primitive later: workflows. First workflow would be dependency bumps, with the Pi agent engine driving it. More details need exploration, including whether gh aw can drive Pi as its engine. Ref: https://github.github.com/gh-aw/
 
-Research done 2026-12-20: [outcomes](docs/research/gh-aw-research.md), [process and pitfalls](docs/research/gh-aw-research-process.md). Pi is a built-in gh aw engine, but the workspace's `opencode-go/...` models have no sandboxed credential route (compile-verified rejection); a credential route (Copilot, direct API key, or the documented OpenRouter recipe) is the open decision. The process artifact specified a researcher subagent (tools, method, effort needs); it has since shipped (`agents/researcher/AGENT.md`) under the temporary turn cap, still blocked on soft-threshold wrap-up (TODO `996319e6`).
+Research done 2026-12-20: [outcomes](docs/research/gh-aw-research.md), [process and pitfalls](docs/research/gh-aw-research-process.md). Pi is a built-in gh aw engine, but the workspace's `opencode-go/...` models have no sandboxed credential route (compile-verified rejection); a credential route (Copilot, direct API key, or the documented OpenRouter recipe) is the open decision. The process artifact specified a researcher subagent (tools, method, effort needs); it has since shipped (`agents/researcher/AGENT.md`) under the temporary turn cap (TODO `996319e6`).
 
 ## 934e47ad-6666-46e9-8141-e79fc2aa16df: Adaptive PR review triage as a real subsystem -- 2026-12-25
 

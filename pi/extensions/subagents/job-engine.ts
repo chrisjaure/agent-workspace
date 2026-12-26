@@ -175,7 +175,7 @@ export class HostSessionJobEngine {
 	}
 
 	/**
-	 * Cancel a queued or running job by task id. Queued jobs are decided
+	 * Cancel a queued or running job by jobId. Queued jobs are decided
 	 * immediately and never dispatched; running jobs abort and resolve once
 	 * the aborted turn's real settle arrives. False if unknown or settled.
 	 */

@@ -1532,7 +1532,6 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				stubJobs.cancelSeen.includes(task.id),
 				"cancelTask reached the stub executor",
 			);
-			// A second task proves the delivered message carries the agentId.
 			const second = await session.tools[0].execute(
 				"t-alias-stop-3",
 				{
@@ -1640,8 +1639,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			);
 			expectErrorKind(missing, "agent_error", false);
 			assert.equal(ensureCalls.length, 0, "stop never ensures/spawns a pane");
-			// Dispatch a real task so the registry knows it, then stop from a
-			// second instance whose registry resolution is unreachable.
+			// Dispatch registers a jobId so stop reaches the second instance's closed-port endpoint and fails with transport_error.
 			const dispatched = await first.tools[0].execute(
 				"t-stop-errors-dispatch",
 				{ name: "tester", task: "stop errors ping", wait: false },
@@ -1750,6 +1748,12 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 				() =>
 					session.sent.some((m) => /fake reply/.test(m.message.content ?? "")),
 				10_000,
+			);
+			assert.ok(
+				session.sent.some((m) =>
+					(m.message.content ?? "").includes("(agent tester-1)"),
+				),
+				"restored watcher delivery still carries agentId",
 			);
 		} finally {
 			resetEnsure();

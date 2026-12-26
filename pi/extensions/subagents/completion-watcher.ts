@@ -392,7 +392,6 @@ export function createCompletionWatcher(
 			}
 			const name = parsed?.name;
 			const contextId = parsed?.contextId;
-			// Legacy persisted entries (pre-jobId rename) read taskId.
 			const jobId = parsed?.jobId ?? parsed?.taskId;
 			if (
 				typeof name !== "string" ||
@@ -465,6 +464,7 @@ export function createCompletionWatcher(
 					endpoint: entry.endpoint,
 					token: entry.token,
 					sessionId: entry.sessionId,
+					agentId: entry.agentId,
 				},
 			};
 		},

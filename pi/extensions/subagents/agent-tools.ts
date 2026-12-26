@@ -169,7 +169,7 @@ function watcherStateDirFor(stateDirOverride?: string): string | undefined {
 interface SessionAgentIds {
 	/** Map an agentId to its canonical contextId; other values pass through. */
 	resolve(sessionId: string | undefined, value: string): string;
-	/** Assign (or return the existing) agentId for a fresh context. */
+	/** Return the context's existing agentId or assign the next one; undefined without a sessionId. */
 	register(
 		sessionId: string | undefined,
 		name: string,
@@ -179,7 +179,7 @@ interface SessionAgentIds {
 		sessionId: string | undefined,
 		contextId: string,
 	): string | undefined;
-	/** Remember the latest dispatched task for a context (stop resolution). */
+	/** Keep only the latest dispatched jobId per context for stop_agent resolution. */
 	recordJob(
 		sessionId: string | undefined,
 		contextId: string,
@@ -418,8 +418,6 @@ function detailsFromOutcome(
 				reply: outcome.reply,
 				...(agentId ? { agentId } : null),
 			};
-		// A lost dispatch ack is caller-visibly just another background
-		// job: same status, same later delivery (and never re-dispatch).
 		case "timeout":
 		case "working":
 			return {
@@ -456,8 +454,6 @@ async function executeTalkToAgent(
 	const resolvedContextId = params.agentId
 		? (deps.agentIds?.resolve(sessionId, params.agentId) ?? params.agentId)
 		: undefined;
-	// A registered agentId resolves to a different (canonical) context and
-	// encodes its agent name; name may then be omitted and must not disagree.
 	const nameFromAgentId =
 		params.agentId && resolvedContextId !== params.agentId
 			? agentNameFromAgentId(params.agentId)

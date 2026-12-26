@@ -1368,7 +1368,6 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			const second = await session.tools[0].execute(
 				"t-alias-2",
 				{
-					name: "tester",
 					task: "alias followup ping",
 					agentId: "tester-1",
 				},
@@ -1399,6 +1398,30 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			assert.notEqual(
 				stubJobs.started.find((s) => s.text === "alias fresh ping")?.contextId,
 				raw,
+			);
+			const mismatched = await session.tools[0].execute(
+				"t-alias-mismatch",
+				{ name: "other", task: "alias mismatch ping", agentId: "tester-1" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(
+				mismatched.details.error?.kind,
+				"agent_error",
+				"name disagreeing with agentId is rejected",
+			);
+			const nameless = await session.tools[0].execute(
+				"t-alias-nameless",
+				{ task: "alias nameless ping" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(
+				nameless.details.error?.kind,
+				"agent_error",
+				"a fresh instance without name is rejected",
 			);
 		} finally {
 			rmSync(stateDir, { recursive: true, force: true });
@@ -1498,7 +1521,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			assert.ok(task, "task reached the stub executor");
 			const stopped = await session.tools[1].execute(
 				"t-alias-stop-2",
-				{ name: "tester", agentId: "tester-1" },
+				{ agentId: "tester-1" },
 				undefined,
 				undefined,
 				ctx,
@@ -1570,7 +1593,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			assert.ok(task, "task reached the stub executor");
 			const stopped = await session.tools[1].execute(
 				"t-stop",
-				{ name: "tester", agentId: "tester-1" },
+				{ agentId: "tester-1" },
 				undefined,
 				undefined,
 				ctx,
@@ -1610,7 +1633,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 		try {
 			const missing = await first.tools[1].execute(
 				"t-stop-missing",
-				{ name: "tester", agentId: "tester-99" },
+				{ agentId: "tester-99" },
 				undefined,
 				undefined,
 				ctx,
@@ -1640,7 +1663,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			});
 			const unreachable = await second.tools[1].execute(
 				"t-stop-unreachable",
-				{ name: "tester", agentId: "tester-1" },
+				{ agentId: "tester-1" },
 				undefined,
 				undefined,
 				ctx,
@@ -1715,7 +1738,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			assert.equal(res.details.agentId, "tester-1");
 			const stopped = await session.tools[1].execute(
 				"t-stop-rollback",
-				{ name: "tester", agentId: "tester-1" },
+				{ agentId: "tester-1" },
 				undefined,
 				undefined,
 				ctx,
@@ -2108,7 +2131,7 @@ describe("delegateViaLocalWire client (SDK stub server)", () => {
 			const startedAt = Date.now();
 			const res = await session.tools[1].execute(
 				"t-stop-hangcard",
-				{ name: "tester", agentId: "tester-1" },
+				{ agentId: "tester-1" },
 				undefined,
 				undefined,
 				ctx,
@@ -2264,7 +2287,7 @@ describe("talk_to_agent/stop_agent TUI rendering", () => {
 				}),
 				{ expanded: false, isPartial: false },
 				theme,
-				ctx({ name: "architect", agentId: "architect-1" }),
+				ctx({ agentId: "architect-1" }),
 			),
 		);
 		assert.match(stopText, /cancelled/);

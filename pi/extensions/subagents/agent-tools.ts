@@ -372,8 +372,14 @@ function createAgentWatcher(
 	});
 }
 
+/** Agent name encoded in a registry agentId (`worker-1` -> `worker`). */
+function agentNameFromAgentId(agentId: string): string | undefined {
+	const match = /^(.*)-\d+$/.exec(agentId);
+	return match?.[1] ? match[1] : undefined;
+}
+
 interface TalkParams {
-	name: string;
+	name?: string;
 	task: string;
 	agentId?: string;
 	worktree?: string;
@@ -452,19 +458,38 @@ async function executeTalkToAgent(
 	const resolvedContextId = params.agentId
 		? (deps.agentIds?.resolve(sessionId, params.agentId) ?? params.agentId)
 		: undefined;
+	// A registered agentId resolves to a different (canonical) context and
+	// encodes its agent name; name may then be omitted and must not disagree.
+	const nameFromAgentId =
+		params.agentId && resolvedContextId !== params.agentId
+			? agentNameFromAgentId(params.agentId)
+			: undefined;
+	const effectiveName = params.name ?? nameFromAgentId;
 	const contextId =
 		resolvedContextId ??
 		`ctx-${Date.now()}-${Math.floor(Math.random() * CONTEXT_ID_RANDOM_RANGE)}`;
 	const freshAgentId =
-		params.agentId === undefined
-			? deps.agentIds?.register(sessionId, params.name, contextId)
+		params.agentId === undefined && effectiveName
+			? deps.agentIds?.register(sessionId, effectiveName, contextId)
 			: undefined;
 	const knownAgentId =
 		freshAgentId ?? deps.agentIds?.agentIdFor(sessionId, contextId);
 	try {
+		if (!effectiveName) {
+			throw new DelegateError(
+				"agent_error",
+				"name is required for a fresh instance: pass name, or a known agentId from this session",
+			);
+		}
+		if (params.name && nameFromAgentId && params.name !== nameFromAgentId) {
+			throw new DelegateError(
+				"agent_error",
+				`agentId '${params.agentId}' belongs to agent '${nameFromAgentId}', not '${params.name}'`,
+			);
+		}
 		const refs = attachmentRefs(params.attachments ?? []);
 		const info = await ensure(
-			params.name,
+			effectiveName,
 			contextId,
 			signal,
 			deps.ensureLauncher,
@@ -489,7 +514,7 @@ async function executeTalkToAgent(
 		// job that completes before the first poll.
 		if (outcome.status === "working" || outcome.status === "timeout") {
 			deps.watcher.watch({
-				name: params.name,
+				name: effectiveName,
 				contextId: outcome.contextId,
 				jobId: outcome.jobId,
 				endpoint: info.endpoint,
@@ -517,7 +542,6 @@ async function executeTalkToAgent(
 
 async function executeStopAgent(
 	params: {
-		name: string;
 		agentId: string;
 		sessionId?: string;
 	},
@@ -533,8 +557,12 @@ async function executeStopAgent(
 }> {
 	const contextId =
 		deps.agentIds?.resolve(params.sessionId, params.agentId) ?? params.agentId;
+	const name =
+		agentNameFromAgentId(
+			deps.agentIds?.agentIdFor(params.sessionId, contextId) ?? params.agentId,
+		) ?? params.agentId;
 	const base = {
-		name: params.name,
+		name,
 		agentId: params.agentId,
 	};
 	try {
@@ -545,7 +573,7 @@ async function executeStopAgent(
 				`no known task for agent '${params.agentId}' in this session`,
 			);
 		}
-		const instance = deps.resolveInstance(params.name, contextId);
+		const instance = deps.resolveInstance(name, contextId);
 		// Suppress delivery before awaiting cancellation to narrow
 		// the completion-versus-stop race.
 		const suppressed = deps.watcher.stopWatching(jobId);
@@ -660,11 +688,14 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 	pi.registerTool({
 		name: "talk_to_agent",
 		label: "Delegate Agent",
-		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it. A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack returns {status:"timeout",...} likewise.\nAvailable subagents:\n${catalog}`,
+		description: `Delegate a task to a named subagent; returns its reply and, on first call only, an agentId for the conversation. Omit agentId for a fresh, isolated instance (parallel-safe); pass a previous agentId to continue it (name may be omitted then). A subagent needing input asks in its reply text: answer by calling again with that agentId. With wait:false the reply is delivered later as a message instead of the tool result; a lost dispatch ack returns {status:"timeout",...} likewise.\nAvailable subagents:\n${catalog}`,
 		parameters: Type.Object({
-			name: Type.String({
-				description: "Subagent name",
-			}),
+			name: Type.Optional(
+				Type.String({
+					description:
+						"Subagent name; required for a fresh instance, omit when continuing by agentId",
+				}),
+			),
 			task: Type.String({ description: "Task text" }),
 			agentId: Type.Optional(
 				Type.String({
@@ -693,7 +724,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		}),
 		renderCall(args, theme) {
 			let text = theme.fg("toolTitle", theme.bold("talk_to_agent "));
-			text += theme.fg("accent", args.name);
+			text += theme.fg("accent", args.name ?? args.agentId ?? "");
 			const taskPreview = previewOneLine(args.task ?? "", TASK_PREVIEW_CHARS);
 			if (taskPreview) {
 				text += theme.fg("dim", ` ${taskPreview}`);
@@ -714,7 +745,11 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			if (error) {
 				return new Text(theme.fg("error", error), 0, 0);
 			}
-			const name = context.args.name;
+			const name =
+				context.args.name ??
+				context.args.agentId ??
+				stringField(details, "agentId") ??
+				"agent";
 			const expandHint = expanded
 				? ""
 				: theme.fg(
@@ -764,19 +799,15 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 		label: "Stop Agent",
 		defaultActive: false,
 		description:
-			'Stop a running subagent task by name/agentId: cancels it, suppresses its completion delivery, and never spawns a pane. Returns {status:"cancelled"|"cancel_requested"|"already_finished",...}.',
+			'Stop a running subagent task by agentId: cancels it, suppresses its completion delivery, and never spawns a pane. Returns {status:"cancelled"|"cancel_requested"|"already_finished",...}.',
 		parameters: Type.Object({
-			name: Type.String({
-				description: "Subagent name",
-			}),
 			agentId: Type.String({
 				description: "agentId from the first result",
 			}),
 		}),
 		renderCall(args, theme) {
 			let text = theme.fg("toolTitle", theme.bold("stop_agent "));
-			text += theme.fg("accent", args.name);
-			text += theme.fg("dim", ` ${args.agentId}`);
+			text += theme.fg("accent", args.agentId);
 			return new Text(text, 0, 0);
 		},
 		renderResult(result, _options, theme, context) {
@@ -797,10 +828,7 @@ export default function (pi: ExtensionAPI, deps: DelegateDeps = {}): void {
 			const glyph = status === "cancelled" ? "\u2713 " : "";
 			const text =
 				theme.fg(color, `${glyph}${status}`) +
-				theme.fg(
-					"dim",
-					` \u00b7 ${context.args.name} \u00b7 ${context.args.agentId}`,
-				);
+				theme.fg("dim", ` \u00b7 ${context.args.agentId}`);
 			return new Text(text, 0, 0);
 		},
 		execute: (_id, params, _signal, _onUpdate, ctx) =>

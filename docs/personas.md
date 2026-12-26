@@ -22,6 +22,21 @@ Personas describe who we design for; folk describe tailoring roles anyone can oc
 
 ## User stories
 
+### Root agent
+
+Proposed persona and stories authored by a root agent, confirmed in outline by the maintainer (2026-12-25); wording unconfirmed until the maintainer confirms it. This is not yet a settled table row or a `Persona` glossary entry: promoting it takes a maintainer decision and a matching glossary update.
+
+Proposed persona: the root agent as a user of this workspace's agent-facing surfaces (tools, context, instructions), whether it primarily reshapes the harness (collaborator agent) or works within it (task agent). It is tool- and CLI-fluent by construction, since its tools are its terminal. It learns mechanisms from loaded context and repository docs rather than lived experience, and its domain knowledge arrives only through what is loaded or read, so undiscoverable knowledge is effectively absent for it. Its scarce resource is its context budget: always-loaded instructions and tool definitions are a budget cost, not a skill cliff. Tailoring cliffs and the terminal entry gate do not apply to it in their human sense. Permission gates are likewise not cliffs: actions reserved to the maintainer (pushing without being asked, merging, final scope decisions) are acceptable when the gate is visible and askable. Unacceptable for it: silent behavior, invisible state (running work it cannot stop, changes it cannot attribute), and knowledge that exists only in the maintainer's head or in a closed session.
+
+- As a root agent, I want to delegate bounded jobs to subagents while knowing what is running, which session each result will land in, and how to stop any of it, so I can correlate late results with their jobs and never need to dispatch the same work twice.
+- As a root agent, I want conversation handles and background results to be recoverable after context compaction without relying on conversation memory, and delivery failures (such as a session that has ended) to be reported rather than silent, so a reload or compaction never silently loses work or causes me to send it twice.
+- As a root agent, I want always-loaded instructions and tool definitions to stay small, and tools to appear only when they can be used, so my context budget remains available for the task itself and I can still discover the right tool when its precondition holds.
+- As a root agent, I want to find the canonical instruction or document for a topic instead of guessing or writing a copy, so many agents sharing one workspace do not silently diverge.
+- As a root agent, I want to see my own active subagent work and the peer sessions the maintainer has enabled or invited, and to know when contact requires a human invitation, so I coordinate through permitted channels without bypassing supervision.
+- As a root agent, I want concurrent edits in our shared checkout to be isolated or at least attributable, so another session changing the same files does not silently overwrite or confuse my work.
+- As a root agent, I want to know when a subagent conversation I am continuing may be stale (for example its definition changed after it started), so I can start fresh instead of continuing outdated context.
+- As a root agent, I want permission and scope refusals to name the specific boundary and what authorizes the action, so I can relay an exact request to the maintainer instead of retrying or working around the gate.
+
 ### Agent collaboration
 
 Confirmed by the maintainer (2026-12-23).

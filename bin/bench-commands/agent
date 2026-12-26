@@ -54,8 +54,9 @@ function pickAgent(definitions) {
 			return `${d.name}\t${label}\t${d.definitionPath}`;
 		})
 		.join("\n");
-	const frontmatter = `awk 'NR==1{next} /^---$/{exit} {print}' "{3}"`;
-	const preview = `if command -v bat >/dev/null 2>&1; then ${frontmatter} | bat --color=always --paging=never --style=numbers --language=yaml; else ${frontmatter}; fi`;
+	const frontmatter = `awk "NR==1{next} /^---$/{exit} {print}" "{3}"`;
+	// fzf runs previews through $SHELL (not always POSIX), so force sh.
+	const preview = `sh -c 'if command -v bat >/dev/null 2>&1; then ${frontmatter} | bat --color=always --paging=never --style=numbers --language=yaml; else ${frontmatter}; fi'`;
 	const result = spawnSync(
 		"fzf",
 		[

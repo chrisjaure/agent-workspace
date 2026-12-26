@@ -6,30 +6,35 @@ Provenance: 01a2ad6c-ac59-7570-88e8-7e45ae296931
 
 ## Context
 
-Conversation continuity was entirely caller-managed by reusing a canonical context identifier (ADR 0003). Callers also threaded per-job identifiers and endpoint values they never act on. Three costs followed: opaque canonical strings were copied between calls and easily confused; a caller could pair a conversation with the wrong agent name and silently continue the wrong instance; and stopping a background job resolved only the latest dispatched job per conversation, so an earlier still-running job queued ahead of it could no longer be targeted by any caller-reachable input. A lost dispatch acknowledgement also surfaced as a distinct caller-visible status from an ordinary non-blocking dispatch, although both mean the same thing to the caller: the job may already be running and its reply arrives later.
+To continue a conversation with a subagent, the caller had to copy a long internal ID (a context ID) from one call to the next. Results also included other internal IDs and addresses that callers never use. This caused four problems:
+
+- The long IDs were easy to copy wrongly.
+- A caller could send a follow-up meant for one conversation while naming a different type of subagent, and it would silently go to the wrong conversation.
+- Stopping work only stopped the most recently sent piece of work in a conversation. If an earlier piece was still running, with a second one queued behind it, the earlier piece could no longer be stopped at all.
+- If a request was sent but its confirmation was lost, the caller saw a different status than for an ordinary "run in the background" request, even though both mean the same thing: the work may already be running, the reply will arrive later, and the request must not be sent again, because that would do the work twice.
 
 ## Decision
 
-The caller-visible surface addresses conversations by a short session-scoped handle returned on a conversation's first call and accepted for continuation, stopping, and delivery naming. Canonical context and job identities stay internal to the extension and the private wire and are omitted from result fields. This partially supersedes ADR 0003's continuity bullet; its remaining shape decisions are unchanged.
+Conversations are now addressed by a short name assigned by the session itself, such as `worker-1`. It is returned with the first reply in a conversation and can be used for follow-ups, for stopping work, and to label delivered replies. The long internal IDs stay inside the extension and are no longer included in results returned to callers. This changes part of ADR 0003 (how a conversation is continued); the rest of that decision stands.
 
-- Handles are exact lookups in the owning session: an unknown handle is rejected locally before anything is spawned, and a handle record carries the owning agent name, so continuation may omit the name and a disagreeing name is rejected.
-- Stopping a conversation cancels every active background job on it (plus the latest recorded job when none is watched), suppressing their deliveries; a failed cancellation restores delivery for jobs not confirmed cancelled.
-- A lost dispatch acknowledgement and an ordinary non-blocking dispatch share one caller-visible running status. The distinction remains internal to the private wire outcome, where the watcher needs it.
-- Persisted handle and watcher state carries current shapes only. Earlier shapes are rejected and cleaned up rather than migrated, following the repository's no-backwards-compatibility rule for unshipped formats; upgrading requires closing running subagent panes first (see architecture's known limitations).
+- The name is looked up only in the session that created it. A name that session does not know is rejected right away, before any subagent is started. The session also remembers which type of subagent the conversation belongs to, so a follow-up may leave out the type; if a caller gives a type that disagrees with the stored one, the call is rejected.
+- Stopping a conversation stops all work currently running in the background for it. If no work is being watched, it stops the most recent piece of work sent. Replies for stopped work are not delivered. If stopping fails part-way, work that was not confirmed stopped still has its reply delivered as usual.
+- A lost confirmation and an ordinary background request now return the same status (`working`). Internally the extension still tells them apart, because it needs to know that a reply is still coming.
+- Saved state is only read in its current form. State saved by older versions is thrown away and cleaned up instead of being converted, because these formats are new and have never been released. Upgrading therefore requires closing any running subagent windows first (see the known limitations in the architecture doc).
 
 ## Alternatives considered
 
-- Keep threading canonical context identifiers: rejected; opaque strings invite copy errors and expose internal identity in every result.
-- Return full canonical identities in results: rejected; the added schema and noise buy the caller nothing it acts on.
-- Address the most recently dispatched conversation implicitly (a follow-up flag): rejected; it limits callers to the last agent of a type and breaks deliberate parallel fan-out.
-- Derive the agent name from the handle string: rejected; parsing a display handle is fragile encoding when the stored record can carry the name directly.
-- Resolve only the latest job when stopping: rejected; earlier queued jobs on the same conversation become unstoppable while their cost continues.
-- Keep a distinct lost-acknowledgement status at the caller surface: rejected; the caller action is identical (never re-dispatch; the reply arrives later), so one status carries less confusion.
-- Migrate persisted state across shapes: rejected; the formats are new and unshipped, and partial migration leaves restored jobs without handle or stop mapping. The no-legacy rule binds.
+- Keep copying the long internal IDs: rejected; they are easy to copy wrongly, and every result exposes internal details callers do not need.
+- Include the long internal IDs in results: rejected; the extra fields are noise and buy the caller nothing it acts on.
+- Always continue the most recently started conversation (a "follow-up" flag): rejected; a caller could then only continue the last agent of a given type, which breaks working with several subagents in parallel.
+- Work out the subagent type from the name itself (`worker-1` gives `worker`): rejected; reading meaning out of a display name is brittle when the session can simply remember the type alongside the name.
+- Stop only the most recently sent piece of work: rejected; earlier work still running in the same conversation would become unstoppable while it keeps using resources.
+- Keep a separate status for a lost confirmation: rejected; the caller does the same thing either way (do not send the request again; the reply arrives later), so one status is less confusing.
+- Convert state saved by older versions: rejected; the formats are new and unreleased, and converting only part of the state would leave restored work with no name and no way to stop it. The repository rule against keeping old formats also applies.
 
 ## Consequences
 
-- Passing another valid handle still silently continues that handle's conversation; the handle is copied by the model between calls. Unknown handles are now rejected instead of being treated as new conversations.
-- Handles are scoped to the dispatching session: only that session can continue or stop the conversation by handle, and a handle is meaningless after the session ends.
-- Canonical identities can still appear inside diagnostic error messages (for example mismatched-identity reports); only result fields omit them.
-- Reversal trigger: a caller need arises for cross-session handles or for acting on canonical identities directly.
+- Using a different name that does exist still continues that other conversation: the name is copied by the model between calls, so a wrong copy can still go to the wrong conversation. Names that do not exist in the session are now rejected instead of being treated as new conversations.
+- Names only work in the session that created them. Only that session can continue or stop the conversation by name, and a name is useless once the session has ended.
+- Long internal IDs may still appear inside error messages (for example when two IDs disagree); only the result fields leave them out.
+- Revisit this if a need arises for names that work across sessions, or for acting on the internal IDs directly.

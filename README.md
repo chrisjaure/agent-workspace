@@ -61,6 +61,7 @@ Two human layers; everything else is implementation invoked by path from them or
 | `bench diff` | Review the working-tree diff in a floating pane. |
 | `bench doctor [command]` | Report tool resolution and per-command requirements. |
 | `bench agents [--json]` | List launched subagent instances (observation only). |
+| `bench agent <name> [pi args...]` | Launch a defined agent as a peer root session in this terminal. |
 
 Commands are executable files in [`bin/bench-commands/`](./bin/bench-commands/); header mechanics are specified in [`docs/architecture.md`](./docs/architecture.md#components). To add one, follow the [bench commands guide](./docs/guides/bench-commands.md). Descriptions above mirror `bench --help` and are drift-checked against it in `tests/docs-check.sh`.
 

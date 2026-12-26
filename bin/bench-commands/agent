@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// bench-description: Launch a defined agent as a peer root session in this terminal.
+// bench-requires: node
+// bench-requires-optional: fzf
+// Thin entry: argv/env handling and spawn only. Definition parsing and
+// root argv compilation live in pi/extensions/subagents/definition.ts.
+// Plain JS because bench command names reject a `.ts` suffix and Node
+// only strips types for `.ts` files (imported libs included).
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+	AGENT_NAME_RE,
+	compileDefinition,
+	listAgentDefinitions,
+} from "../../pi/extensions/subagents/definition.ts";
+
+const USAGE = `Usage: bench agent <name> [pi args...]
+Launch the agents/<name>/AGENT.md definition as an attended peer root
+session in this terminal (see also: bench agents, which only lists
+launched subagent instances). Extra args pass through to Pi verbatim.`;
+
+function usageError(message, definitions) {
+	console.error(message);
+	console.error(USAGE);
+	if (definitions.length > 0) {
+		console.error(`Available agents: ${definitions.map((d) => d.name).join(" ")}`);
+	}
+	process.exit(2);
+}
+
+function main() {
+	const workspaceDir = process.env.AGENT_WORKSPACE_DIR;
+	if (!workspaceDir) {
+		console.error("agent: AGENT_WORKSPACE_DIR is not set; run through bench");
+		process.exit(1);
+	}
+	const args = process.argv.slice(2);
+	const first = args[0] ?? "";
+	if (first === "-h" || first === "--help") {
+		console.log(USAGE);
+		return;
+	}
+	const definitions = listAgentDefinitions(workspaceDir);
+	if (first === "") {
+		usageError("agent: no agent name given", definitions);
+	}
+	if (first.startsWith("-")) {
+		usageError(`agent: unknown option ${first}`, definitions);
+	}
+	if (!AGENT_NAME_RE.test(first)) {
+		usageError(`agent: invalid agent name ${first}`, definitions);
+	}
+	const entry = definitions.find((d) => d.name === first);
+	if (!entry) {
+		usageError(`agent: unknown agent ${first}`, definitions);
+	}
+	let text;
+	try {
+		text = readFileSync(entry.definitionPath, "utf8");
+	} catch (err) {
+		console.error(`agent: cannot read ${entry.definitionPath}: ${err.message}`);
+		process.exit(1);
+	}
+	let compiled;
+	try {
+		compiled = compileDefinition({
+			mode: "root",
+			agentName: first,
+			text,
+			workspaceRoot: workspaceDir,
+		});
+	} catch (err) {
+		console.error(`agent: ${err instanceof Error ? err.message : String(err)}`);
+		process.exit(1);
+	}
+	const cwdBase = path.basename(process.cwd());
+	const label = cwdBase && cwdBase !== path.sep ? `${first}@${cwdBase}` : first;
+	const argv = [
+		...compiled.argv.slice(1),
+		"--peer-inbox",
+		"replies",
+		"--name",
+		label,
+		...args.slice(1),
+	];
+
+	const env = {
+		...process.env,
+		AGENT_WORKSPACE_DIR: workspaceDir,
+		PI_CODING_AGENT_DIR: path.join(workspaceDir, "pi"),
+	};
+	// workspace-agent appends ambient args after ours; they must not
+	// override the definition or the caller's passthrough flags.
+	delete env.WORKSPACE_AGENT_ARGS;
+
+	const result = spawnSync(path.join(workspaceDir, "bin", "workspace-agent"), argv, {
+		stdio: "inherit",
+		env,
+	});
+	if (result.error) {
+		if (result.error.code === "ENOENT") {
+			console.error("agent: workspace-agent not found (exit 127)");
+			process.exit(127);
+		}
+		console.error(`agent: cannot launch workspace-agent: ${result.error.message}`);
+		process.exit(1);
+	}
+	if (result.signal) {
+		process.kill(process.pid, result.signal);
+		process.exit(128 + (os.constants.signals[result.signal] ?? 1));
+	}
+	if (result.status !== 0) {
+		process.exit(result.status ?? 1);
+	}
+}
+
+main();

@@ -3,7 +3,7 @@
 > [!NOTE]
 > Experimental. This guide may change!
 
-An [agent definition](../glossary.md) in `agents/<name>/AGENT.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached only through `talk_to_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. There is no manual-launch entry point and no persistent persona pane: a fresh context is a fresh conversation, and passing a returned `agentId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
+An [agent definition](../glossary.md) in `agents/<name>/AGENT.md` at the workspace root gives a recurring job its own model, tools, and instructions. Subagents are reached through `talk_to_agent` from a root agent; the launcher (internal to that tool) compiles the definition into Pi flags and runs each delegation as a context-addressed subagent instance in a visible stacked pane. A human can also launch the same definition directly with `bench agent <name>`: it compiles to an attended peer root session in the current terminal, where the definition's model, instructions, and private skills apply but `tools`/`mcp` restrictions and the `max_turns` cap do not (attended sessions are not scoped or turn-capped the way delegations are). There is still no persistent persona pane: a fresh context is a fresh conversation, and passing a returned `agentId` is how a caller opts into continuity. Definitions hold only the portable job shape. Project-specific conventions stay in that project's own `AGENTS.md`, which a launched subagent still reads from its working directory.
 
 ## The trigger
 
@@ -33,7 +33,7 @@ The existing definitions under [`agents/`](../../agents/) show the portable shap
 
 ## Create the definition
 
-Create `agents/<name>/AGENT.md`. The `name` must match the folder name, and `model` is required; everything else has a default (omitting `tools` gives the subagent Pi's default tools). There is no `mode` field: lifecycle is always per-context.
+Create `agents/<name>/AGENT.md`. The `name` must match the folder name, and `model` is required; everything else has a default (omitting `tools` gives the subagent Pi's default tools). There is no `mode` field: subagent lifecycle is always per-context, and `bench agent`'s root launch is a compile-time choice by that command, not a frontmatter field.
 
 ```markdown
 ---

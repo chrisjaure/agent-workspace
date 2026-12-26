@@ -20,6 +20,11 @@
 //   ---
 //   system prompt body...
 //
+// Mode scoping: subagent mode applies every field above. Root mode
+// (`bench agent`) carries model, thinking, skills, and
+// harness_override into Pi argv but ignores tools/mcp entirely and
+// does not enforce max_turns (the field is still validated).
+//
 // Validation failures are permanent: retrying the same launch with the
 // same definition cannot succeed. Callers map LauncherError.permanent
 // to a non-retryable launcher_error.

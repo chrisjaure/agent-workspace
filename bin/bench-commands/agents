@@ -14,6 +14,9 @@ import {
 
 function usage() {
 	console.error("Usage: bench agents [--json]");
+	console.error(
+		"List launched subagent instances. To launch a defined agent as an attended peer root session, use: bench agent <name>",
+	);
 }
 
 function formatRow(fields) {

@@ -19,6 +19,9 @@
     },
     "bash": {
       "*": "ask",
+      // bench agent is a human-terminal launch; agents must not spawn attended root sessions
+      "bench agent": { "action": "deny", "reason": "bench agent is a human-terminal launch; agents must not spawn attended root sessions" },
+      "bench agent *": { "action": "deny", "reason": "bench agent is a human-terminal launch; agents must not spawn attended root sessions" },
       // Irreversible/destructive operations (denied outright; auto-approve does not override a deny)
       "rm -rf *": "deny",
       "git clean *": "deny",

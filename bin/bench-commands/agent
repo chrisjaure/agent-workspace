@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+// bench-description: Launch a defined agent as a peer root session in this terminal.
+// bench-requires: node
+// bench-requires-optional: fzf
+// Thin entry: argv/env handling and spawn only. Definition parsing and
+// root argv compilation live in pi/extensions/subagents/definition.ts.
+// Plain JS because bench command names reject a `.ts` suffix and Node
+// only strips types for `.ts` files (imported libs included).
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+	AGENT_NAME_RE,
+	compileDefinition,
+	listAgentDefinitions,
+} from "../../pi/extensions/subagents/definition.ts";
+
+const USAGE = `Usage: bench agent <name> [pi args...]
+Launch the agents/<name>/AGENT.md definition as an attended peer root
+session in this terminal (see also: bench agents, which only lists
+launched subagent instances). Extra args pass through to Pi verbatim.`;
+
+function usageError(message, definitions) {
+	console.error(message);
+	console.error(USAGE);
+	if (definitions.length > 0) {
+		console.error(`Available agents: ${definitions.map((d) => d.name).join(" ")}`);
+	}
+	process.exit(2);
+}
+
+function exitWithSignal(result) {
+	process.kill(process.pid, result.signal);
+	process.exit(128 + (os.constants.signals[result.signal] ?? 1));
+}
+
+// Not PTY-tested (see tests/bench-agent.test.ts header): if you change
+// this, run bare `bench agent` in a terminal and pick/cancel manually.
+function pickAgent(definitions) {
+	if (definitions.length === 0) {
+		usageError("agent: no agents defined", definitions);
+	}
+	if (!process.stdin.isTTY || !process.stdout.isTTY) {
+		usageError("agent: no agent name given and no terminal for the picker", definitions);
+	}
+	const input = definitions
+		.map((d) => `${d.name}\t${d.description.replaceAll(/\s+/g, " ").trim()}`)
+		.join("\n");
+	const result = spawnSync(
+		"fzf",
+		[
+			"--delimiter=\t",
+			"--with-nth=1,2",
+			"--accept-nth=1",
+			"--layout=reverse",
+			"--prompt=bench agent> ",
+		],
+		{ input, encoding: "utf8" },
+	);
+	if (result.error) {
+		if (result.error.code === "ENOENT") {
+			console.error("agent: fzf not found; install fzf or pass an agent name");
+			process.exit(127);
+		}
+		console.error(`agent: cannot run fzf: ${result.error.message}`);
+		process.exit(1);
+	}
+	if (result.signal) {
+		exitWithSignal(result);
+	}
+	if (result.stderr) {
+		process.stderr.write(result.stderr);
+	}
+	if (result.status === 1 || result.status === 130) {
+		return null;
+	}
+	if (result.status !== 0) {
+		console.error(`agent: fzf exited with status ${result.status}`);
+		process.exit(result.status);
+	}
+	const selection = (result.stdout ?? "").trim().split("\t")[0];
+	if (!selection) {
+		return null;
+	}
+	if (!definitions.some((d) => d.name === selection)) {
+		usageError(`agent: picker selected unknown agent ${selection}`, definitions);
+	}
+	return selection;
+}
+
+function main() {
+	const workspaceDir = process.env.AGENT_WORKSPACE_DIR;
+	if (!workspaceDir) {
+		console.error("agent: AGENT_WORKSPACE_DIR is not set; run through bench");
+		process.exit(1);
+	}
+	const args = process.argv.slice(2);
+	const first = args[0] ?? "";
+	if (first === "-h" || first === "--help") {
+		console.log(USAGE);
+		return;
+	}
+	const definitions = listAgentDefinitions(workspaceDir);
+	if (first === "" && args.length > 1) {
+		usageError("agent: empty agent name", definitions);
+	}
+	if (first === "") {
+		const picked = pickAgent(definitions);
+		if (picked === null) {
+			return;
+		}
+		launch(workspaceDir, definitions, picked, []);
+		return;
+	}
+	if (first.startsWith("-")) {
+		usageError(`agent: unknown option ${first}`, definitions);
+	}
+	if (!AGENT_NAME_RE.test(first)) {
+		usageError(`agent: invalid agent name ${first}`, definitions);
+	}
+	launch(workspaceDir, definitions, first, args.slice(1));
+}
+
+function launch(workspaceDir, definitions, name, passthrough) {
+	const entry = definitions.find((d) => d.name === name);
+	if (!entry) {
+		usageError(`agent: unknown agent ${name}`, definitions);
+	}
+	let text;
+	try {
+		text = readFileSync(entry.definitionPath, "utf8");
+	} catch (err) {
+		console.error(`agent: cannot read ${entry.definitionPath}: ${err.message}`);
+		process.exit(1);
+	}
+	let compiled;
+	try {
+		compiled = compileDefinition({
+			mode: "root",
+			agentName: name,
+			text,
+			workspaceRoot: workspaceDir,
+		});
+	} catch (err) {
+		console.error(`agent: ${err instanceof Error ? err.message : String(err)}`);
+		process.exit(1);
+	}
+	const cwdBase = path.basename(process.cwd());
+	const label = cwdBase && cwdBase !== path.sep ? `${name}@${cwdBase}` : name;
+	const argv = [
+		...compiled.argv.slice(1),
+		"--peer-inbox",
+		"replies",
+		"--name",
+		label,
+		...passthrough,
+	];
+
+	const env = {
+		...process.env,
+		AGENT_WORKSPACE_DIR: workspaceDir,
+		PI_CODING_AGENT_DIR: path.join(workspaceDir, "pi"),
+	};
+	// workspace-agent appends ambient args after ours; they must not
+	// override the definition or the caller's passthrough flags.
+	delete env.WORKSPACE_AGENT_ARGS;
+
+	const result = spawnSync(path.join(workspaceDir, "bin", "workspace-agent"), argv, {
+		stdio: "inherit",
+		env,
+	});
+	if (result.error) {
+		if (result.error.code === "ENOENT") {
+			console.error("agent: workspace-agent not found (exit 127)");
+			process.exit(127);
+		}
+		console.error(`agent: cannot launch workspace-agent: ${result.error.message}`);
+		process.exit(1);
+	}
+	if (result.signal) {
+		exitWithSignal(result);
+	}
+	if (result.status !== 0) {
+		process.exit(result.status ?? 1);
+	}
+}
+
+main();

@@ -12,18 +12,20 @@
 //   description: ...
 //   model: provider/model
 //   thinking: low            (off|minimal|low|medium|high|xhigh)
-//   max_turns: 40            (positive integer, at most 999999)
-//   tools: [read, grep]      (YAML sequence of strings)
 //   skills: [skill-a]        (present-but-empty [] disables discovery)
-//   mcp: [server-a]          (present-but-empty disables all servers)
 //   harness_override: [--flag, value]
+//   subagent:                (delegation guardrails, see mode scoping)
+//     max_turns: 40          (positive integer, at most 999999)
+//     tools: [read, grep]    (present-but-empty [] means no tools)
+//     mcp: [server-a]        (present-but-empty disables all servers)
 //   ---
 //   system prompt body...
 //
-// Mode scoping: subagent mode applies every field above. Root mode
-// (`bench agent`) carries model, thinking, skills, and
-// harness_override into Pi argv but ignores tools/mcp entirely and
-// does not enforce max_turns (the field is still validated).
+// Mode scoping: top-level fields apply to both launch forms.
+// `subagent:` holds fields applied only to `talk_to_agent`
+// delegations. Root mode (`bench agent`) carries the top-level
+// fields into Pi argv but ignores tools/mcp entirely and does not
+// enforce max_turns (the fields are still validated).
 //
 // Validation failures are permanent: retrying the same launch with the
 // same definition cannot succeed. Callers map LauncherError.permanent
@@ -69,22 +71,27 @@ export interface ParsedDefinition {
 }
 
 /** Frontmatter fields this compiler reads, before per-field type validation. */
-interface FrontmatterFields {
+type FrontmatterFields = {
 	name?: unknown;
 	description?: unknown;
 	model?: unknown;
 	thinking?: unknown;
+	skills?: unknown;
+	harness_override?: unknown;
+};
+
+/** Fields inside the `subagent:` namespace, before per-field type validation. */
+type SubagentFields = {
 	max_turns?: unknown;
 	tools?: unknown;
-	skills?: unknown;
 	mcp?: unknown;
-	harness_override?: unknown;
-}
-
-type FrontmatterKey = keyof FrontmatterFields;
+};
 
 /** Scalar fields must be YAML strings; absent means empty. */
-function scalarField(fm: FrontmatterFields, key: FrontmatterKey): string {
+function scalarField(
+	fm: FrontmatterFields,
+	key: keyof FrontmatterFields,
+): string {
 	const value = fm[key];
 	if (value === undefined) {
 		return "";
@@ -98,8 +105,7 @@ function scalarField(fm: FrontmatterFields, key: FrontmatterKey): string {
 }
 
 /** List fields must be YAML sequences of strings; absent means empty. */
-function listField(fm: FrontmatterFields, key: FrontmatterKey): Array<string> {
-	const value = fm[key];
+function listValue(value: unknown, key: string): Array<string> {
 	if (value === undefined) {
 		return [];
 	}
@@ -120,9 +126,23 @@ function listField(fm: FrontmatterFields, key: FrontmatterKey): Array<string> {
 	return out;
 }
 
+function frontmatterList(
+	fm: FrontmatterFields,
+	key: "skills" | "harness_override",
+): Array<string> {
+	return listValue(fm[key], key);
+}
+
+function subagentList(
+	sub: SubagentFields,
+	key: "tools" | "mcp",
+): Array<string> {
+	return listValue(sub[key], key);
+}
+
 /** max_turns must be a YAML integer (normalized to string for compile-time range checks). */
-function maxTurnsField(fm: FrontmatterFields): string {
-	const value = fm["max_turns"];
+function maxTurnsField(sub: SubagentFields): string {
+	const value = sub.max_turns;
 	if (value === undefined) {
 		return "";
 	}
@@ -187,6 +207,38 @@ export function parseDefinition(text: string): ParsedDefinition {
 			"launch: cannot parse agent definition frontmatter: frontmatter must be a mapping",
 		);
 	}
+	for (const legacy of ["max_turns", "tools", "mcp"] as const) {
+		if (legacy in parsed) {
+			throw permanentError(
+				`launch: cannot parse agent definition frontmatter: ${legacy} belongs under subagent: (use subagent.${legacy})`,
+			);
+		}
+	}
+	const sub: SubagentFields = {};
+	if ("subagent" in parsed) {
+		const mapping = toJsonObject(parsed.subagent);
+		if (!mapping) {
+			throw permanentError(
+				"launch: cannot parse agent definition frontmatter: subagent must be a mapping",
+			);
+		}
+		for (const key of Object.keys(mapping)) {
+			if (key !== "max_turns" && key !== "tools" && key !== "mcp") {
+				throw permanentError(
+					`launch: cannot parse agent definition frontmatter: unknown field subagent.${key}`,
+				);
+			}
+		}
+		if ("max_turns" in mapping) {
+			sub.max_turns = mapping.max_turns;
+		}
+		if ("tools" in mapping) {
+			sub.tools = mapping.tools;
+		}
+		if ("mcp" in mapping) {
+			sub.mcp = mapping.mcp;
+		}
+	}
 	const fm: FrontmatterFields = {};
 	if ("name" in parsed) {
 		fm.name = parsed.name;
@@ -200,17 +252,8 @@ export function parseDefinition(text: string): ParsedDefinition {
 	if ("thinking" in parsed) {
 		fm.thinking = parsed.thinking;
 	}
-	if ("max_turns" in parsed) {
-		fm.max_turns = parsed.max_turns;
-	}
-	if ("tools" in parsed) {
-		fm.tools = parsed.tools;
-	}
 	if ("skills" in parsed) {
 		fm.skills = parsed.skills;
-	}
-	if ("mcp" in parsed) {
-		fm.mcp = parsed.mcp;
 	}
 	if ("harness_override" in parsed) {
 		fm.harness_override = parsed.harness_override;
@@ -219,14 +262,14 @@ export function parseDefinition(text: string): ParsedDefinition {
 	def.description = scalarField(fm, "description");
 	def.model = scalarField(fm, "model");
 	def.thinking = scalarField(fm, "thinking");
-	def.maxTurns = maxTurnsField(fm);
-	def.toolsPresent = Object.hasOwn(fm, "tools");
+	def.maxTurns = maxTurnsField(sub);
+	def.toolsPresent = Object.hasOwn(sub, "tools");
 	def.skillsPresent = Object.hasOwn(fm, "skills");
-	def.mcpPresent = Object.hasOwn(fm, "mcp");
-	def.tools = listField(fm, "tools");
-	def.skills = listField(fm, "skills");
-	def.mcp = listField(fm, "mcp");
-	def.harnessOverride = listField(fm, "harness_override");
+	def.mcpPresent = Object.hasOwn(sub, "mcp");
+	def.tools = subagentList(sub, "tools");
+	def.skills = frontmatterList(fm, "skills");
+	def.mcp = subagentList(sub, "mcp");
+	def.harnessOverride = frontmatterList(fm, "harness_override");
 	return def;
 }
 
@@ -389,6 +432,17 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		);
 	}
 
+	if (
+		def.toolsPresent &&
+		def.tools.length === 0 &&
+		def.mcpPresent &&
+		def.mcp.length > 0
+	) {
+		throw permanentError(
+			`launch: definition ${agentName} declares subagent.mcp servers but subagent.tools is empty (no tools can load them; omit tools or mcp)`,
+		);
+	}
+
 	// Skills scoping: when the definition declares skills (even empty),
 	// discovery is disabled and only the named skills load. Bare names
 	// resolve under pi/skills/; values containing / resolve from the
@@ -421,7 +475,8 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	// mcp__<server>__* patterns. With a tools allowlist, appending a
 	// selected pattern filters MCP tools to it; without one,
 	// unselected servers are excluded by pattern instead. An empty
-	// list disables MCP entirely.
+	// list disables MCP entirely. Present-but-empty tools emits
+	// --no-tools, which disables MCP tools directly as well.
 	let mcpDisabled = false;
 	const mcpToolPatterns: Array<string> = [];
 	const mcpExcludePatterns: Array<string> = [];
@@ -499,6 +554,9 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	}
 	if (mcpDisabled) {
 		argv.push("--no-mcp");
+	}
+	if (mode === "subagent" && def.toolsPresent && def.tools.length === 0) {
+		argv.push("--no-tools");
 	}
 	if (toolsCsv !== "") {
 		argv.push("--tools", toolsCsv);

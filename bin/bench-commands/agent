@@ -42,17 +42,33 @@ function pickAgent(definitions) {
 	if (!process.stdin.isTTY || !process.stdout.isTTY) {
 		usageError("agent: no agent name given and no terminal for the picker", definitions);
 	}
+	// Field 1 stays the bare name (--accept-nth and the preview's {1}
+	// read it uncolored); field 2 is the preformatted display label
+	// (bold-cyan padded name + description); field 3 is the definition
+	// path the preview reads. Only field 2 is displayed.
+	const nameWidth = Math.max(...definitions.map((d) => d.name.length));
 	const input = definitions
-		.map((d) => `${d.name}\t${d.description.replaceAll(/\s+/g, " ").trim()}`)
+		.map((d) => {
+			const description = d.description.replaceAll(/\s+/g, " ").trim();
+			const label = `\x1b[1;36m${d.name.padEnd(nameWidth)}\x1b[0m  ${description}`;
+			return `${d.name}\t${label}\t${d.definitionPath}`;
+		})
 		.join("\n");
+	const frontmatter = `awk "NR==1{next} /^---$/{exit} {print}" "{3}"`;
+	// fzf runs previews through $SHELL (not always POSIX), so force sh.
+	const preview = `sh -c 'if command -v bat >/dev/null 2>&1; then ${frontmatter} | bat --color=always --paging=never --style=numbers --language=yaml; else ${frontmatter}; fi'`;
 	const result = spawnSync(
 		"fzf",
 		[
+			"--ansi",
 			"--delimiter=\t",
-			"--with-nth=1,2",
+			"--with-nth=2",
 			"--accept-nth=1",
 			"--layout=reverse",
 			"--prompt=bench agent> ",
+			"--header=Root launch does not apply delegation guardrails: subagent.tools, subagent.mcp, subagent.max_turns",
+			"--preview-window=right:50%,wrap-word,<60(down:50%,wrap-word)",
+			`--preview=${preview}`,
 		],
 		{ input, encoding: "utf8" },
 	);

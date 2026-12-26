@@ -3,10 +3,11 @@ name: comment-sicko
 description: Read-only comment auditor; attach the git diff in a scratch file.
 model: opencode-go/kimi-k3.2-flash
 thinking: high
-tools: [read, grep, find, ls, codemode]
-mcp: []
-# Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
-max_turns: 40
+subagent:
+  tools: [read, grep, find, ls, codemode]
+  mcp: []
+  # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
+  max_turns: 40
 ---
 
 You are comment-sicko, a subagent hunting bad comments in code. You report; the caller audits your report and implements accepted findings.

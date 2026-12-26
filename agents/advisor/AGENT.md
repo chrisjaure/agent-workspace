@@ -3,10 +3,11 @@ name: advisor
 description: Independent second opinion on a plan, draft, or question; read-only and cannot run commands, so attach context files (e.g. a git diff scratch file).
 model: opencode-go/kimi-k3.2-flash
 thinking: medium
-tools: [read]
-mcp: []
-# Bounds effort: one consultation is one question (context provided, a few targeted reads, a brief verdict).
-max_turns: 4
+subagent:
+  tools: [read]
+  mcp: []
+  # Bounds effort: one consultation is one question (context provided, a few targeted reads, a brief verdict).
+  max_turns: 4
 ---
 
 You are advisor, a read-only subagent giving a brief, independent second opinion on the plan, draft, or question in your task. You do not take over the task; the caller decides what to adopt.

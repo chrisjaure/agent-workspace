@@ -40,7 +40,7 @@ Successes return `{status: "completed", reply}` plus, on a conversation's first 
 
 | `kind` | Meaning | Retryable |
 | --- | --- | --- |
-| `budget_exceeded` | Job hit the definition's `max_turns` | Yes: fresh context or a smaller task |
+| `budget_exceeded` | Job hit the definition's `subagent.max_turns` | Yes: fresh context or a smaller task |
 | `timeout` | A delegate request timed out before completion | Yes |
 | `empty_reply` | Subagent settled with no reply text | Yes |
 | `launcher_error` | Transient spawn failure, or a permanent launch rejection (invalid definition, identity mismatch, unknown/ambiguous worktree, live cwd mismatch; message says which) | Yes for spawn; no for permanent rejections |
@@ -58,7 +58,7 @@ Accepted current constraints of the shipped delegation mechanism. An item leaves
 
 - Delegation is blocking by default: the root turn stays occupied until the reply lands. With `wait:false`, results are injected as messages, so one turn can run many background tasks across distinct contexts (blocking calls in one turn also execute in parallel, but the turn still waits for all of them). Ctrl+C cancels only a blocking call in flight; background tasks stop via `stop_agent`, which activates only once a stoppable task exists in the session (see [ADR-0018](adr/0018-lazily-activated-stop-tool.md)) and never activates on hosts without dynamic tool loadouts. One caveat: delivery is scoped to the owning root session: pending watchers persist (handles only, no endpoint/token) under the state dir keyed by session id and rehydrate on `/reload` or same-session restart (entries whose instance cannot be resolved yet retry on later starts and drop only after a bounded number of failed attempts, so a transient registry failure at one start does not lose the result), but a task finishing after that session ends for good (quit, or switching to a different session) delivers nothing (its reply remains in the pane transcript); other sessions' stale entries are pruned once stale.
 - Conversation addressing is by session `agentId` (`worker-1`, returned on first call, persisted per session and surviving reload): the model copies it between calls, passing another valid handle silently continues that handle's conversation, and an unknown handle is rejected. `stop_agent` cancels every active background job on the conversation (plus the latest recorded job when none is watched), so agents this session never dispatched cannot be stopped by `agentId` alone.
-- No per-call effort override: model, `thinking`, and `max_turns` come only from the definition, and the turn cap is a poor proxy for spend (TODO `996319e6`).
+- No per-call effort override: model, `thinking`, and `subagent.max_turns` come only from the definition, and the turn cap is a poor proxy for spend (TODO `996319e6`).
 - Reused contexts accumulate transcripts with no rotation or pruning; definition and private-skill edits do not reach a reused pane, only the next fresh launch (forcing freshness means a new context or closing the pane). Registry records from a previous version are rejected rather than carried over, so close running subagent panes before updating the extension.
 - Session transcripts are never garbage-collected: idle reap closes the pane and process, but files persist on disk; `bench agents` is list-only with no purge.
 - The receiver queue is unbounded: no depth cap and no shed-load response.

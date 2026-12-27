@@ -336,7 +336,7 @@ export interface CompiledDefinition {
 	definition: ParsedDefinition;
 	/** argv[0] is the pane program ("pi"); translation-layer callers drop it positionally (argv.slice(1)). */
 	argv: Array<string>;
-	/** Comma-joined tools allowlist after MCP augmentation ("" when none, and always "" in root mode). */
+	/** Permission allowlist after MCP augmentation and scoped-tool stems ("" when none, and always "" in root mode); argv `--tools` differs when `subagent.tools` is absent. */
 	toolsCsv: string;
 	skillPaths: Array<string>;
 }
@@ -346,6 +346,24 @@ export interface CompiledDefinition {
 // excluded the same way unless the definition lists it in tools.
 const BASE_EXCLUDE_TOOLS =
 	"talk_to_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate";
+
+// Scoped-tool stems become `--tools` entries, so the compiler (not Pi)
+// owns validation: plain lowercase names only, never built-in override
+// targets or names the exclude list would shadow after `--tools`.
+const SCOPED_TOOL_NAME_RE = /^[a-z][a-z0-9_]*$/;
+const RESERVED_SCOPED_TOOL_NAMES = new Set([
+	...BASE_EXCLUDE_TOOLS.split(","),
+	"codemode",
+	"request_input",
+	"read",
+	"bash",
+	"powershell",
+	"edit",
+	"write",
+	"grep",
+	"find",
+	"ls",
+]);
 
 const THINKING_LEVELS = new Set([
 	"",
@@ -377,6 +395,34 @@ function privateSkillPaths(
 			}
 		} catch {
 			// Broken symlink or raced removal: not a skill Pi could load.
+		}
+	}
+	return out;
+}
+
+function privateToolPaths(
+	workspaceRoot: string,
+	agentName: string,
+): Array<string> {
+	const toolsDir = path.join(workspaceRoot, "agents", agentName, "tools");
+	let entries: Array<string>;
+	try {
+		entries = readdirSync(toolsDir);
+	} catch {
+		return [];
+	}
+	const out: Array<string> = [];
+	for (const entry of entries.sort()) {
+		if (!entry.endsWith(".ts")) {
+			continue;
+		}
+		const candidate = path.join(toolsDir, entry);
+		try {
+			if (statSync(candidate).isFile()) {
+				out.push(candidate);
+			}
+		} catch {
+			// Broken symlink or raced removal: not a tool Pi could load.
 		}
 	}
 	return out;
@@ -469,6 +515,28 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		}
 	}
 
+	// Agent-scoped tools: direct-child `*.ts` extensions under
+	// agents/<name>/tools/ always load in addition to whatever
+	// subagent.tools selects (the ADR 0016 private-folder rule). The
+	// filename stem is the registered tool name; stems join the
+	// subagent allowlist below so Pi keeps them selected.
+	const toolPaths = privateToolPaths(workspaceRoot, agentName);
+	const scopedToolStems = toolPaths.map((toolPath) =>
+		path.basename(toolPath, ".ts"),
+	);
+	for (const stem of scopedToolStems) {
+		if (!SCOPED_TOOL_NAME_RE.test(stem) || stem.startsWith("mcp__")) {
+			throw permanentError(
+				`launch: invalid scoped tool name ${stem} in definition ${agentName} (agents/${agentName}/tools/${stem}.ts must be a plain lowercase tool name)`,
+			);
+		}
+		if (RESERVED_SCOPED_TOOL_NAMES.has(stem)) {
+			throw permanentError(
+				`launch: scoped tool name ${stem} in definition ${agentName} is reserved (built-in, excluded, or retired names cannot be scoped tools)`,
+			);
+		}
+	}
+
 	// MCP scoping: when the definition declares mcp servers (even
 	// empty), only the named servers (validated against pi/mcp.json)
 	// stay reachable. Server tool names normalize - to _, hence the
@@ -526,7 +594,24 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 
 	const declaredTools = def.tools;
 	const toolsCsv =
-		mode === "root" ? "" : [...declaredTools, ...mcpToolPatterns].join(",");
+		mode === "root"
+			? ""
+			: [
+					...new Set([
+						...declaredTools,
+						...mcpToolPatterns,
+						...scopedToolStems,
+					]),
+				].join(",");
+	// `--tools` argv stays absent when subagent.tools is absent (Pi
+	// defaults preserved); toolsCsv above still feeds the permission
+	// allowlist so scoped tools remain callable in that case.
+	const argvToolsCsv = mode === "root" || !def.toolsPresent ? "" : toolsCsv;
+	const scopedOnlyTools =
+		mode === "subagent" &&
+		def.toolsPresent &&
+		declaredTools.length === 0 &&
+		scopedToolStems.length > 0;
 	const excludeCsv =
 		mode === "root"
 			? ""
@@ -552,14 +637,22 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	for (const skillPath of skillPaths) {
 		argv.push("--skill", skillPath);
 	}
-	if (mcpDisabled) {
+	for (const toolPath of toolPaths) {
+		argv.push("-e", toolPath);
+	}
+	if (mcpDisabled || scopedOnlyTools) {
 		argv.push("--no-mcp");
 	}
-	if (mode === "subagent" && def.toolsPresent && def.tools.length === 0) {
+	if (
+		mode === "subagent" &&
+		def.toolsPresent &&
+		declaredTools.length === 0 &&
+		scopedToolStems.length === 0
+	) {
 		argv.push("--no-tools");
 	}
-	if (toolsCsv !== "") {
-		argv.push("--tools", toolsCsv);
+	if (argvToolsCsv !== "") {
+		argv.push("--tools", argvToolsCsv);
 	}
 	const bodyText = def.body.replace(/\n+$/, "");
 	if (bodyText !== "") {

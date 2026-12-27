@@ -1,3 +1,6 @@
+// Unit tests for record_research naming and write containment; tool logic
+// lives in agents/researcher/tools/record_research.ts and scoped-tool argv
+// compilation tests in tests/agent-launcher.test.ts.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";

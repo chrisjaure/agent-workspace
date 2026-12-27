@@ -338,7 +338,7 @@ export interface CompiledDefinition {
 	definition: ParsedDefinition;
 	/** argv[0] is the pane program ("pi"); translation-layer callers drop it positionally (argv.slice(1)). */
 	argv: Array<string>;
-	/** Permission allowlist after MCP augmentation and scoped-tool stems ("" when none, and always "" in root mode); argv `--tools` differs when `subagent.tools` is absent. */
+	/** Permission allowlist after MCP augmentation and scoped-tool stems ("" when no patterns, and always "" in root mode); argv omits `--tools` when `subagent.tools` is absent, even when this CSV is non-empty. */
 	toolsCsv: string;
 	skillPaths: Array<string>;
 }
@@ -349,9 +349,8 @@ export interface CompiledDefinition {
 const BASE_EXCLUDE_TOOLS =
 	"talk_to_agent,tool_search,a2a_call,a2a_discover,a2a_peers,a2a_list,a2a_status,a2a_orchestrate";
 
-// Scoped-tool stems become `--tools` entries, so the compiler (not Pi)
-// owns validation: plain lowercase names only, never built-in override
-// targets or names the exclude list would shadow after `--tools`.
+// Pi applies `--exclude-tools` after `--tools` and lets same-name
+// extension tools override built-ins, so stems need namespace checks here.
 const SCOPED_TOOL_NAME_RE = /^[a-z][a-z0-9_]*$/;
 const RESERVED_SCOPED_TOOL_NAMES = new Set([
 	...BASE_EXCLUDE_TOOLS.split(","),
@@ -517,11 +516,6 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		}
 	}
 
-	// Agent-scoped tools: direct-child `*.ts` extensions under
-	// agents/<name>/tools/ always load in addition to whatever
-	// subagent.tools selects (the ADR 0016 private-folder rule). The
-	// filename stem is the registered tool name; stems join the
-	// subagent allowlist below so Pi keeps them selected.
 	const toolPaths = privateToolPaths(workspaceRoot, agentName);
 	const scopedToolStems = toolPaths.map((toolPath) =>
 		path.basename(toolPath, ".ts"),
@@ -605,9 +599,6 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 						...scopedToolStems,
 					]),
 				].join(",");
-	// `--tools` argv stays absent when subagent.tools is absent (Pi
-	// defaults preserved); toolsCsv above still feeds the permission
-	// allowlist so scoped tools remain callable in that case.
 	const argvToolsCsv = mode === "root" || !def.toolsPresent ? "" : toolsCsv;
 	const scopedOnlyTools =
 		mode === "subagent" &&

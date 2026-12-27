@@ -16,7 +16,7 @@
 //   harness_override: [--flag, value]
 //   subagent:                (delegation guardrails, see mode scoping)
 //     max_turns: 40          (positive integer, at most 999999)
-//     tools: [read, grep]    (present-but-empty [] means no tools)
+//     tools: [read, grep]    (present-but-empty [] means no non-private tools)
 //     mcp: [server-a]        (present-but-empty disables all servers)
 //   ---
 //   system prompt body...
@@ -25,7 +25,9 @@
 // `subagent:` holds fields applied only to `talk_to_agent`
 // delegations. Root mode (`bench agent`) carries the top-level
 // fields into Pi argv but ignores tools/mcp entirely and does not
-// enforce max_turns (the fields are still validated).
+// enforce max_turns (the fields are still validated). Agent-scoped
+// tools under agents/<name>/tools/ load in both forms in addition
+// to subagent.tools scoping.
 //
 // Validation failures are permanent: retrying the same launch with the
 // same definition cannot succeed. Callers map LauncherError.permanent

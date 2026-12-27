@@ -15,6 +15,10 @@ The permission system's global policy is in [`extensions/pi-permission-system/co
 | Loads when | Always, for sessions using this workspace's Pi setup, whatever directory the session works in | Only for sessions whose working directory is this repo, and only once the project is trusted; untrusted sessions skip it |
 | Tracked vs local | Config is tracked; credentials, trust state, sessions, and installed packages in the same directory are not (see `.gitignore`) | Tracked; it is part of this repo, not of the agent home |
 
+## Models
+
+This workspace runs on [OpenCode Go](https://opencode.ai/console/go). For comparing models by benchmarks when choosing `defaultModel` or subagent models, see [Julien's OpenCode Go model tracker](https://julien.cloud/opencode-go-models/) (unofficial and periodically regenerated, so newer models may be missing; check Pi's `/models` command for what is available to this workspace). Note: you can use your own model provider, but you'll need to swap out subagent model names.
+
 ## Extensions
 
 These packages are declared in `settings.json`, pinned to exact versions so Pi does not check for updates at startup. Pi's own update notice is likewise suppressed for workspace-launched sessions (`bin/lib/workspace-env.sh` sets `PI_SKIP_VERSION_CHECK=1`). Pins and the Pi pin itself move only through deliberate bumps, either manually or via the scheduled `update-versions` workflow (see `mise run update:extensions` and `mise run update:pi`):

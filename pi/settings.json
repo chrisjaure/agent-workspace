@@ -50,5 +50,6 @@
   "fullscreenCopyOnSelect": true,
   "hideThinkingBlock": true,
   "showHardwareCursor": true,
-  "radiusIntroShown": true
+  "radiusIntroShown": true,
+  "defaultTools": ["+codemode"]
 }

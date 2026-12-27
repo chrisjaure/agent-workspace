@@ -79,7 +79,7 @@ export default function recordResearchExtension(pi: ExtensionAPI): void {
 		name: "record_research",
 		label: "Record Research",
 		description:
-			"Save a Markdown research report as a flat .md file directly under docs/research/ in the current project. The filename is generated. Still return the report in your reply.",
+			"Use when asked to save  your research. Writes a Markdown research report as a .md file directly under docs/research/ in the current project.",
 		promptSnippet: "Save a Markdown research report under docs/research/",
 		promptGuidelines: [
 			"Call record_research with the full Markdown report when the research should be saved as a project file.",

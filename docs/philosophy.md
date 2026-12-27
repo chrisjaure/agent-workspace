@@ -28,7 +28,7 @@ Secondary requirements beyond malleability.
 
 I did consider a web-based GUI, since that's one of the most malleable and user-friendly surfaces available, but TUIs are an alluring ideal due to their portability. I was impressed by Zellij because it brings a lot of user-friendly features typically found in GUIs, like contextual hints and intuitive mouse controls. **Can a TUI be used by anyone?** Let's find out!
 
-It's still worth exploring a GUI, but right now, a TUI may be enough at least to iterate on initially.
+It's still worth exploring a GUI, but right now, a TUI may be enough at least to iterate on initially. The recently released [Pi Roam](https://pi.dev/roam) is an experiment in this direction and may be a better fit if you prefer a GUI.
 
 ### Why local agents and not remote agents?
 
@@ -45,6 +45,14 @@ To keep this portable, I want the workspace to be self-contained and not conflic
 ### Workarounds, not perfection
 
 Friction won't be totally removed, but there should at least be a workaround. Keybindings not working with your terminal or OS? Change them in Zellij. There should be a knob or lever to adjust most settings to avoid blockers.
+
+### Amplification & legible feedback
+
+AI amplifies human action. A metaphor I've been using to think about this is rigging from 3D animation. Rigging removed the need for animators to hand-animate every part of a model because a rig amplifies the animator's intent: move a hand, and the rest of the skeleton moves with it in realistic and bounded ways. The bounds come from the rig itself based on parameters and constraints that the animator has already baked in, and the animator can immediately play back the result and spot unnatural movements.
+
+AI agents amplify intent in a similar way. The software equivalents of a rig's constraints are lint rules and formatters, tests, types, contracts, architecture boundaries, permission rules, and CI gates. Some of these guardrails are deterministic, but some can also utilize other AI agents for enforcement, like a review agent. Even with these bounds, validation is a huge cost. The tools we have now show us only lines of code changed, but reviewing those take a lot of human effort. We can't quickly answer simple questions like, "Is this PR coherent with the architecture in the codebase?" We can't see the "shape" of a PR in the same way an animator sees a walk cycle.
+
+A malleable surface is a place to experiment with both sides of that loop: steering intent through higher-level controls and perceiving results at a glance. An overview can expose anomalies and point attention to where code review and human judgement matter most, but the underlying code must stay inspectable in layers to support human intellectual control.
 
 ## Bundled Tools
 

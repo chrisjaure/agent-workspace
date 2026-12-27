@@ -427,6 +427,22 @@ function compileRoot(text: string, root = "/ws") {
 	});
 }
 
+function writeScopedTools(wsRoot: string, names: Array<string>) {
+	return names.map((name) => {
+		const dir = path.join(wsRoot, "agents", "tester", "tools");
+		mkdirSync(dir, { recursive: true });
+		const file = path.join(dir, `${name}.ts`);
+		writeFileSync(file, "export default function scopedTool() {}\n");
+		return file;
+	});
+}
+
+function extensionPaths(argv: Array<string>) {
+	return argv.flatMap((token, index) =>
+		token === "-e" ? [argv[index + 1]] : [],
+	);
+}
+
 describe("compileDefinition validation", () => {
 	test("name mismatch is permanent", () => {
 		throwsPermanent(
@@ -628,6 +644,88 @@ describe("compileDefinition validation", () => {
 		assert.deepEqual(compiled.skillPaths, [dir]);
 		const skillIdx = compiled.argv.indexOf("--skill");
 		assert.equal(compiled.argv[skillIdx + 1], dir);
+	});
+
+	test("scoped tools load additively in both modes, sorted; stems join the subagent allowlist", () => {
+		const ws = makeWorkspace();
+		const expected = [
+			path.join(ws.root, "agents", "tester", "tools", "alpha_tool.ts"),
+			path.join(ws.root, "agents", "tester", "tools", "beta_tool.ts"),
+		];
+		writeScopedTools(ws.root, ["beta_tool", "alpha_tool"]);
+		writeFileSync(
+			path.join(ws.root, "agents", "tester", "tools", "stray.txt"),
+			"not a tool\n",
+		);
+		mkdirSync(path.join(ws.root, "agents", "tester", "tools", "nested"), {
+			recursive: true,
+		});
+		writeFileSync(
+			path.join(ws.root, "agents", "tester", "tools", "nested", "deep_tool.ts"),
+			"export default function deepTool() {}\n",
+		);
+		const sub = compile(VALID_DEF, ws.root);
+		assert.deepEqual(extensionPaths(sub.argv), expected);
+		assert.equal(sub.toolsCsv, "read,grep,alpha_tool,beta_tool");
+		assert.equal(
+			sub.argv[sub.argv.indexOf("--tools") + 1],
+			"read,grep,alpha_tool,beta_tool",
+		);
+		const root = compileRoot(VALID_DEF, ws.root);
+		assert.deepEqual(extensionPaths(root.argv), expected);
+		assert.ok(!root.argv.includes("--tools"));
+		assert.equal(root.toolsCsv, "");
+	});
+
+	test("absent subagent.tools keeps Pi defaults in argv; scoped stems still reach the permission allowlist", () => {
+		const ws = makeWorkspace();
+		const [file] = writeScopedTools(ws.root, ["alpha_tool"]);
+		const compiled = compile(
+			VALID_DEF.replace("  tools: [read, grep]\n", ""),
+			ws.root,
+		);
+		assert.deepEqual(extensionPaths(compiled.argv), [file]);
+		assert.ok(!compiled.argv.includes("--tools"));
+		assert.equal(compiled.toolsCsv, "alpha_tool");
+	});
+
+	test("present-but-empty tools with scoped tools selects only scoped tools and disables MCP once", () => {
+		const ws = makeWorkspace();
+		writeScopedTools(ws.root, ["alpha_tool"]);
+		const compiled = compile(ValidDefWith("subagent:\n  tools: []"), ws.root);
+		assert.ok(!compiled.argv.includes("--no-tools"));
+		assert.equal(compiled.argv.filter((t) => t === "--no-mcp").length, 1);
+		assert.equal(
+			compiled.argv[compiled.argv.indexOf("--tools") + 1],
+			"alpha_tool",
+		);
+		assert.equal(compiled.toolsCsv, "alpha_tool");
+		const alsoMcpEmpty = compile(
+			ValidDefWith("subagent:\n  tools: []\n  mcp: []"),
+			ws.root,
+		);
+		assert.equal(alsoMcpEmpty.argv.filter((t) => t === "--no-mcp").length, 1);
+	});
+
+	test("invalid or reserved scoped tool names are permanent", () => {
+		const bad = makeWorkspace();
+		writeScopedTools(bad.root, ["BadTool"]);
+		throwsPermanent(
+			() => compile(VALID_DEF, bad.root),
+			/invalid scoped tool name/,
+		);
+		const prefixed = makeWorkspace();
+		writeScopedTools(prefixed.root, ["mcp__alpha"]);
+		throwsPermanent(
+			() => compile(VALID_DEF, prefixed.root),
+			/invalid scoped tool name/,
+		);
+		const reserved = makeWorkspace();
+		writeScopedTools(reserved.root, ["read"]);
+		throwsPermanent(() => compile(VALID_DEF, reserved.root), /reserved/);
+		const excluded = makeWorkspace();
+		writeScopedTools(excluded.root, ["talk_to_agent"]);
+		throwsPermanent(() => compile(VALID_DEF, excluded.root), /reserved/);
 	});
 
 	test("mcp empty disables servers; selected server augments tools; unknown server is permanent", () => {

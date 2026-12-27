@@ -1,6 +1,6 @@
 # 0021. Agent-scoped tools load from the definition folder
 
-Status: accepted Date: 2026-12-26
+Status: accepted Date: 2026-12-26 (PR #51)
 
 Provenance: 01a2b300-4181-73de-8a61-f55821dcaa46
 

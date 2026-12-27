@@ -773,6 +773,50 @@ describe("compileDefinition validation", () => {
 		);
 	});
 
+	test("mcp exact tool entries take precedence over the server grant wildcard", () => {
+		const servers = { "alpha-srv": {}, beta: {} };
+		const withGrant = (tools: string, mcp: string) =>
+			VALID_DEF.replace(
+				"  tools: [read, grep]",
+				`  mcp: ${mcp}\n  tools: ${tools}`,
+			);
+		const compileWith = (text: string) => {
+			const ws = makeWorkspace(text, { mcpServers: servers });
+			return compile(text, ws.root);
+		};
+
+		// (a) Exact entries + same-server grant: no wildcard appended.
+		const exact = compileWith(
+			withGrant(
+				"[read, codemode, mcp__alpha_srv__read, mcp__alpha_srv__search]",
+				"[alpha-srv]",
+			),
+		);
+		assert.equal(
+			exact.toolsCsv,
+			"read,codemode,mcp__alpha_srv__read,mcp__alpha_srv__search",
+		);
+
+		// (b) Mixed servers: wildcard only for the bare-granted server.
+		const mixed = compileWith(
+			withGrant("[read, mcp__alpha_srv__read]", "[alpha-srv, beta]"),
+		);
+		assert.equal(mixed.toolsCsv, "read,mcp__alpha_srv__read,mcp__beta__*");
+
+		// (c) User-supplied wildcard + grant: single wildcard entry.
+		const wildcard = compileWith(
+			withGrant("[read, mcp__alpha_srv__*]", "[alpha-srv]"),
+		);
+		assert.equal(wildcard.toolsCsv, "read,mcp__alpha_srv__*");
+
+		// (d) Unknown server still permanent-errors despite exact entries.
+		const ws = makeWorkspace(VALID_DEF, { mcpServers: servers });
+		throwsPermanent(
+			() => compile(withGrant("[read, mcp__ghost__read]", "[ghost]"), ws.root),
+			/names unknown MCP server ghost/,
+		);
+	});
+
 	test("root mode: tools/mcp scoping ignored entirely; subagent argv unchanged", () => {
 		const root = compileRoot(VALID_DEF);
 		assert.equal(root.argv[0], "pi");

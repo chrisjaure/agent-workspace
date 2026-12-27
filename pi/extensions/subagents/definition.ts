@@ -538,7 +538,10 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 	// stay reachable. Server tool names normalize - to _, hence the
 	// mcp__<server>__* patterns. With a tools allowlist, appending a
 	// selected pattern filters MCP tools to it; without one,
-	// unselected servers are excluded by pattern instead. An empty
+	// unselected servers are excluded by pattern instead. An exact
+	// (or partial-glob) mcp__<server>__<tool> entry in tools takes
+	// precedence: no wildcard is appended for that server, so the
+	// per-tool list is not widened back to the whole server. An empty
 	// list disables MCP entirely. Present-but-empty tools emits
 	// --no-tools, which disables MCP tools directly as well.
 	let mcpDisabled = false;
@@ -576,7 +579,11 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 			}
 			if (def.tools.length > 0) {
 				for (const server of def.mcp) {
-					mcpToolPatterns.push(`mcp__${server.replaceAll("-", "_")}__*`);
+					const prefix = `mcp__${server.replaceAll("-", "_")}__`;
+					if (def.tools.some((tool) => tool.startsWith(prefix))) {
+						continue;
+					}
+					mcpToolPatterns.push(`${prefix}*`);
 				}
 			} else {
 				for (const known of knownServers) {

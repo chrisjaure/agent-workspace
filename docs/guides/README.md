@@ -8,6 +8,7 @@ These task-oriented guides show users how to adapt the workspace: where a settin
 - [Change how workspace tools are resolved](./tool-resolution.md)
 - [Git diff review](./git-tools.md)
 - [Change Pi agent permissions](./pi-permissions.md)
+- [Connect Pi to a SilverBullet knowledge space over MCP](./silverbullet-mcp.md)
 - [Customize Pi with skills](./pi-skills.md)
 - [Create a subagent definition](./creating-agents.md)
 - [Change the workspace theme](./workspace-theme.md)

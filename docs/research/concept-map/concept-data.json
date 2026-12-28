@@ -65,6 +65,22 @@
       }
     },
     {
+      "id": "command",
+      "cat": "structural",
+      "title": [
+        "Command"
+      ],
+      "gloss": "Human-run slash commands",
+      "inst": "workspace extensions",
+      "desc": "Slash commands a human runs in a root session, registered by workspace extensions. Running one can activate a tool that starts inactive (for example /invite opts in to peer_send). Pi built-in commands are not enumerated.",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "w": 336,
+        "h": 86
+      }
+    },
+    {
       "id": "harness",
       "cat": "structural",
       "title": [
@@ -81,26 +97,15 @@
       }
     }
   ],
-  "LINKS": [
-    [
-      "model",
-      "agent-definition",
-      "chosen in"
-    ],
-    [
-      "model",
-      "harness",
-      "driven by"
-    ],
-    [
-      "skill",
-      "agent-definition",
-      "bundled in"
-    ],
-    [
-      "tool",
-      "agent-definition",
-      "allowlisted in"
-    ]
-  ]
+  "ownerConcept": {
+    "definition": "agent-definition",
+    "skill": "skill",
+    "model": "model",
+    "tool": "tool",
+    "root": "agent-definition",
+    "package": "harness",
+    "extension": "harness",
+    "mcp": "tool",
+    "command": "command"
+  }
 }

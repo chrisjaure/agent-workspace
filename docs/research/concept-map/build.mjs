@@ -20,6 +20,19 @@ const outPath = argVal(
 
 const css = fs.readFileSync(path.join(HERE, "style.css"), "utf8");
 const clientJs = fs.readFileSync(path.join(HERE, "client.js"), "utf8");
+// Pure Node-importable modules inlined ahead of client.js in dependency
+// order; only their single export list is stripped (no imports between
+// them, so they share one script scope in the browser copy).
+const PURE_MODULES = ["skills.mjs", "hop2.mjs", "prompts.mjs"];
+const pureJs = PURE_MODULES.map((name) => {
+	const src = fs.readFileSync(path.join(HERE, name), "utf8");
+	const stripped = src.replace(/^export\s*\{[^}]*\};?\s*$/m, "");
+	if (stripped === src)
+		throw new Error(name + ": no single export list found to strip");
+	return (
+		"// --- inlined from " + name + " (export list stripped) ---\n" + stripped
+	);
+}).join("\n");
 const orig = JSON.parse(
 	fs.readFileSync(path.join(HERE, "concept-data.json"), "utf8"),
 );
@@ -37,42 +50,23 @@ const scopedModels = byType("model").filter(
 	(n) => n.detail.scopedInSettings,
 ).length;
 
-// Only the 6 structural concepts live on the canvas now.
-const STRUCT_IDS = [
-	"agent-definition",
-	"skill",
-	"model",
-	"tool",
-	"command",
-	"harness",
-];
-const structSet = new Set(STRUCT_IDS);
-const CONCEPT_FALLBACKS = {
-	command: {
-		id: "command",
-		cat: "structural",
-		title: ["Command"],
-		gloss: "Human-run slash commands",
-		inst: "workspace extensions",
-		desc: "Slash commands a human runs in a root session, registered by workspace extensions. Running one can activate a tool that starts inactive (for example /invite opts in to peer_send). Pi built-in commands are not enumerated.",
-		box: { x: 0, y: 0, w: 336, h: 86 },
-	},
-};
-const concepts = STRUCT_IDS.map((id) => {
-	const c = orig.CONCEPTS.find((x) => x.id === id) || CONCEPT_FALLBACKS[id];
-	return {
+// concept-data.json is the single home for concept identity and ownership;
+const ownerConcept = orig.ownerConcept;
+const concepts = (orig.CONCEPTS || [])
+	.filter((c) => c.cat === "structural")
+	.map((c) => ({
 		...c,
 		title: c.title.join(" "),
 		box: { x: 0, y: 0, w: 336, h: 86 },
 		today: "",
-	};
-});
+	}));
 
+const mcpServerCount = byType("mcp").length;
 const TODAY = {
-	"agent-definition": "Today: 6 AGENT.md + 1 root agent",
+	"agent-definition": `Today: ${byType("definition").length} AGENT.md + ${byType("root").length} root agent${byType("root").length === 1 ? "" : "s"}`,
 	skill: `Today: ${byType("skill").filter((n) => n.detail.origin === "workspace").length} workspace + ${byType("skill").filter((n) => n.detail.origin === "private").length} private`,
 	model: `Today: ${scopedModels} scoped · ${usedModels} in use`,
-	tool: "Today: 12 tools (3 via MCP) + 1 MCP server",
+	tool: `Today: ${byType("tool").length} tools (${byType("tool").filter((n) => n.origin === "mcp" || (n.detail && n.detail.mcpServer)).length} via MCP) + ${mcpServerCount} MCP server${mcpServerCount === 1 ? "" : "s"}`,
 	command: `Today: ${byType("command").length} commands · human-run`,
 	harness: `Today: Pi · ${byType("extension").length} local extensions · ${byType("package").length} packages`,
 };
@@ -80,7 +74,7 @@ concepts.forEach((c) => {
 	c.today = TODAY[c.id] || `Today: ${c.inst}`;
 });
 
-// Static concept edges among the 6 structural concepts only (drawn on concept focus).
+// Static concept edges among structural concepts only (drawn on concept focus).
 // Sole source for concept-focus arrows, dimming, and the inspector's Related list.
 const STATIC_SPECS = [
 	{ from: "agent-definition", to: "skill", label: "bundles" },
@@ -93,62 +87,6 @@ const STATIC_SPECS = [
 	{ from: "harness", to: "command", label: "registers" },
 	{ from: "command", to: "tool", label: "activates on run" },
 ];
-
-// Which concept owns which instance type (canonical single home).
-const OWNER_CONCEPT = {
-	definition: "agent-definition",
-	skill: "skill",
-	model: "model",
-	tool: "tool",
-	root: "agent-definition",
-	package: "harness",
-	extension: "harness",
-	mcp: "tool",
-	command: "command",
-};
-
-// MCP server exposed tools, derived from the URL tools= param in pi/mcp.json.
-const mcpConfig = JSON.parse(
-	fs.readFileSync(path.join(WORKSPACE_ROOT, "pi/mcp.json"), "utf8"),
-);
-const MCP_SERVER_NAME = "parallel-mcp-custom";
-const MCP_EXPOSED = (() => {
-	const url = new URL(mcpConfig.mcpServers[MCP_SERVER_NAME].url);
-	const prefix = "mcp__" + MCP_SERVER_NAME.replaceAll("-", "_") + "__";
-	return (url.searchParams.get("tools") || "")
-		.split(",")
-		.map((s) => s.trim())
-		.filter(Boolean)
-		.map((name) => ({ name, piTool: prefix + name, id: "__mcptool:" + name }));
-})();
-
-// MCP-exposed tools become real canonical tool cards in the tool stack.
-for (const t of MCP_EXPOSED) {
-	graph.nodes.push({
-		id: "tool:" + t.piTool,
-		type: "tool",
-		name: t.piTool,
-		label: t.name,
-		subtitle: "via parallel-mcp-custom (MCP)",
-		origin: "mcp",
-		filePath: "pi/mcp.json",
-		badges: ["MCP"],
-		summary: {},
-		detail: {
-			mcpServer: "parallel-mcp-custom",
-			piToolName: t.piTool,
-			declaredByDefinitions: [],
-		},
-	});
-	graph.edges.push({
-		source: "mcp:parallel-mcp-custom",
-		target: "tool:" + t.piTool,
-		kind: "mcp-exposes-tool",
-		explicit: true,
-		modes: ["subagent", "root"],
-		label: "exposes",
-	});
-}
 
 const esc = (s) =>
 	String(s ?? "")
@@ -208,9 +146,13 @@ function instCardContent(n) {
 	}
 	if (n.type === "skill") {
 		if (d.origin === "private") {
+			const privTitle = d.skillName || n.name || n.label;
+			const privTag = d.ownerDefinition
+				? `private · ${d.ownerDefinition}`
+				: "private";
 			return (
-				`<text class="inst-title" font-size="12" x="16" y="20.5">refactoring</text>` +
-				`<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">private · architect</text>`
+				`<text class="inst-title" font-size="12" x="16" y="20.5">${esc(privTitle)}</text>` +
+				`<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">${esc(privTag)}</text>`
 			);
 		}
 		return (
@@ -219,10 +161,13 @@ function instCardContent(n) {
 		);
 	}
 	if (n.type === "root") {
+		const rootModel = shortModel(
+			d.defaultModelResolved || d.defaultModelRaw || "unset",
+		);
 		return (
 			`<text class="inst-title" font-size="13.5" x="20" y="24">root agent</text>` +
 			`<text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">pi/settings.json</text>` +
-			`<text font-size="11.5" x="20" y="47" fill="var(--ink)">muse-ember-1.1 · root default</text>`
+			`<text font-size="11.5" x="20" y="47" fill="var(--ink)">${esc(trunc(rootModel, 36))} · root default</text>`
 		);
 	}
 	if (n.type === "tool") {
@@ -264,9 +209,10 @@ function instCardContent(n) {
 		);
 	}
 	if (n.type === "mcp") {
+		const userCount = (d.declaredByDefinitions || []).length;
 		return (
 			`<text class="inst-title" font-size="11.5" x="16" y="20.5">${esc(trunc(n.label, 36))}</text>` +
-			`<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">MCP · 1 user</text>`
+			`<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">MCP · ${userCount} user${userCount === 1 ? "" : "s"}</text>`
 		);
 	}
 	return `<text class="inst-title" font-size="12" x="14" y="21">${esc(n.label)}</text>`;
@@ -304,14 +250,17 @@ function instSVG(n) {
 	);
 }
 
-const stackBarHTML = STRUCT_IDS.map(
-	(id) =>
-		`<g class="stack-bar" data-concept-bar="${id}" tabindex="0" role="button" aria-label="Toggle instances for ${esc(id)}">` +
-		`<rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/>` +
-		`<rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/>` +
-		`<rect class="bar-box" x="0" y="0" width="336" height="28" rx="7"/>` +
-		`<text class="bar-label" x="14" y="19" font-size="11.5">▸ Show instances</text></g>`,
-).join("\n");
+const stackBarHTML = concepts
+	.map((c) => c.id)
+	.map(
+		(id) =>
+			`<g class="stack-bar" data-concept-bar="${id}" tabindex="0" role="button" aria-label="Toggle instances for ${esc(id)}">` +
+			`<rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/>` +
+			`<rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/>` +
+			`<rect class="bar-box" x="0" y="0" width="336" height="28" rx="7"/>` +
+			`<text class="bar-label" x="14" y="19" font-size="11.5">▸ Show instances</text></g>`,
+	)
+	.join("\n");
 
 const jsonScript = (id, obj) =>
 	`<script type="application/json" id="${id}">${JSON.stringify(obj).replace(/</g, "\\u003c")}</script>`;
@@ -429,7 +378,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
     <div>
       <div class="eyebrow">Concept model · Agent workspace</div>
       <h1>Workspace structure and live launcher config</h1>
-      <p class="lede">The 6 structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. No arrows at rest: click a concept or a card to see only its links; click a card to draw links to its dependency cards.</p>
+      <p class="lede">The ${concepts.length} structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. No arrows at rest: click a concept or a card to see only its links; click a card to draw links to its dependency cards.</p>
       <div><span class="banner">Declared launcher config · not live session state</span></div>
     </div>
     <div class="controls">
@@ -491,16 +440,17 @@ ${stackBarHTML}
 </div>
 
 ${jsonScript("graph-data", graph)}
-${jsonScript("concept-data", { concepts, staticSpecs: STATIC_SPECS, ownerConcept: OWNER_CONCEPT })}
-${jsonScript("instance-data", { cardDim: CARD_DIM, mcpExposed: MCP_EXPOSED })}
+${jsonScript("concept-data", { concepts, staticSpecs: STATIC_SPECS, ownerConcept })}
+${jsonScript("instance-data", { cardDim: CARD_DIM })}
 
 <script>
+${pureJs}
 ${clientJs}</script>
 </body>
 </html>
 `;
 
-new vm.Script(clientJs, { filename: "client.js" });
+new vm.Script(pureJs + "\n" + clientJs, { filename: "concept-map-inline.js" });
 fs.writeFileSync(outPath, html);
 console.log(
 	"wrote " +

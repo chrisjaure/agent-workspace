@@ -12,7 +12,7 @@ mise run map:verify                                      # same as verify.mjs
 
 ## Agent iteration loop
 
-1. **Edit the right file** (table below). Browser behavior goes in `client.js` (plain script now, no template-literal escaping); page assembly, card dimensions/labels, and the `Today:` lines go in `build.mjs`.
+1. **Edit the right file** (table below). Browser behavior goes in `client.js` (plain script now, no template-literal escaping); prompt templates go in `prompts.mjs`, workspace-skill resolution in `skills.mjs`, two-hop paths in `hop2.mjs` (pure modules inlined by the build); page assembly, card dimensions/labels, and the `Today:` lines go in `build.mjs`.
 2. **Syntax-check before building**: `node --check client.js` (the build also runs a `vm.Script` gate over the inlined script and fails first).
 3. **Rebuild**: `node build.mjs` writes the committed `../workspace-concept-map.html`. `verify.mjs` rebuilds to `/tmp/workspace-map-verify.html` instead, so it never dirties the tree.
 4. **Verify and look**: `node verify.mjs --shots`, then read the screenshots in `/tmp/workspace-map-shots/` (`shot-rest`, `shot-focus-architect`, `shot-simulate`, `shot-focus-root`). Assertions are count-based (concepts visible at rest, links per focus); update them in `verify.mjs` when a change intentionally alters counts.
@@ -25,13 +25,16 @@ mise run map:verify                                      # same as verify.mjs
 | --- | --- |
 | `extract.mjs` | Graph builder: wraps `pi/extensions/subagents/definition.ts` (`compileDefinition`) plus settings/mcp/skills, `pi/extensions/` entry points on disk. New node/edge kinds start here |
 | `build.mjs` | Assembler: loads graph + data, inlines `style.css` and `client.js`, writes the single HTML file. Card sizes (`CARD_DIM`), subtitle lines (`CT`/`CL`), body copy, and `Today:` counts live here; a new node type needs a `CARD_DIM` entry or layout falls back silently |
-| `client.js` | All browser logic: layout, stacks, focus links, inspector, pan/zoom, and prompt generation (Scope skills / Change model / Restrict MCP templates run in the browser from embedded graph data). Edit here for behavior changes |
+| `client.js` | Browser logic: layout, stacks, focus links, inspector, pan/zoom, and prompt state/DOM wiring (templates live in `prompts.mjs`). Edit here for behavior changes |
+| `prompts.mjs` | Pure prompt builders (Scope skills / Change model / Restrict MCP templates); inlined by the build, called from `client.js` with prompt state |
+| `skills.mjs` | Pure workspace-skill resolution (`effectiveSkillNames`); inlined by the build |
+| `hop2.mjs` | Pure two-hop focus paths (`hop2Edges`, caller supplies the first-edge predicate); inlined by the build |
 | `style.css` | Page and SVG styling (inlined by the build) |
-| `concept-data.json` | The 6 structural concepts and their curated links |
+| `concept-data.json` | Concepts (structural ones are filtered to the canvas, in JSON order) and `ownerConcept`; concept links are `STATIC_SPECS` in `build.mjs` |
 | `verify.mjs` / `test-extract.mjs` | Loop tools above; not CI gates |
 
 ## Framing notes
 
 - Agent-designer view: all 6 concepts are visible on load with stacks collapsed; a focus link auto-expands the stacks it lands in. Canvas width is fixed (3 columns).
-- Every structural concept with children needs a stack bar: `build.mjs` generates bars from `STRUCT_IDS`, and `computeLayout` dereferences the bar for open stacks. A missing bar throws mid-refresh and silently drops links.
+- Every structural concept with children needs a stack bar: `build.mjs` generates bars from the structural concepts filtered (`cat === "structural"`) from `concept-data.json` in JSON order, and `computeLayout` dereferences the bar for open stacks. A missing bar throws mid-refresh and silently drops links.
 - Output (`../workspace-concept-map.html`) is committed so the PR shows the current state; rebuild after config or generator edits and commit the result together.

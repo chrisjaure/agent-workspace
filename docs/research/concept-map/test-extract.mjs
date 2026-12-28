@@ -111,7 +111,17 @@ try {
 	);
 	writeFileSync(
 		path.join(fx, "pi/mcp.json"),
-		JSON.stringify({ mcpServers: { "srv-one": {} } }),
+		JSON.stringify({
+			mcpServers: {
+				"srv-one": {
+					url: "https://example.com/mcp?tools=alpha_tool,alpha_tool,beta_tool",
+				},
+				"srv-stdio": { command: "node", args: ["server.js"] },
+				"srv-orphan": {
+					url: "https://example.com/orphan?tools=orphan_tool",
+				},
+			},
+		}),
 	);
 
 	function makeAgent(name, extraFm) {
@@ -142,7 +152,7 @@ try {
 		"  - mode-trace",
 		"subagent:",
 		"  tools: [read]",
-		"  mcp: [srv-one]",
+		"  mcp: [srv-one, srv-stdio]",
 		"  max_turns: 7",
 	]);
 
@@ -230,7 +240,80 @@ try {
 	assert.equal(fxEdges("root:agent", "root-default-tool").length, 4);
 	assert.equal(fxEdges("root:agent", "root-package").length, 0);
 	assert.equal(fxEdges("root:agent", "root-default-model").length, 1);
+
+	// MCP fixture: second URL server, stdio server, 0-declarer server.
+	const srvOne = fxMap.get("mcp:srv-one");
+	assert.deepEqual(
+		srvOne.detail.exposedToolNames,
+		["alpha_tool", "beta_tool"],
+		"tools= deduped per server",
+	);
+	assert.deepEqual(srvOne.detail.declaredByDefinitions, ["agent-explicit"]);
+	assert.ok(fxMap.get("tool:mcp__srv_one__alpha_tool"), "alpha MCP tool node");
+	assert.ok(fxMap.get("tool:mcp__srv_one__beta_tool"), "beta MCP tool node");
+	assert.deepEqual(
+		fxMap.get("tool:mcp__srv_one__alpha_tool").detail.declaredByDefinitions,
+		[],
+		"MCP tool has no subagent.tools declarers",
+	);
+	assert.equal(
+		fxEdges("mcp:srv-one", "mcp-exposes-tool").length,
+		2,
+		"mcp-exposes-tool edges",
+	);
+	assert.equal(
+		fxEdges("definition:agent-explicit", "declares-mcp").length,
+		2,
+		"declares-mcp edges to srv-one + srv-stdio",
+	);
+	const stdio = fxMap.get("mcp:srv-stdio");
+	assert.deepEqual(stdio.detail.exposedToolNames, [], "stdio exposes none");
+	assert.deepEqual(stdio.detail.declaredByDefinitions, ["agent-explicit"]);
+	assert.equal(
+		fxGraph.nodes.filter(
+			(n) => n.type === "tool" && n.detail.mcpServer === "srv-stdio",
+		).length,
+		0,
+	);
+	const orphan = fxMap.get("mcp:srv-orphan");
+	assert.deepEqual(orphan.detail.declaredByDefinitions, [], "0 declarers");
+	assert.deepEqual(orphan.detail.exposedToolNames, ["orphan_tool"]);
+	assert.ok(fxMap.get("tool:mcp__srv_orphan__orphan_tool"));
+	assert.deepEqual(
+		fxMap.get("tool:mcp__srv_orphan__orphan_tool").detail.declaredByDefinitions,
+		[],
+	);
 } finally {
 	rmSync(fx, { recursive: true, force: true });
+}
+// Cross-server MCP tool collision (foo-bar / foo_bar normalize alike).
+const fx2 = mkdtempSync(path.join(tmpdir(), "ws-map-fixture-collide-"));
+try {
+	mkdirSync(path.join(fx2, "pi/skills"), { recursive: true });
+	mkdirSync(path.join(fx2, "agents"), { recursive: true });
+	writeFileSync(
+		path.join(fx2, "pi/settings.json"),
+		JSON.stringify({
+			defaultModel: "prov/model-a",
+			enabledModels: ["prov/model-a"],
+			packages: [],
+		}),
+	);
+	writeFileSync(
+		path.join(fx2, "pi/mcp.json"),
+		JSON.stringify({
+			mcpServers: {
+				"foo-bar": { url: "https://a.example/mcp?tools=same_tool" },
+				foo_bar: { url: "https://b.example/mcp?tools=same_tool" },
+			},
+		}),
+	);
+	assert.throws(
+		() => buildGraph(fx2),
+		/duplicate MCP tool mcp__foo_bar__same_tool.*foo-bar.*foo_bar/,
+		"cross-server collision names servers/tool",
+	);
+} finally {
+	rmSync(fx2, { recursive: true, force: true });
 }
 console.log("test-extract: all assertions passed");

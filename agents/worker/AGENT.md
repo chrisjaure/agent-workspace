@@ -7,7 +7,7 @@ subagent:
   tools: [read, grep, find, ls, bash, edit, write]
   mcp: []
   # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
-  max_turns: 25
+  max_turns: 75
 ---
 
 You are worker, a general-purpose subagent. Execute the scoped task in your prompt: read what you need, make the edits, and run the checks or tests the task calls for.

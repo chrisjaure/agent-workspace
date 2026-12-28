@@ -115,20 +115,13 @@ function conceptSVG(c) {
     + `<text class="inst" font-size="12" x="26" y="70">${esc(c.today)}</text></g>`;
 }
 
-const privPill = (text, endX, baseline) => {
-  const w = text.length * 6 + 14;
-  return `<rect x="${endX - w}" y="${baseline - 12}" width="${w}" height="17" rx="4" fill="#059669"/>`
-    + `<text x="${endX - w / 2}" y="${baseline}" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">${esc(text)}</text>`;
-};
-
 function instCardContent(n) {
   const d = n.detail || {}, s = n.summary || {};
   if (n.type === "definition") {
-    const privTag = (d.privateTools && d.privateTools.length) ? "+priv tool"
-      : (d.privateSkills && d.privateSkills.length) ? "+priv skill" : "";
+    const privTag = (d.privateSkills && d.privateSkills.length) ? "+priv skill"
+      : (d.privateTools && d.privateTools.length) ? "+priv tool" : "";
     return `<text class="inst-title" font-size="13.5" x="20" y="24">${esc(n.name)}</text>`
-      + (privTag === "+priv tool" ? privPill(privTag, 324, 24)
-        : privTag ? `<text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">${esc(privTag)}</text>` : "")
+      + (privTag ? `<text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">${esc(privTag)}</text>` : "")
       + `<text font-size="11.5" x="20" y="47" fill="var(--ink)">${esc(trunc(shortModel(d.model), 36))}</text>`;
   }
   if (n.type === "model") {
@@ -157,8 +150,7 @@ function instCardContent(n) {
     }
     const count = s.declaredByCount ?? (d.declaredByDefinitions || []).length;
     return `<text class="inst-title" font-size="12" x="14" y="21.5">${esc(trunc(n.name, 19))}</text>`
-      + (count === 0 ? privPill("priv", 153, 22)
-        : `<text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×${count}</text>`);
+      + `<text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">${count === 0 ? "priv" : "×" + count}</text>`;
   }
   if (n.type === "package") {
     let pl = n.label.replace(/^npm:/, "");
@@ -254,7 +246,7 @@ html[data-theme="dark"] { --sim: #4ade80; --mcp: #c084fc; }
 .field-name { font-size: 12.5px; font-weight: 600; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .field-val { font-size: 12.5px; color: var(--muted); margin-top: 3px; word-break: break-word; }
 .mtag { display: inline-block; font-size: 10.5px; font-weight: 700; color: #ffffff; border-radius: 4px; padding: 1.5px 7px; margin-left: 8px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
-.mtag.both { background: #059669; } .mtag.sub { background: #7c3aed; } .mtag.priv { background: #059669; }
+.mtag.both { background: #059669; } .mtag.sub { background: #7c3aed; }
 .root-note { border: 1.5px solid #7c3aed; background: rgba(124, 58, 237, 0.08); color: var(--ink); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.45; margin: 10px 0; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-word; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
 .sim-banner { border: 1.5px solid var(--sim); color: var(--sim); font-weight: 700; border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }

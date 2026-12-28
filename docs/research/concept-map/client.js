@@ -456,7 +456,7 @@
       ["subagent.tools", '<span class="mtag sub">subagent only</span>', (d.declaredTools || []).join(", ") || "unset"],
       ["subagent.mcp", '<span class="mtag sub">subagent only</span>', mcpVal],
       ["subagent.max_turns", '<span class="mtag sub">subagent only</span>', (d.maxTurns || "") + " (enforced only in talk_to_agent; validated in both modes)"],
-      ["private tools", '<span class="mtag priv">loaded via -e (both)</span>', (d.privateTools || []).join(", ") || "none"],
+      ["private tools", '<span class="mtag both">both modes</span>', (d.privateTools || []).join(", ") || "none"],
       ["private skills", '<span class="mtag both">both modes</span>', (d.privateSkills || []).join(", ") || "none"]
     ];
     return rows.map(function (r) {

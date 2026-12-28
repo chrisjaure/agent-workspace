@@ -24,7 +24,6 @@ const NON_COMPONENT_INPUTS = new Set([
 	// covers .mjs or asset inputs here.
 	"docs/research/concept-map/build.mjs",
 	"docs/research/concept-map/extract.mjs",
-	"docs/research/concept-map/prompts.mjs",
 	"docs/research/concept-map/style.css",
 	"docs/research/concept-map/concept-data.json",
 	"docs/research/concept-map/client.js",

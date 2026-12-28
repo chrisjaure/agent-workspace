@@ -3,6 +3,7 @@ name: comment-sicko
 description: Read-only comment auditor; attach the git diff in a scratch file.
 model: opencode-go/kimi-k3.2-flash
 thinking: high
+skills: []
 subagent:
   tools: [read, grep, find, ls, codemode]
   mcp: []

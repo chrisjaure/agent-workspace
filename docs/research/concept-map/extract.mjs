@@ -102,6 +102,25 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
   const modelIds = new Set(enabledModels);
   for (const r of defRecords) modelIds.add(r.def.model);
 
+  // pi-blackhole worker models: Observer/Reflector/Dropper (plus fallbacks and
+  // the generic model key) run on their own models, not the session model.
+  const blackholeRoles = new Map();
+  const addBhRole = (modelId, role) => {
+    if (!blackholeRoles.has(modelId)) blackholeRoles.set(modelId, new Set());
+    blackholeRoles.get(modelId).add(role);
+    modelIds.add(modelId);
+  };
+  try {
+    const bh = JSON.parse(readFileSync(path.join(workspaceRoot, "pi", "pi-blackhole", "pi-blackhole-config.json"), "utf8"));
+    for (const [key, role] of [["model", "worker"], ["observerModel", "observer"], ["reflectorModel", "reflector"], ["dropperModel", "dropper"]]) {
+      const m = bh[key];
+      if (m && m.provider && m.id) addBhRole(`${m.provider}/${m.id}`, role);
+    }
+    for (const [key, role] of [["observerFallbackModels", "observer fallback"], ["reflectorFallbackModels", "reflector fallback"], ["dropperFallbackModels", "dropper fallback"]]) {
+      for (const m of bh[key] || []) if (m && m.provider && m.id) addBhRole(`${m.provider}/${m.id}`, role);
+    }
+  } catch { /* blackhole config absent: no worker-model links */ }
+
   function resolveModelId(rawModel) {
     if (modelIds.has(rawModel)) return rawModel;
     const suffix = `/${rawModel}`;
@@ -130,7 +149,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
   const types = [
     { id: "root", label: "Root collaborator", scopeNote: "Root session configured by pi/settings.json; not an AGENT.md definition." },
     { id: "definition", label: "Agent definitions", scopeNote: "model, thinking, skills apply in both launch modes; subagent.* applies only to talk_to_agent launches; subagent.max_turns is enforced only for subagents." },
-    { id: "model", label: "Models", scopeNote: "Enabled models from pi/settings.json plus any model referenced by a definition. Enabled means in model scope, not used." },
+    { id: "model", label: "Models", scopeNote: "Scoped models (enabledModels in pi/settings.json, Pi's cycling subset, not the full available catalog) plus any model referenced by a definition or a pi-blackhole worker." },
     { id: "skill", label: "Skills", scopeNote: "Workspace skills in pi/skills/ load via discovery when skills is omitted. Private skills under agents/<name>/skills/ always load." },
     { id: "tool", label: "Tools", scopeNote: "Plain tool names from subagent.tools, root defaultTools (+mod), and private scoped tools. MCP wildcards are modeled on MCP server nodes and in compiledToolTokens." },
     { id: "mcp", label: "MCP servers", scopeNote: "Servers in pi/mcp.json. subagent.mcp scoping applies only to talk_to_agent launches; mcp: [] passes --no-mcp there." },
@@ -157,7 +176,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       defaultModel: rootDefaultModelRaw === rootDefaultModelResolved ? rootDefaultModelResolved : `${rootDefaultModelRaw} -> ${rootDefaultModelResolved}`,
       defaultThinkingLevel: String(settings.defaultThinkingLevel ?? ""),
       defaultTools: rootDefaultToolTokens.join(", ") || "(pi defaults)",
-      enabledModels: enabledModels.length,
+      scopedModels: enabledModels.length,
       packages: packages.length,
       workspaceSkills: `${workspaceSkills.length} (via discovery)`,
     },
@@ -167,17 +186,19 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       defaultModelMatchedBySuffix: rootDefaultModelRaw !== rootDefaultModelResolved,
       defaultThinkingLevel: settings.defaultThinkingLevel ?? null,
       defaultToolsRaw: rootDefaultToolTokens,
-      enabledModels,
+      scopedModels: enabledModels,
       packageSpecs: packages,
       skillDiscovery: "workspace (pi/skills)",
     },
   });
 
+  let blackholePackageId = null;
   for (const p of packages) {
     const clean = String(p).replace(/^npm:/, "");
     const lastAt = clean.lastIndexOf("@");
     const nameOnly = lastAt > 0 ? clean.slice(0, lastAt) : clean;
     const id = `package:${p}`;
+    if (nameOnly === "pi-blackhole") blackholePackageId = id;
     pushNode({
       id,
       type: "package",
@@ -197,13 +218,15 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
   for (const modelId of sortedModelIds) {
     const id = `model:${modelId}`;
     const usedBy = defRecords.filter((r) => resolveModelId(r.def.model) === modelId).map((r) => r.def.name);
-    const enabled = enabledModels.includes(modelId);
+    const scoped = enabledModels.includes(modelId);
     const isRootDefault = modelId === rootDefaultModelResolved;
     const badges = [];
     if (isRootDefault) badges.push("root default");
-    if (enabled) badges.push("enabled");
-    else badges.push("not in enabledModels");
+    if (scoped) badges.push("scoped");
+    else badges.push("not scoped");
     badges.push(usedBy.length ? `used by ${usedBy.length}` : "unused by definitions");
+    const bhRoles = [...(blackholeRoles.get(modelId) || [])];
+    if (bhRoles.length) badges.push(`pi-blackhole ${bhRoles.join(", ")}`);
     pushNode({
       id,
       type: "model",
@@ -215,20 +238,27 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       badges,
       summary: {
         provider: modelId.includes("/") ? modelId.slice(0, modelId.indexOf("/")) : "unqualified",
-        enabledInSettings: enabled,
+        scopedInSettings: scoped,
         usedByDefinitions: usedBy.length,
       },
       detail: {
         modelId,
         shortName: shortModelName(modelId),
-        enabledInSettings: enabled,
+        scopedInSettings: scoped,
         isRootDefault,
         referencedByDefinitions: usedBy,
         referencedCount: usedBy.length,
+        blackholeRoles: bhRoles,
       },
     });
     if (modelId === rootDefaultModelResolved) {
       pushEdge({ source: "root:collaborator", target: id, kind: "root-default-model", explicit: true, modes: ["root"], label: "defaultModel" });
+    }
+  }
+
+  if (blackholePackageId) {
+    for (const [modelId, roles] of blackholeRoles) {
+      pushEdge({ source: blackholePackageId, target: `model:${modelId}`, kind: "uses-model", explicit: true, modes: ["subagent", "root"], label: `pi-blackhole ${[...roles].join(", ")}` });
     }
   }
 

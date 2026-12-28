@@ -22,7 +22,8 @@ const orig = JSON.parse(fs.readFileSync(path.join(HERE, "concept-data.json"), "u
 const graph = graphPath ? JSON.parse(fs.readFileSync(graphPath, "utf8")) : buildGraph(WORKSPACE_ROOT);
 
 const byType = (t) => graph.nodes.filter((n) => n.type === t);
-const usedModels = byType("model").filter((n) => (n.detail.referencedCount || 0) > 0).length;
+const usedModels = byType("model").filter((n) => (n.detail.referencedCount || 0) > 0 || (n.detail.blackholeRoles || []).length > 0).length;
+const scopedModels = byType("model").filter((n) => n.detail.scopedInSettings).length;
 
 // Only the 6 structural concepts live on the canvas now.
 const STRUCT_IDS = ["agent-definition", "skill", "model", "tool", "harness", "surface"];
@@ -35,7 +36,7 @@ const concepts = STRUCT_IDS.map((id) => {
 const TODAY = {
   "agent-definition": "Today: 6 AGENT.md + 1 collab agent",
   skill: `Today: ${byType("skill").filter((n) => n.detail.origin === "workspace").length} workspace + ${byType("skill").filter((n) => n.detail.origin === "private").length} private`,
-  model: `Today: ${byType("model").length} enabled · ${usedModels} in use`,
+  model: `Today: ${scopedModels} scoped · ${usedModels} in use`, 
   tool: "Today: 12 tools (3 via MCP) + 1 MCP server",
   harness: `Today: Pi · ${byType("extension").length} local extensions · ${byType("package").length} packages`,
   surface: `Today: Zellij · ${byType("surface").length} config artifacts · off by default`,
@@ -126,9 +127,12 @@ function instCardContent(n) {
   }
   if (n.type === "model") {
     const used = (d.referencedCount || 0) > 0;
+    const bhRoles = d.blackholeRoles || [];
     const label = (d.isRootDefault ? "★ " : "") + (d.shortName || shortModel(n.label));
+    const sub = used ? "used ×" + d.referencedCount
+      : bhRoles.length ? "blackhole: " + bhRoles.join(", ") : "unused";
     return `<text class="inst-title" font-size="10.5" x="12" y="16">${esc(trunc(label, 23))}</text>`
-      + `<text class="${used ? "inst-sub used-line" : "inst-micro"}" font-size="10" x="12" y="32">${used ? "used ×" + d.referencedCount : "unused"}${d.isRootDefault ? " · root default" : ""}</text>`;
+      + `<text class="${used || bhRoles.length ? "inst-sub used-line" : "inst-micro"}" font-size="10" x="12" y="32">${esc(trunc(sub, 27))}${d.isRootDefault ? " · root default" : ""}</text>`;
   }
   if (n.type === "skill") {
     if (d.origin === "private") {
@@ -288,7 +292,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 .inst-node.selected .inst-box { stroke-width: 3; stroke: var(--edge-hi); }
 .inst-node.related .inst-box { stroke-width: 2; stroke: var(--s-accent); }
 .inst-node.dimmed-inst { opacity: 0.6; }
-.mode-root .sub-row { opacity: 0.26; }
 
 
 /* Edges */
@@ -332,13 +335,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
   </header>
 
   <div class="controls-line" aria-label="Map controls">
-    <label>Mode
-      <select id="mode-select">
-        <option value="all" selected>All modes</option>
-        <option value="subagent">talk_to_agent (subagent)</option>
-        <option value="root">Peer root (bench agent)</option>
-      </select>
-    </label>
     <label><input type="checkbox" id="context-toggle"> Harness + Surface</label>
     <button type="button" class="btn sim" id="simulate-btn" aria-pressed="false">Simulate: scope architect to 2 skills</button>
   </div>

@@ -15,6 +15,10 @@ for (const e of real.edges) {
   assert.ok(nodeMap.has(e.source) && nodeMap.has(e.target), `edge endpoint resolves: ${e.source} -> ${e.target}`);
   assert.ok(e.explicit || e.kind === "inherits-skill-discovery", `non-explicit edge kind: ${e.kind}`);
 }
+const bhEdges = real.edges.filter((e) => e.kind === "uses-model");
+assert.ok(bhEdges.length >= 3, "pi-blackhole links to its worker models");
+assert.ok(bhEdges.some((e) => e.target === "model:opencode-go/beam-contributor"), "beam-contributor (available, not scoped) is a model node");
+assert.ok(nodeMap.get("model:opencode-go/beam-contributor").detail.blackholeRoles.length > 0, "beam-contributor carries blackhole roles");
 const arch = nodeMap.get("definition:architect");
 assert.equal(arch.detail.skillDiscovery, "inherited");
 assert.equal(arch.detail.privateSkills.length, 1);

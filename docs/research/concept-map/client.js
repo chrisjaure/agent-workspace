@@ -39,7 +39,7 @@
   var BAR_LABELS = {
     "agent-definition": ["6 definitions + collab agent", "6 definitions + collab agent"],
     "skill": ["7 workspace + 1 private skills", "8 skill cards"],
-    "model": ["12 models (3 in use)", "12 model cards"],
+    "model": ["13 models (6 in use)", "13 model cards"],
     "tool": ["12 tools (3 via MCP) + 1 MCP server", "12 tools (3 via MCP) + 1 MCP server"],
     "harness": [graph.nodes.filter(function (n) { return n.type === "extension"; }).length + " extensions + " + graph.nodes.filter(function (n) { return n.type === "package"; }).length + " packages", "harness cards"],
     "surface": [graph.nodes.filter(function (n) { return n.type === "surface"; }).length + " Zellij artifacts", "surface cards"]
@@ -51,7 +51,7 @@
 
   // Default: only the Agent definition stack is open (collab agent + 6 definitions); no focus, no arrows.
   var state = {
-    selType: null, selId: null, mode: "all",
+    selType: null, selId: null,
     expandedConcepts: { "agent-definition": true },
     simulate: false,
     contextVisible: false,
@@ -86,10 +86,6 @@
     g.style.display = visible ? "" : "none";
   }
 
-  function modePass(e) {
-    if (state.mode === "all") return true;
-    return (e.modes || []).indexOf(state.mode) >= 0;
-  }
   function incidentEdges(id) {
     return graph.edges.filter(function (e) { return e.source === id || e.target === id; });
   }
@@ -131,9 +127,7 @@
           bg.setAttribute("data-open", open ? "true" : "false");
           bg.style.display = "";
           var lbl = bg.querySelector(".bar-label");
-          if (cid === "tool" && state.mode === "root") {
-            lbl.textContent = (open ? "▾ " : "▸ ") + "12 subagent tools + MCP (ignored in peer root)";
-          } else if (open) {
+          if (open) {
             lbl.textContent = "▾ " + BAR_LABELS[cid][0];
           } else {
             lbl.textContent = "▸ Show " + BAR_LABELS[cid][0];
@@ -324,10 +318,9 @@
   }
 
   function focusEdgePasses(e, sel) {
-    if (!modePass(e)) return false;
     if (e.explicit) {
       var other = e.source === sel ? e.target : e.source;
-      if (other && nodeById[other] && nodeById[other].type === "package" && e.kind !== "root-package") return false;
+      if (other && nodeById[other] && nodeById[other].type === "package" && e.kind !== "root-package" && e.kind !== "uses-model") return false;
       return true;
     }
     if (e.kind === "inherits-skill-discovery" && e.source === sel) {
@@ -377,7 +370,6 @@
   }
 
   function updateClasses() {
-    document.body.classList.toggle("mode-root", state.mode === "root");
     var selConceptLinks = state.selType === "concept" ? relatedConceptIds(state.selId) : null;
     document.querySelectorAll("#concept-nodes .node").forEach(function (g) {
       var id = g.getAttribute("data-id");
@@ -409,7 +401,7 @@
     document.querySelectorAll("#instance-nodes .inst-node").forEach(function (g) {
       var id = g.getAttribute("data-id");
       g.classList.toggle("selected", state.selType === "instance" && id === state.selId);
-      g.classList.toggle("related", !!related && related[id] && id !== state.selId);
+      g.classList.toggle("related", !!related && !!related[id] && id !== state.selId);
       g.classList.toggle("dimmed-inst", !!related && !related[id]);
       g.classList.toggle("sim-target", state.simulate && (id === SIM_TARGETS[0] || id === SIM_TARGETS[1]));
     });
@@ -465,14 +457,10 @@
   }
   function definitionInspector(n) {
     var d = n.detail;
-    var rootNote = state.mode === "root"
-      ? '<div class="root-note" id="root-mode-note"><b>Peer root mode:</b> subagent.tools and subagent.mcp are ignored by root argv; subagent.max_turns is validated but not enforced. Root argv carries no --tools / --no-mcp flags. Private tools still load via -e, and model / thinking / skills still apply.</div>'
-      : "";
     var html = simBanner()
       + '<div class="detail-head"><span class="tag s">definition</span><h2>' + esc(n.name) + "</h2></div>"
       + '<p class="detail-inst">' + esc(n.filePath || "") + "</p>"
       + '<p class="detail-desc">' + esc(d.description || "") + "</p>"
-      + rootNote
       + "<h3>Launch fields by mode</h3>" + launchFieldsByMode(d, n.id)
       + "<h3>Compiled subagent tool allowlist</h3><div class='mono'>" + esc(d.compiledToolsCsv || "") + "</div>"
 
@@ -563,7 +551,7 @@
     inspector.innerHTML = simBanner()
       + "<h2>Inspector</h2>"
       + "<p>Click any card to draw links to its dependency cards (models, skills, tools, MCP servers, packages). Stack bars open a concept's full card stack.</p>"
-      + kv([["definitions", "6 AGENT.md + 1 collab agent"], ["skills", "7 workspace + 1 private"], ["models", "12 enabled · 3 in use"],
+      + kv([["definitions", "6 AGENT.md + 1 collab agent"], ["skills", "7 workspace + 1 private"], ["models", "12 scoped · 6 in use"],
           ["tools", "12 tools (3 via MCP) + 1 MCP server"], ["local extensions", graph.nodes.filter(function (n) { return n.type === "extension"; }).length], ["packages", graph.nodes.filter(function (n) { return n.type === "package"; }).length], ["mcp servers", 1], ["surface artifacts", graph.nodes.filter(function (n) { return n.type === "surface"; }).length]])
       + '<p class="note">Agent-designer view: <b>Harness</b> and <b>Surface</b> are off-screen until you tick <b>Harness + Surface</b>, expand all, or follow a link into them. Use <b>Collapse all</b> for the pure concept map.</p>';
   }
@@ -615,6 +603,7 @@
 
   // ---------- wiring (event delegation handles re-rendered nodes) ----------
   svg.addEventListener("click", function (ev) {
+    if (lastDragMoved) { lastDragMoved = false; return; }
     var bar = ev.target.closest ? ev.target.closest(".stack-bar") : null;
     if (bar) {
       ev.stopPropagation();
@@ -663,9 +652,6 @@
     var dark = root.getAttribute("data-theme") !== "dark";
     root.setAttribute("data-theme", dark ? "dark" : "light");
     this.setAttribute("aria-pressed", dark ? "true" : "false");
-  });
-  document.getElementById("mode-select").addEventListener("change", function (ev) {
-    state.mode = ev.target.value; refresh(); renderInspector();
   });
   document.getElementById("simulate-btn").addEventListener("click", function () { setSimulate(!state.simulate); });
   inspector.addEventListener("click", function (ev) {
@@ -724,7 +710,9 @@
     zoomAt(p.x, p.y, Math.exp(-ev.deltaY * 0.0012));
   }, { passive: false });
   var drag = null;
+  var lastDragMoved = false;
   svg.addEventListener("pointerdown", function (ev) {
+    lastDragMoved = false;
     drag = { x: ev.clientX, y: ev.clientY, tx: state.tx, ty: state.ty, moved: false,
       onNode: !!(ev.target.closest && ev.target.closest(".node, .inst-node, .stack-bar")) };
   });
@@ -738,7 +726,9 @@
       state.tx = drag.tx + dx / scale; state.ty = drag.ty + dy / scale; applyTransform();
     }
   });
-  svg.addEventListener("pointerup", function () { drag = null; svg.classList.remove("dragging"); });
+  function endDrag() { lastDragMoved = !!(drag && drag.moved); drag = null; svg.classList.remove("dragging"); }
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
 
   refresh();
   fit();

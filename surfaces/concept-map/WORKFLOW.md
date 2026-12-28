@@ -34,7 +34,7 @@ Checkpoints 1-3 from PLAN.md, decomposed. "Owner" is the executing agent; review
 | 2.2 | Demote `verify.mjs` in `docs/research/concept-map/README.md` (moves with sources in 3.1): local manual only, unpinned, not a CI gate | worker (doc edit) | 2.1 |
 | 2.3 | Second opinion on checkpoint boundary: fixture-only tests, discovery proven, CI-safe? | advisor (brief, read-only, attach PLAN.md + test file) | 2.1, 2.2 |
 | 3.1 | Move sources to `surfaces/concept-map/`; update named consumers (`map:build`/`map:verify` paths, `CONCEPT_MAP_ENTRY_TESTS` keys in `scripts/affected.ts`, `check:extension` sources in `mise.toml`, depth-relative root in `extract.mjs`, `NON_COMPONENT_INPUTS`); prove touching `surfaces/concept-map/extract.mjs` selects `tests/concept-map.test.ts` | worker | Checkpoint 2 committed (its SHA pins archival in 3.4) |
-| 3.2 | `bench map` shim (executable commit, shellcheck sources entry, default `bin/bench` activation accepted, `--json` stdout clean, `--open` opt-in, pinned output path) + `bin/README.md` row | worker | 3.1 |
+| 3.2 | `bench map` shim (Node, agents precedent; executable, `check:extension` sources entry, default `bin/bench` activation accepted, `--json` stdout clean, `--open` opt-in, pinned output path) + root `README.md` table row | worker | 3.1 |
 | 3.3 | Gitignore pinned `surfaces/concept-map/output/`; remove tracked HTML; repoint `build.mjs`/extract-CLI default writes into `output/` cwd-independently | worker | 3.1 |
 | 3.4 | Update research record in place: pointers to `surfaces/concept-map/` home, `bench map`, output path; record stays in tree (archival deferred post-merge, see 3.4b) | worker | 3.1 |
 | 3.4b | Post-merge: delete the record, move its README row to Archived pinned to the squash-merge SHA, update TODO links | orchestrator (root agent/human; after squash merge, not a checkpoint commit) | squash SHA known |
@@ -66,7 +66,7 @@ All coordination is through files the next agent reads:
 - Checkpoint 4 usage logging has no agent owner (4.1, gap). If nobody logs real use, the retire pivot in PLAN.md cannot trigger on evidence.
 - Parallel review (1.5-1.7) is safe only because all three are read-only; worker subtasks must stay sequential where they share the generated HTML.
 - The `agent-browser` pinning question is open research, not a subtask, until Checkpoint 2's pivot actually triggers.
-- `bench map` description wording is constrained by `tests/docs-check.sh` (verbatim match with `bin/README.md`); 3.2 fails that check loudly if wrong, which is the desired failure mode.
+- `bench map` description wording is constrained by `tests/docs-check.sh` (verbatim match with root `README.md` table); 3.2 fails that check loudly if wrong, which is the desired failure mode.
 - Landing hazards pinned in PLAN.md (consumers, shellcheck sources, activation vs `--json`, output/`--open`, archival SHA): if a pin proves wrong mid-execution, stop and amend PLAN.md through the orchestrator instead of improvising.
 
 Counts actually taken from files: 6 agent definitions scanned (`agents/*/AGENT.md`); 18 subtasks above (1.1-1.7, 2.1-2.3, 3.1-3.6, 3.4b, 4.1), of which 16 assigned (incl. post-merge orchestrator step 3.4b) and 2 flagged gaps (3.6, 4.1). No completion rates, response times, or utilization figures are claimed: none were measured.

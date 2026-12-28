@@ -104,10 +104,11 @@ sources = [
 	"**/*.ts",
 	"bin/bench-commands/agent",
 	"bin/bench-commands/agents",
-	"docs/research/concept-map/extract.mjs",
-	"docs/research/concept-map/hop2.mjs",
-	"docs/research/concept-map/prompts.mjs",
-	"docs/research/concept-map/skills.mjs",
+	"bin/bench-commands/map",
+	"surfaces/concept-map/extract.mjs",
+	"surfaces/concept-map/hop2.mjs",
+	"surfaces/concept-map/prompts.mjs",
+	"surfaces/concept-map/skills.mjs",
 	".github/workflows/check.yml",
 	".github/workflows/update-versions.yml",
 	".oxfmtrc.json",
@@ -153,12 +154,12 @@ description = "Update the Pi extension package pins in pi/settings.json (on vers
 run = "sh scripts/update-extensions.sh"
 
 [tasks."map:build"]
-description = "Regenerate the workspace concept map HTML from live launcher config (provisional POC tooling)"
-run = "node docs/research/concept-map/build.mjs"
+description = "Regenerate the workspace concept map HTML from live launcher config"
+run = "node surfaces/concept-map/build.mjs"
 
 [tasks."map:verify"]
-description = "Rebuild the concept map to /tmp and smoke-check it in a headless browser (provisional POC tooling)"
-run = "node docs/research/concept-map/verify.mjs"
+description = "Rebuild the concept map to /tmp and smoke-check it in a headless browser"
+run = "node surfaces/concept-map/verify.mjs"
 
 [tasks."check:full"]
 # Full gate: what CI runs. --force overrides sources skipping; the

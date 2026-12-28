@@ -4,30 +4,31 @@
 //
 // Run: node --test tests/concept-map.test.ts
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { buildGraph } from "../docs/research/concept-map/extract.mjs";
-import type { ConceptGraph } from "../docs/research/concept-map/extract.mjs";
-import { hop2Edges } from "../docs/research/concept-map/hop2.mjs";
+import { buildGraph } from "../surfaces/concept-map/extract.mjs";
+import type { ConceptGraph } from "../surfaces/concept-map/extract.mjs";
+import { hop2Edges } from "../surfaces/concept-map/hop2.mjs";
 import type {
 	Hop2Edge,
 	Hop2FirstEdgePasses,
 	Hop2Node,
-} from "../docs/research/concept-map/hop2.mjs";
+} from "../surfaces/concept-map/hop2.mjs";
 import {
 	changeModelPrompt,
 	currentSkillsState,
 	restrictMcpPrompt,
 	scopeSkillsPrompt,
 	thinkingNote,
-} from "../docs/research/concept-map/prompts.mjs";
-import type { PromptNode } from "../docs/research/concept-map/prompts.mjs";
+} from "../surfaces/concept-map/prompts.mjs";
+import type { PromptNode } from "../surfaces/concept-map/prompts.mjs";
 import {
 	effectiveSkillNames,
 	resolveWsSkillName,
-} from "../docs/research/concept-map/skills.mjs";
+} from "../surfaces/concept-map/skills.mjs";
 
 const dirs: Array<string> = [];
 after(() => {
@@ -397,6 +398,26 @@ describe("extract buildGraph (fixture workspace)", () => {
 
 	test("graph has no types field", () => {
 		assert.equal("types" in graph, false);
+	});
+
+	test("bench map --json shim emits only the fixture graph JSON", () => {
+		const root = makeFixtureWorkspace();
+		const shimPath = path.resolve(
+			import.meta.dirname,
+			"../bin/bench-commands/map",
+		);
+		const result = spawnSync(process.execPath, [shimPath, "--json"], {
+			encoding: "utf8",
+			env: { ...process.env, AGENT_WORKSPACE_DIR: root },
+			timeout: 30_000,
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stderr, "");
+		const parsed: ConceptGraph = JSON.parse(result.stdout);
+		assert.equal(parsed.workspaceRoot, root);
+		assert.equal(parsed.counts.nodes, parsed.nodes.length);
+		assert.equal(parsed.counts.byType.mcp, 3);
+		assert.deepEqual(parsed.counts, buildGraph(root).counts);
 	});
 
 	test("cross-server MCP tool collision throws a targeted error", () => {

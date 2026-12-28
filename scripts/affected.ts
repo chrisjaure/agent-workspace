@@ -39,15 +39,16 @@ const FULL_INPUTS = new Set<string>([
 const BENCH_ENTRY_TESTS = new Map<string, Array<string>>([
 	["bin/bench-commands/agent", ["tests/bench-agent.test.ts"]],
 	["bin/bench-commands/agents", ["tests/agent-launcher.test.ts"]],
+	["bin/bench-commands/map", ["tests/concept-map.test.ts"]],
 ]);
 
 // Concept-map .mjs sources under test: the selector below only follows
 // .ts inputs, so map each tested source to its test explicitly.
 const CONCEPT_MAP_ENTRY_TESTS = new Map<string, Array<string>>([
-	["docs/research/concept-map/extract.mjs", ["tests/concept-map.test.ts"]],
-	["docs/research/concept-map/hop2.mjs", ["tests/concept-map.test.ts"]],
-	["docs/research/concept-map/prompts.mjs", ["tests/concept-map.test.ts"]],
-	["docs/research/concept-map/skills.mjs", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/extract.mjs", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/hop2.mjs", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/prompts.mjs", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/skills.mjs", ["tests/concept-map.test.ts"]],
 ]);
 
 export type Selection =

@@ -1,5 +1,5 @@
-// Generates docs/research/workspace-concept-map.html from live workspace launcher config via extract.mjs.
-// Run from anywhere: node docs/research/concept-map/build.mjs [--out PATH]
+// Generates surfaces/concept-map/output/workspace-concept-map.html from live workspace launcher config via extract.mjs.
+// Run from anywhere: node surfaces/concept-map/build.mjs [--out PATH]
 import fs from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
@@ -15,7 +15,7 @@ const argVal = (name, dflt) => {
 const graphPath = argVal("--graph", "");
 const outPath = argVal(
 	"--out",
-	path.join(HERE, "..", "workspace-concept-map.html"),
+	path.join(HERE, "output", "workspace-concept-map.html"),
 );
 
 const css = fs.readFileSync(path.join(HERE, "style.css"), "utf8");
@@ -451,6 +451,7 @@ ${clientJs}</script>
 `;
 
 new vm.Script(pureJs + "\n" + clientJs, { filename: "concept-map-inline.js" });
+fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, html);
 console.log(
 	"wrote " +

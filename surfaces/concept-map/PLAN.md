@@ -3,7 +3,7 @@
 Decision (2026-12-28): the concept map is promoted from experiment to a permanent, generated HTML surface. It is the first permanent HTML artifact in this workspace, so it gets its own surface home instead of being shoehorned into `docs/research/`, `scripts/`, or `bin/`:
 
 - Home: `surfaces/concept-map/` (nested, chosen over a root-level `concept-map/`). Sources live here; generated HTML is output, gitignored, never committed.
-- Entry point: a thin `bench map` shim in `bin/bench-commands/map` that delegates into this directory, the way `bench agents` delegates into `pi/extensions/subagents/registry.ts`. Discoverability comes from `bench --help` and the `bin/README.md` command table.
+- Entry point: a thin `bench map` shim in `bin/bench-commands/map` that delegates into this directory, the way `bench agents` delegates into `pi/extensions/subagents/registry.ts`. Discoverability comes from `bench --help` and the root `README.md` command table (drift-checked against `bench --help` by `tests/docs-check.sh`; there is no `bin/README.md`).
 - `bench map` v1 shape: generate `surfaces/concept-map/output/workspace-concept-map.html` (gitignored), `--open` opt-in (default off; automated workers never open a GUI), `--json` emitting the graph to stdout. `graph.json` lands at `surfaces/concept-map/output/graph.json`. No server: the page is a single self-contained file that works from `file://`, and nothing in the current loop needs HTTP. Serve only if manual rebuild-and-refresh starts to hurt.
 
 ## Landing rules (set up before delegating, 2026-12-28)
@@ -45,13 +45,13 @@ Pivot if fails: if `agent-browser` gets pinned in `mise.toml` with a versioned i
 
 ## Checkpoint 3: create the surface home
 
-Goal: `surfaces/concept-map/` is the real home; the research record is archived, not silently kept.
+Goal: `surfaces/concept-map/` is the real home; research-record pointers are updated now, archival deferred to post-merge follow-up.
 
 Steps:
 
 - Move sources from `docs/research/concept-map/` into `surfaces/concept-map/` (extract, build, client, style, concept-data, README; tests stay in `tests/`), migrate every consumer in the same change, and update `NON_COMPONENT_INPUTS` in `scripts/check-audit.ts`. Named consumers: `mise.toml` tasks `map:build`/`map:verify` (update paths, drop "provisional POC tooling" from descriptions; keep the tasks as the dev loop alongside `bench map`), the depth-relative workspace-root resolution in `extract.mjs` (`docs/research/concept-map/` is depth 3, `surfaces/concept-map/` is depth 2, so `../../..` becomes `../..`), and the Checkpoint 2 test wiring: `CONCEPT_MAP_ENTRY_TESTS` keys in `scripts/affected.ts` plus the four `docs/research/concept-map/*.mjs` entries in `mise.toml` `check:extension` sources (both must repoint to `surfaces/concept-map/*.mjs`; the files were pruned from `NON_COMPONENT_INPUTS` when claimed, so missing the repoint leaves them unclaimed and fast-mode selection would run zero tests). Done includes proving touching `surfaces/concept-map/extract.mjs` selects `tests/concept-map.test.ts`.
 - Stop committing `docs/research/workspace-concept-map.html`: gitignore the pinned output directory `surfaces/concept-map/output/`, remove the tracked file, and update the script default write paths (`build.mjs` HTML output and the extract CLI `graph.json` output) so both write into `output/` regardless of cwd. Serve nothing; `bench map` writes it.
-- Add the thin `bench map` shim and its `bin/README.md` table row (line-2 `// bench-description:` must match verbatim, enforced by `tests/docs-check.sh`). The shim is committed executable (`bin/bench` only lists `-x` files), gets a `bin/bench-commands/map` entry in `check:shellcheck` sources in `mise.toml`, and accepts `bin/bench`'s default provider validation/activation (like `bench agents`); if activation pollutes `--json` stdout, that is a 3.2 bug to fix, not a reason to bypass.
+- Add the thin `bench map` shim (`bin/bench-commands/map`, Node script following the `agents` precedent and `docs/guides/bench-commands.md`) and its root `README.md` table row (line-2 `// bench-description:` must match verbatim, enforced by `tests/docs-check.sh`). The shim is committed executable (`bin/bench` only lists `-x` files), gets a `bin/bench-commands/map` entry in `check:extension` sources in `mise.toml` (Node, so not shellcheck), and accepts `bin/bench`'s default provider validation/activation (like `bench agents`); if activation pollutes `--json` stdout, that is a 3.2 bug to fix, not a reason to bypass.
 - Update the research record in place (`docs/research/workspace-concept-map.md` stays in the tree for this PR): point its references at the new home (`surfaces/concept-map/`, `bench map`, pinned output path). Do NOT delete or archive it in this PR: under a squash merge a branch SHA pin (e.g. the Checkpoint 2 commit) is not main-reachable, and the last main commit containing the deleted record would predate the promotion. Archival is a post-merge follow-up (below), matching the existing Archived pins, which are squash commits containing their files.
 - Glossary decision (human-owned): extending the canonical Surface term to cover a generated browser surface, and the open Harness gloss tension (`workspace-concept-map.md` §5.4: "Agent loop & environment" vs glossary Harness). Neither is renamed silently by this plan.
 
@@ -65,6 +65,7 @@ After this branch squash-merges to `main`:
 
 - Delete `docs/research/workspace-concept-map.md` from the tree and move its row in `docs/research/README.md` from Active to Archived, pinned (blob URL) to the squash-merge commit SHA, which contains the final record.
 - Check `TODO.md` for links to the record and update them; confirm no living doc links the deleted file (`tests/docs-check.sh` enforces).
+- Drop the now-dead `docs/research/workspace-concept-map.html` entry from `NON_COMPONENT_INPUTS` in `scripts/check-audit.ts` in a follow-up commit (it must stay through the Checkpoint 3 commit: the deletion itself is unclaimed until committed).
 - Owner: orchestrator (root agent) or human, as a small direct commit on `main` or a tiny PR. This step is not part of any checkpoint commit above.
 
 ## Checkpoint 4: post-promotion reality check

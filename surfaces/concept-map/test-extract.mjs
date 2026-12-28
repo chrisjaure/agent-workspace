@@ -1,7 +1,7 @@
 // Provisional POC loop tool: fast Node-only check of extract.mjs against the
 // real workspace plus a synthetic fixture covering the three skills branches
 // (omitted / skills: [] / explicit) and root-vs-subagent scoping.
-// Usage: node docs/research/concept-map/test-extract.mjs
+// Usage: node surfaces/concept-map/test-extract.mjs
 import assert from "node:assert/strict";
 import {
 	mkdirSync,

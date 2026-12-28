@@ -1,6 +1,6 @@
 // Provisional POC loop tool: rebuilds the map to a temp HTML and smoke-checks
 // rendering in one headless browser session. Not a CI gate (yet).
-// Usage: node docs/research/concept-map/verify.mjs [--shots]
+// Usage: node surfaces/concept-map/verify.mjs [--shots]
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";

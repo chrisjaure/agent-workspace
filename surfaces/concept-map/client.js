@@ -1,6 +1,6 @@
 // Workspace concept map client: layout, focus links, inspector, pan/zoom.
 // Provisional POC code: inlined into the generated HTML by build.mjs.
-// Edit here, then run: node docs/research/concept-map/build.mjs
+// Edit here, then run: node surfaces/concept-map/build.mjs
 (function () {
 	"use strict";
 	var SVGNS = "http://www.w3.org/2000/svg";

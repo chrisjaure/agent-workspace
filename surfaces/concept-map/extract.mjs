@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const WORKSPACE_ROOT = path.resolve(HERE, "../../..");
+export const WORKSPACE_ROOT = path.resolve(HERE, "../..");
 const DEF_MODULE = path.join(
 	WORKSPACE_ROOT,
 	"pi/extensions/subagents/definition.ts",
@@ -1008,7 +1008,7 @@ if (
 	process.argv[1] &&
 	path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-	const outDir = process.argv[2] || "/tmp";
+	const outDir = process.argv[2] || path.join(HERE, "output");
 	mkdirSync(outDir, { recursive: true });
 	const graph = buildGraph(WORKSPACE_ROOT);
 	writeFileSync(

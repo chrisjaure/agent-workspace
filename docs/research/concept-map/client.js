@@ -7,7 +7,7 @@
   var graph = JSON.parse(document.getElementById("graph-data").textContent);
   var conceptData = JSON.parse(document.getElementById("concept-data").textContent);
   var instanceData = JSON.parse(document.getElementById("instance-data").textContent);
-  var concepts = conceptData.concepts, LINKS = conceptData.links, STATIC_SPECS = conceptData.staticSpecs;
+  var concepts = conceptData.concepts, STATIC_SPECS = conceptData.staticSpecs;
   var OWNER_CONCEPT = conceptData.ownerConcept, PROMPTS = instanceData.samplePrompts, CARD_DIM = instanceData.cardDim;
   var MCP_EXPOSED = instanceData.mcpExposed || [];
   var MCP_TOOL_IDS = MCP_EXPOSED.map(function (t) { return "tool:" + t.piTool; });
@@ -19,11 +19,11 @@
   var COL_ORDER = {
     1: ["agent-definition"],
     2: ["skill", "model"],
-    3: ["tool", "harness"],
+    3: ["tool", "command", "harness"],
     4: ["surface"]
   };
   var CHILDREN_OF = {
-    "agent-definition": ["root:collaborator"].concat(graph.nodes.filter(function (n) { return n.type === "definition"; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (n) { return n.id; })),
+    "agent-definition": ["root:agent"].concat(graph.nodes.filter(function (n) { return n.type === "definition"; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (n) { return n.id; })),
     "skill": graph.nodes.filter(function (n) { return n.type === "skill" && n.detail.origin === "workspace"; }).sort(function (a, b) { return a.label.localeCompare(b.label); }).map(function (n) { return n.id; })
       .concat(graph.nodes.filter(function (n) { return n.type === "skill" && n.detail.origin !== "workspace"; }).map(function (n) { return n.id; })),
     "model": graph.nodes.filter(function (n) { return n.type === "model"; }).sort(function (a, b) {
@@ -32,15 +32,17 @@
     "tool": graph.nodes.filter(function (n) { return n.type === "tool" && MCP_TOOL_IDS.indexOf(n.id) < 0; }).sort(function (a, b) {
       return ((b.summary.declaredByCount || 0) - (a.summary.declaredByCount || 0)) || a.name.localeCompare(b.name);
     }).map(function (n) { return n.id; }).concat(["mcp:parallel-mcp-custom"]).concat(MCP_TOOL_IDS),
+    "command": graph.nodes.filter(function (n) { return n.type === "command"; }).sort(function (a, b) { return a.label.localeCompare(b.label); }).map(function (n) { return n.id; }),
     "harness": graph.nodes.filter(function (n) { return n.type === "extension"; }).map(function (n) { return n.id; })
       .concat(graph.nodes.filter(function (n) { return n.type === "package"; }).map(function (n) { return n.id; })),
     "surface": graph.nodes.filter(function (n) { return n.type === "surface"; }).sort(function (a, b) { return a.label.localeCompare(b.label); }).map(function (n) { return n.id; })
   };
   var BAR_LABELS = {
-    "agent-definition": ["6 definitions + collab agent", "6 definitions + collab agent"],
+    "agent-definition": ["6 definitions + root agent", "6 definitions + root agent"],
     "skill": ["7 workspace + 1 private skills", "8 skill cards"],
     "model": ["13 models (6 in use)", "13 model cards"],
     "tool": ["12 tools (3 via MCP) + 1 MCP server", "12 tools (3 via MCP) + 1 MCP server"],
+    "command": [graph.nodes.filter(function (n) { return n.type === "command"; }).length + " commands", "command cards"],
     "harness": [graph.nodes.filter(function (n) { return n.type === "extension"; }).length + " extensions + " + graph.nodes.filter(function (n) { return n.type === "package"; }).length + " packages", "harness cards"],
     "surface": [graph.nodes.filter(function (n) { return n.type === "surface"; }).length + " Zellij artifacts", "surface cards"]
   };
@@ -49,7 +51,7 @@
   var SIM_TARGETS = ["skill:mode-clarify", "skill:skill-writing"];
   var WS_SKILL_IDS = CHILDREN_OF.skill.filter(function (id) { return nodeById[id].detail.origin === "workspace"; });
 
-  // Default: only the Agent definition stack is open (collab agent + 6 definitions); no focus, no arrows.
+  // Default: only the Agent definition stack is open (root agent + 6 definitions); no focus, no arrows.
   var state = {
     selType: null, selId: null,
     expandedConcepts: { "agent-definition": true },
@@ -320,7 +322,7 @@
   function focusEdgePasses(e, sel) {
     if (e.explicit) {
       var other = e.source === sel ? e.target : e.source;
-      if (other && nodeById[other] && nodeById[other].type === "package" && e.kind !== "root-package" && e.kind !== "uses-model") return false;
+      if (other && nodeById[other] && nodeById[other].type === "package" && e.kind !== "uses-model") return false;
       return true;
     }
     if (e.kind === "inherits-skill-discovery" && e.source === sel) {
@@ -359,9 +361,11 @@
     }
   }
 
+  // Dimming and the inspector's Related list derive from the same specs that
+  // draw the arrows, so a concept with an arrow to it is never dimmed.
   function relatedConceptIds(id) {
     var out = [];
-    LINKS.forEach(function (l) { if (l[0] === id) out.push(l[1]); if (l[1] === id) out.push(l[0]); });
+    STATIC_SPECS.forEach(function (s) { if (s.from === id) out.push(s.to); if (s.to === id) out.push(s.from); });
     return out;
   }
   function renderDynamicEdges() {
@@ -499,17 +503,19 @@
       lines.push("<h3>Exposed tools (3)</h3>" + toolLines);
       lines.push("<p>Wildcard allowlist pattern: <code>" + esc(d.toolPattern || "mcp__parallel_mcp_custom__*") + "</code>. Exposed via <code>pi/mcp.json</code> URL <code>tools=</code> param (web_search, web_fetch, web_decisions).</p>");
       lines.push("<p>Declared by <code>researcher</code> via <code>subagent.mcp</code> " + '<span class="mtag sub">subagent only</span>' + " (ignored by peer root). The other 5 definitions pass <code>--no-mcp</code> in subagent mode.</p>");
+    } else if (n.type === "command") {
+      lines.push("<p>Registered by the <code>" + esc(d.providedBy || "") + "</code> extension; run by a human in a root session. Dashed pink links show tools it activates on run.</p>");
     } else if (n.type === "root") {
       chips = [];
       lines.push("<p>Provenance: <code>pi/settings.json</code></p>");
       lines.push(kv([
         ["default model", (d.defaultModelRaw || "muse-ember-1.1") + " (resolved " + (d.defaultModelResolved || "opencode-go/muse-ember-1.1") + ")"],
         ["thinking", d.defaultThinkingLevel || "medium"],
-        ["defaultTools", JSON.stringify(d.defaultToolsRaw || ["+codemode"])],
+        ["defaultTools", ((d.defaultToolsResolved || []).join(", ") || "(none)") + " (settings " + JSON.stringify(d.defaultToolsRaw || []) + ")"],
         ["packages", (d.packageSpecs || []).map(shortPkg).join(", ")],
         ["skill discovery", "7 workspace skills (default, via pi/skills)"]
       ]));
-      lines.push('<p class="note">Prompt-scoping prompts apply to AGENT.md definitions, not to the root collaborator, so there is no generated skills prompt here.</p>');
+      lines.push('<p class="note">Prompt-scoping prompts apply to AGENT.md definitions, not to the root agent, so there is no generated skills prompt here.</p>');
     }
     var incident = incidentEdges(n.id).filter(function (e) { return e.explicit; });
     incident.forEach(function (e) { var o = e.source === n.id ? e.target : e.source; if (chips.indexOf(o) < 0) chips.push(o); });
@@ -518,9 +524,9 @@
   }
   function conceptInspector(c) {
     var rel = [];
-    LINKS.forEach(function (l) {
-      if (l[0] === c.id) rel.push({ id: l[1], verb: l[2] });
-      if (l[1] === c.id) rel.push({ id: l[0], verb: l[2] });
+    STATIC_SPECS.forEach(function (s) {
+      if (s.from === c.id) rel.push({ id: s.to, verb: s.label, dir: "→" });
+      if (s.to === c.id) rel.push({ id: s.from, verb: s.label, dir: "←" });
     });
     var childIds = CHILDREN_OF[c.id] || [];
     var open = !!state.expandedConcepts[c.id];
@@ -536,7 +542,7 @@
       + '<h3>Related concepts</h3><div class="rel-list">'
       + rel.map(function (r) {
           var t = conceptById[r.id];
-          return '<button type="button" class="rel-chip" data-concept="' + esc(r.id) + '"><span class="verb">' + esc(r.verb) + '</span><span class="dir">→</span>' + esc(t ? t.title : r.id) + "</button>";
+          return '<button type="button" class="rel-chip" data-concept="' + esc(r.id) + '"><span class="verb">' + esc(r.verb) + '</span><span class="dir">' + r.dir + '</span>' + esc(t ? t.title : r.id) + "</button>";
         }).join("")
       + '</div><p style="margin-top:14px"><button type="button" class="btn" id="trace-reset">Clear trace</button></p>';
   }
@@ -551,7 +557,7 @@
     inspector.innerHTML = simBanner()
       + "<h2>Inspector</h2>"
       + "<p>Click any card to draw links to its dependency cards (models, skills, tools, MCP servers, packages). Stack bars open a concept's full card stack.</p>"
-      + kv([["definitions", "6 AGENT.md + 1 collab agent"], ["skills", "7 workspace + 1 private"], ["models", "12 scoped · 6 in use"],
+      + kv([["definitions", "6 AGENT.md + 1 root agent"], ["skills", "7 workspace + 1 private"], ["models", "12 scoped · 6 in use"],
           ["tools", "12 tools (3 via MCP) + 1 MCP server"], ["local extensions", graph.nodes.filter(function (n) { return n.type === "extension"; }).length], ["packages", graph.nodes.filter(function (n) { return n.type === "package"; }).length], ["mcp servers", 1], ["surface artifacts", graph.nodes.filter(function (n) { return n.type === "surface"; }).length]])
       + '<p class="note">Agent-designer view: <b>Harness</b> and <b>Surface</b> are off-screen until you tick <b>Harness + Surface</b>, expand all, or follow a link into them. Use <b>Collapse all</b> for the pure concept map.</p>';
   }

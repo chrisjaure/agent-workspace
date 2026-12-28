@@ -40,11 +40,11 @@ try {
     instEdges: document.querySelectorAll('#instance-edges path').length,
     childChips: document.querySelectorAll('.child-chip').length,
   })`);
-  assert.equal(rest.concepts, 6, "rest: 6 concept boxes");
-  assert.equal(rest.visibleCards, 7, "rest: 7 cards visible (collab + 6 definitions)");
+  assert.equal(rest.concepts, 7, "rest: 7 concept boxes");
+  assert.equal(rest.visibleCards, 7, "rest: 7 cards visible (root agent + 6 definitions)");
   assert.equal(rest.instEdges, 0, "rest: no arrows at rest");
   assert.equal(rest.childChips, 0, "rest: no child chips");
-  assert.equal(rest.visibleConcepts, 4, "rest: Harness + Surface hidden (agent-designer framing)");
+  assert.equal(rest.visibleConcepts, 5, "rest: Harness + Surface hidden (agent-designer framing)");
   assert.equal(rest.modeSelect, false, "rest: no mode dropdown");
   console.log("PASS rest");
   shot("shot-rest.png");
@@ -93,18 +93,61 @@ try {
   assert.deepEqual(afterDrag.selected, ["definition:architect"], "drag pan keeps the active node selected");
   console.log("PASS drag keeps selection");
 
-  click(`document.querySelector('.inst-node[data-id="root:collaborator"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  click(`document.querySelector('.inst-node[data-id="root:agent"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
   const rootFocus = evalJson(`JSON.stringify({
     byKind: ${edgePaths}.reduce((a,p) => { const k = p.getAttribute('data-kind'); a[k] = (a[k]||0)+1; return a; }, {}),
     badTargets: ${edgePaths}.filter(p => { const el = document.querySelector('.inst-node[data-id="' + p.getAttribute('data-target') + '"]'); return !el || el.style.display === 'none'; }).length,
     harnessVisible: document.querySelector('#concept-nodes .concept-box[data-id="harness"]').style.display !== 'none',
   })`);
   assert.equal(rootFocus.byKind["loads-extension"], 4, "root focus: 4 extension links");
-  assert.equal(rootFocus.byKind["root-package"], 4, "root focus: 4 package links");
+  assert.equal(rootFocus.byKind["root-package"] || 0, 0, "root focus: no harness package links");
+  assert.equal(rootFocus.byKind["root-default-tool"], 5, "root focus: 5 default tools (read, bash, edit, write + codemode)");
+  assert.equal(rootFocus.byKind["root-default-model"], 1, "root focus: 1 default-model link");
   assert.equal(rootFocus.badTargets, 0, "root focus: every link lands on a visible card");
   assert.ok(rootFocus.harnessVisible, "root focus: Harness auto-revealed");
   console.log("PASS root focus reveals harness");
   shot("shot-focus-root.png");
+
+  // Commands: peer-chat registers 4 slash commands; /invite activates peer_send;
+  // a background talk_to_agent call activates stop_agent.
+  click(`document.querySelector('.inst-node[data-id="extension:peer-chat"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const cmdCount = evalJson(`(${edgePaths}).filter(p => p.getAttribute('data-kind') === 'provides-command').length`);
+  assert.equal(cmdCount, 4, "peer-chat focus: 4 provides-command links");
+  console.log("PASS peer-chat commands");
+
+  click(`document.querySelector('.inst-node[data-id="command:invite"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const inviteFocus = evalJson(`JSON.stringify({
+    activates: ${edgePaths}.filter(p => p.getAttribute('data-kind') === 'activates-tool').length,
+    target: (${edgePaths}).find(p => p.getAttribute('data-kind') === 'activates-tool')?.getAttribute('data-target'),
+  })`);
+  assert.equal(inviteFocus.activates, 1, "/invite focus: 1 activates-tool link");
+  assert.equal(inviteFocus.target, "tool:peer_send", "/invite activates peer_send");
+  console.log("PASS /invite activates peer_send");
+  shot("shot-focus-invite.png");
+
+  click(`document.querySelector('.inst-node[data-id="tool:talk_to_agent"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const talkFocus = evalJson(`JSON.stringify({
+    target: (${edgePaths}).find(p => p.getAttribute('data-kind') === 'activates-tool')?.getAttribute('data-target'),
+  })`);
+  assert.equal(talkFocus.target, "tool:stop_agent", "talk_to_agent activates stop_agent");
+  console.log("PASS talk_to_agent activates stop_agent");
+
+  // Regression: concept dimming must follow the drawn arrows (STATIC_SPECS),
+  // not the old prototype LINKS. Focusing Harness draws arrows to every other
+  // visible concept, so none of them may be dimmed.
+  click(`document.querySelector('.concept-box[data-id="harness"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const harnessFocus = evalJson(`(() => {
+    const boxes = Array.from(document.querySelectorAll('#concept-nodes .concept-box'));
+    const undimmed = boxes.filter(g => g.style.display !== 'none' && !g.classList.contains('dimmed')).map(g => g.getAttribute('data-id')).sort();
+    const arrows = Array.from(document.querySelectorAll('#edges-static .edge')).flatMap(p => [p.getAttribute('data-from'), p.getAttribute('data-to')]);
+    const arrowOthers = [...new Set(arrows.filter(id => id !== 'harness'))].sort();
+    return JSON.stringify({ undimmed, arrowOthers, edges: arrows.length / 2, chips: document.querySelectorAll('.rel-chip[data-concept]').length });
+  })()`);
+  assert.deepEqual(harnessFocus.undimmed.filter(id => id !== "harness"), harnessFocus.arrowOthers, "harness focus: undimmed concepts match arrow endpoints");
+  assert.ok(harnessFocus.arrowOthers.length >= 4, "harness focus: arrows to agent-definition, model, skill, tool");
+  assert.equal(harnessFocus.chips, harnessFocus.edges, "harness focus: inspector Related chips match drawn arrows");
+  console.log("PASS harness concept dimming matches arrows");
+  shot("shot-focus-harness.png");
 
   const errors = run("errors").trim();
   assert.ok(!errors || /no errors/i.test(errors), "no browser errors, got: " + errors.slice(0, 400));

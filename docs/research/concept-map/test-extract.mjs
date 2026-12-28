@@ -19,6 +19,20 @@ const bhEdges = real.edges.filter((e) => e.kind === "uses-model");
 assert.ok(bhEdges.length >= 3, "pi-blackhole links to its worker models");
 assert.ok(bhEdges.some((e) => e.target === "model:opencode-go/beam-contributor"), "beam-contributor (available, not scoped) is a model node");
 assert.ok(nodeMap.get("model:opencode-go/beam-contributor").detail.blackholeRoles.length > 0, "beam-contributor carries blackhole roles");
+// Root agent (real settings): "+codemode" modifies Pi's inherited defaults.
+const realRoot = nodeMap.get("root:agent");
+assert.ok(realRoot, "real graph: root agent node exists");
+assert.equal(realRoot.label, "Root agent");
+assert.deepEqual(realRoot.detail.defaultToolsResolved, ["read", "bash", "edit", "write", "codemode"]);
+assert.equal(real.edges.filter((e) => e.source === "root:agent" && e.kind === "root-default-tool").length, 5);
+assert.equal(real.edges.filter((e) => e.kind === "root-package").length, 0, "no root-package links");
+// Commands: peer-chat (4) + edit (1) register slash commands; activations
+// /invite + /peer-inbox -> peer_send, talk_to_agent -> stop_agent.
+assert.equal(real.nodes.filter((n) => n.type === "command").length, 5, "5 command nodes");
+assert.equal(real.edges.filter((e) => e.kind === "provides-command").length, 5);
+assert.equal(real.edges.filter((e) => e.kind === "activates-tool").length, 3);
+assert.ok(real.edges.some((e) => e.source === "command:invite" && e.target === "tool:peer_send"));
+assert.ok(real.edges.some((e) => e.source === "tool:talk_to_agent" && e.target === "tool:stop_agent"));
 const arch = nodeMap.get("definition:architect");
 assert.equal(arch.detail.skillDiscovery, "inherited");
 assert.equal(arch.detail.privateSkills.length, 1);
@@ -74,6 +88,16 @@ try {
   assert.equal(expl.detail.privateTools.join(), "my_tool");
   assert.equal(fxEdges("definition:agent-explicit", "private-tool-file").every((e) => e.modes.length === 2), true);
   assert.ok(expl.detail.skillPaths.length === 3, "alpha + mode-trace + private skill");
+
+  // Root agent (fixture settings have no defaultTools): Pi's inherited
+  // defaults; only fixture-declared tool nodes (read) get edges.
+  const rootNode = fxMap.get("root:agent");
+  assert.ok(rootNode, "root agent node exists");
+  assert.equal(rootNode.label, "Root agent");
+  assert.deepEqual(rootNode.detail.defaultToolsResolved, ["read", "bash", "edit", "write"]);
+  assert.equal(fxEdges("root:agent", "root-default-tool").length, 4);
+  assert.equal(fxEdges("root:agent", "root-package").length, 0);
+  assert.equal(fxEdges("root:agent", "root-default-model").length, 1);
 } finally {
   rmSync(fx, { recursive: true, force: true });
 }

@@ -147,7 +147,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 
   // Types metadata for layout containers (order matters for column layouts)
   const types = [
-    { id: "root", label: "Root collaborator", scopeNote: "Root session configured by pi/settings.json; not an AGENT.md definition." },
+    { id: "root", label: "Root agent", scopeNote: "Root session configured by pi/settings.json; not an AGENT.md definition." },
     { id: "definition", label: "Agent definitions", scopeNote: "model, thinking, skills apply in both launch modes; subagent.* applies only to talk_to_agent launches; subagent.max_turns is enforced only for subagents." },
     { id: "model", label: "Models", scopeNote: "Scoped models (enabledModels in pi/settings.json, Pi's cycling subset, not the full available catalog) plus any model referenced by a definition or a pi-blackhole worker." },
     { id: "skill", label: "Skills", scopeNote: "Workspace skills in pi/skills/ load via discovery when skills is omitted. Private skills under agents/<name>/skills/ always load." },
@@ -155,19 +155,35 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
     { id: "mcp", label: "MCP servers", scopeNote: "Servers in pi/mcp.json. subagent.mcp scoping applies only to talk_to_agent launches; mcp: [] passes --no-mcp there." },
     { id: "package", label: "Packages", scopeNote: "npm packages listed in pi/settings.json (loaded from agent dir)." },
     { id: "extension", label: "Local extensions", scopeNote: "Custom extensions under pi/extensions/, auto-discovered by Pi in every session. Registered tools link extension -> tool." },
+    { id: "command", label: "Commands", scopeNote: "Human-run slash commands registered by workspace extensions via registerCommand. Pi built-in commands are not enumerated." },
     { id: "surface", label: "Surface artifacts", scopeNote: "Zellij config, layouts, plugin aliases, and helper scripts in zellij/ at the repo root." },
   ];
 
-  // Root collaborator node
-  const rootDefaultToolTokens = Array.isArray(settings.defaultTools) ? settings.defaultTools : [];
-  const rootPlainTools = rootDefaultToolTokens
-    .map((t) => (t.startsWith("+") || t.startsWith("-") ? t.slice(1) : t))
-    .filter((t) => !t.includes("*") && !t.startsWith("mcp__"));
+  // Root agent node. Pi's default tool selection is read,bash,edit,write:
+  // a defaultTools list of only +/- entries modifies that inherited selection,
+  // plain names replace it, and an explicit [] disables all built-ins.
+  const PI_DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
+  const rootDefaultToolTokens = Array.isArray(settings.defaultTools) ? settings.defaultTools : null;
+  const resolvedDefaultTools = (() => {
+    if (rootDefaultToolTokens === null) return [...PI_DEFAULT_TOOLS];
+    if (rootDefaultToolTokens.length === 0) return [];
+    const plain = rootDefaultToolTokens.filter((t) => !t.startsWith("+") && !t.startsWith("-"));
+    const sel = plain.length ? [...plain] : [...PI_DEFAULT_TOOLS];
+    for (const t of rootDefaultToolTokens) {
+      if (t.startsWith("+") && !sel.includes(t.slice(1))) sel.push(t.slice(1));
+      else if (t.startsWith("-")) {
+        const i = sel.indexOf(t.slice(1));
+        if (i >= 0) sel.splice(i, 1);
+      }
+    }
+    return sel;
+  })();
+  const rootPlainTools = resolvedDefaultTools.filter((t) => !t.includes("*") && !t.startsWith("mcp__"));
   pushNode({
-    id: "root:collaborator",
+    id: "root:agent",
     type: "root",
-    name: "root collaborator",
-    label: "Root collaborator",
+    name: "root agent",
+    label: "Root agent",
     subtitle: `${rootDefaultModelResolved} · workspace discovery`,
     origin: "config",
     filePath: rel(workspaceRoot, path.join(workspaceRoot, "pi/settings.json")),
@@ -175,7 +191,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
     summary: {
       defaultModel: rootDefaultModelRaw === rootDefaultModelResolved ? rootDefaultModelResolved : `${rootDefaultModelRaw} -> ${rootDefaultModelResolved}`,
       defaultThinkingLevel: String(settings.defaultThinkingLevel ?? ""),
-      defaultTools: rootDefaultToolTokens.join(", ") || "(pi defaults)",
+      defaultTools: resolvedDefaultTools.join(", ") || "(none)",
       scopedModels: enabledModels.length,
       packages: packages.length,
       workspaceSkills: `${workspaceSkills.length} (via discovery)`,
@@ -185,7 +201,8 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       defaultModelResolved: rootDefaultModelResolved,
       defaultModelMatchedBySuffix: rootDefaultModelRaw !== rootDefaultModelResolved,
       defaultThinkingLevel: settings.defaultThinkingLevel ?? null,
-      defaultToolsRaw: rootDefaultToolTokens,
+      defaultToolsRaw: rootDefaultToolTokens ?? [],
+      defaultToolsResolved: resolvedDefaultTools,
       scopedModels: enabledModels,
       packageSpecs: packages,
       skillDiscovery: "workspace (pi/skills)",
@@ -211,7 +228,6 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       summary: { spec: clean, version: lastAt > 0 ? clean.slice(lastAt + 1) : "" },
       detail: { spec: String(p), packageName: nameOnly },
     });
-    pushEdge({ source: "root:collaborator", target: id, kind: "root-package", explicit: true, modes: ["root"], label: "package" });
   }
 
   // Models
@@ -252,7 +268,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       },
     });
     if (modelId === rootDefaultModelResolved) {
-      pushEdge({ source: "root:collaborator", target: id, kind: "root-default-model", explicit: true, modes: ["root"], label: "defaultModel" });
+      pushEdge({ source: "root:agent", target: id, kind: "root-default-model", explicit: true, modes: ["root"], label: "defaultModel" });
     }
   }
 
@@ -538,7 +554,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
   // Root edges to skills (implicit only; for inspector completeness, never canvas-drawn)
   for (const ws of workspaceSkills) {
     pushEdge({
-      source: "root:collaborator",
+      source: "root:agent",
       target: `skill:${ws.dirName}`,
       kind: "inherits-skill-discovery",
       explicit: false,
@@ -546,8 +562,11 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       label: "workspace discovery",
     });
   }
+  const knownRootToolIds = new Set(nodes.filter((n) => n.type === "tool").map((n) => n.id));
   for (const t of rootPlainTools) {
-    pushEdge({ source: "root:collaborator", target: `tool:${t}`, kind: "root-default-tool", explicit: true, modes: ["root"], label: "defaultTools" });
+    if (knownRootToolIds.has(`tool:${t}`)) {
+      pushEdge({ source: "root:agent", target: `tool:${t}`, kind: "root-default-tool", explicit: true, modes: ["root"], label: "default tool" });
+    }
   }
 
   // Local extensions under pi/extensions (auto-discovered by Pi in every session).
@@ -564,6 +583,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
   };
   if (existsSync(extRoot)) {
     const knownToolIds = new Set(nodes.filter((n) => n.type === "tool").map((n) => n.id));
+    const knownCommandIds = new Set();
     for (const entry of readdirSync(extRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const entryPath = path.join(extRoot, entry.name);
       let files = null;
@@ -583,15 +603,29 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       const tools = registeredNames(files, "Tool");
       const commands = [];
       for (const f of files) for (const m of readFileSync(f, "utf8").matchAll(/registerCommand\("([^"]+)"/g)) if (!commands.includes(m[1])) commands.push(m[1]);
-      const provides = tools.length ? `provides ${tools.join(", ")}` : commands.length ? `command /${commands.join(", /")}` : "local extension";
+      const provides = tools.length
+        ? `provides ${tools.join(", ")}${commands.length ? ` + ${commands.length} command${commands.length > 1 ? "s" : ""}` : ""}`
+        : commands.length ? `command /${commands.join(", /")}` : "local extension";
       const extId = `extension:${extName}`;
       pushNode({
         id: extId, type: "extension", name: extName, label: extName, subtitle: provides,
         origin: "extension", filePath: entryRel, badges: [],
-        summary: { provides: tools.join(", ") || commands.map((c) => "/" + c).join(", ") || "(none)" },
+        summary: { provides: [...tools, ...commands.map((c) => "/" + c)].join(", ") || "(none)" },
         detail: { entry: entryRel, tools, commands },
       });
-      pushEdge({ source: "root:collaborator", target: extId, kind: "loads-extension", explicit: true, modes: ["subagent", "root"], label: "pi/extensions" });
+      pushEdge({ source: "root:agent", target: extId, kind: "loads-extension", explicit: true, modes: ["subagent", "root"], label: "pi/extensions" });
+      for (const cmd of commands) {
+        const cmdId = `command:${cmd}`;
+        if (!knownCommandIds.has(cmdId)) {
+          knownCommandIds.add(cmdId);
+          pushNode({
+            id: cmdId, type: "command", name: cmd, label: `/${cmd}`, subtitle: `via ${extName} extension`,
+            origin: "extension", filePath: entryRel, badges: [], summary: {},
+            detail: { providedBy: extName },
+          });
+        }
+        pushEdge({ source: extId, target: cmdId, kind: "provides-command", explicit: true, modes: ["root"], label: "registerCommand" });
+      }
       for (const t of tools) {
         const toolId = `tool:${t}`;
         if (!knownToolIds.has(toolId)) {
@@ -634,6 +668,22 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
       for (const f of readdirSync(scriptsDir).filter((f) => statSync(path.join(scriptsDir, f)).isFile()).sort()) {
         surfNode(`surface:script:${f}`, f, f, "Zellij helper script", rel(workspaceRoot, path.join(scriptsDir, f)), { bytes: statSync(path.join(scriptsDir, f)).size });
       }
+    }
+  }
+
+  // Runtime activations: running a command (or a background tool call) can
+  // setActiveTools() a tool that starts inactive. Provenance:
+  // peer-chat/index.ts setPeerSendActive (via /invite, /peer-inbox);
+  // subagents/agent-tools.ts setStopActive (after background dispatch).
+  const ACTIVATIONS = [
+    ["command:invite", "tool:peer_send", "opts in: activates peer_send", ["root"]],
+    ["command:peer-inbox", "tool:peer_send", "opts in: activates peer_send", ["root"]],
+    ["tool:talk_to_agent", "tool:stop_agent", "activates after background dispatch", ["subagent", "root"]],
+  ];
+  const allNodeIds = new Set(nodes.map((n) => n.id));
+  for (const [src, dst, label, modes] of ACTIVATIONS) {
+    if (allNodeIds.has(src) && allNodeIds.has(dst)) {
+      pushEdge({ source: src, target: dst, kind: "activates-tool", explicit: true, modes, label });
     }
   }
 

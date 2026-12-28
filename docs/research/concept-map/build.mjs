@@ -25,27 +25,34 @@ const byType = (t) => graph.nodes.filter((n) => n.type === t);
 const usedModels = byType("model").filter((n) => (n.detail.referencedCount || 0) > 0 || (n.detail.blackholeRoles || []).length > 0).length;
 const scopedModels = byType("model").filter((n) => n.detail.scopedInSettings).length;
 
-// Only the 6 structural concepts live on the canvas now.
-const STRUCT_IDS = ["agent-definition", "skill", "model", "tool", "harness", "surface"];
+// Only the 7 structural concepts live on the canvas now.
+const STRUCT_IDS = ["agent-definition", "skill", "model", "tool", "command", "harness", "surface"];
 const structSet = new Set(STRUCT_IDS);
+const CONCEPT_FALLBACKS = {
+  command: {
+    id: "command", cat: "structural", title: ["Command"], gloss: "Human-run slash commands", inst: "workspace extensions",
+    desc: "Slash commands a human runs in a root session, registered by workspace extensions. Running one can activate a tool that starts inactive (for example /invite opts in to peer_send). Pi built-in commands are not enumerated.",
+    box: { x: 0, y: 0, w: 336, h: 86 },
+  },
+};
 const concepts = STRUCT_IDS.map((id) => {
-  const c = orig.CONCEPTS.find((x) => x.id === id);
+  const c = orig.CONCEPTS.find((x) => x.id === id) || CONCEPT_FALLBACKS[id];
   return { ...c, title: c.title.join(" "), box: { x: 0, y: 0, w: 336, h: 86 }, today: "" };
 });
 
 const TODAY = {
-  "agent-definition": "Today: 6 AGENT.md + 1 collab agent",
+  "agent-definition": "Today: 6 AGENT.md + 1 root agent",
   skill: `Today: ${byType("skill").filter((n) => n.detail.origin === "workspace").length} workspace + ${byType("skill").filter((n) => n.detail.origin === "private").length} private`,
   model: `Today: ${scopedModels} scoped · ${usedModels} in use`, 
   tool: "Today: 12 tools (3 via MCP) + 1 MCP server",
+  command: `Today: ${byType("command").length} commands · human-run`,
   harness: `Today: Pi · ${byType("extension").length} local extensions · ${byType("package").length} packages`,
   surface: `Today: Zellij · ${byType("surface").length} config artifacts · off by default`,
 };
 concepts.forEach((c) => { c.today = TODAY[c.id] || `Today: ${c.inst}`; });
 
-const conceptLinks = orig.LINKS.filter((l) => structSet.has(l[0]) && structSet.has(l[1]));
-
-// Static concept edges among the 6 structural concepts only (drawn on concept focus).
+// Static concept edges among the 7 structural concepts only (drawn on concept focus).
+// Sole source for concept-focus arrows, dimming, and the inspector's Related list.
 const STATIC_SPECS = [
   { from: "agent-definition", to: "skill", label: "bundles" },
   { from: "agent-definition", to: "model", label: "runs on" },
@@ -53,6 +60,8 @@ const STATIC_SPECS = [
   { from: "harness", to: "model", label: "calls" },
   { from: "harness", to: "tool", label: "invokes", both: true },
   { from: "harness", to: "agent-definition", label: "drives loop" },
+  { from: "harness", to: "command", label: "registers" },
+  { from: "command", to: "tool", label: "activates on run" },
   { from: "surface", to: "harness", label: "steers & inspects", both: true },
 ];
 
@@ -67,6 +76,7 @@ const OWNER_CONCEPT = {
   extension: "harness",
   surface: "surface",
   mcp: "tool",
+  command: "command",
 };
 
 // MCP server exposed tools, derived from the URL tools= param in pi/mcp.json.
@@ -143,7 +153,7 @@ function instCardContent(n) {
       + `<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×${(d.inheritedByDefinitions || []).length} inherit</text>`;
   }
   if (n.type === "root") {
-    return `<text class="inst-title" font-size="13.5" x="20" y="24">collab agent</text>`
+    return `<text class="inst-title" font-size="13.5" x="20" y="24">root agent</text>`
       + `<text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">pi/settings.json</text>`
       + `<text font-size="11.5" x="20" y="47" fill="var(--ink)">muse-ember-1.1 · root default</text>`;
   }
@@ -155,6 +165,10 @@ function instCardContent(n) {
     const count = s.declaredByCount ?? (d.declaredByDefinitions || []).length;
     return `<text class="inst-title" font-size="12" x="14" y="21.5">${esc(trunc(n.name, 19))}</text>`
       + `<text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">${count === 0 ? "priv" : "×" + count}</text>`;
+  }
+  if (n.type === "command") {
+    return `<text class="inst-title" font-size="12" x="16" y="20.5">${esc(trunc(n.label, 30))}</text>`
+      + `<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">${esc(trunc((d.providedBy || "") + " ext", 16))}</text>`;
   }
   if (n.type === "package") {
     let pl = n.label.replace(/^npm:/, "");
@@ -191,6 +205,7 @@ const CARD_DIM = {
   extension: { w: 336, h: 40 },
   surface: { w: 336, h: 34 },
   mcp: { w: 336, h: 32 },
+  command: { w: 336, h: 34 },
 };
 
 function instSVG(n) {
@@ -302,7 +317,9 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 .inst-edge.kind-uses-model, .inst-edge.kind-root-default-model { stroke: var(--s-accent); }
 .inst-edge.kind-declares-tool, .inst-edge.kind-private-tool-file, .inst-edge.kind-root-default-tool { stroke: #7c3aed; }
 .inst-edge.kind-loads-skill-private { stroke: var(--c-accent); }
-.inst-edge.kind-declares-mcp, .inst-edge.kind-root-package, .inst-edge.kind-mcp-exposes-tool { stroke: var(--mcp); }
+.inst-edge.kind-declares-mcp, .inst-edge.kind-mcp-exposes-tool { stroke: var(--mcp); }
+.inst-edge.kind-provides-command { stroke: var(--s-accent); }
+.inst-edge.kind-activates-tool { stroke: #db2777; stroke-dasharray: 6 3; }
 .inst-edge.kind-inherits-skill-discovery { stroke: var(--c-accent); stroke-dasharray: 5 4; opacity: 0.55; }
 .inst-edge.kind-inherits-skill-discovery.focused { opacity: 0.7; }
 .inst-node.sim-target .inst-box { stroke: var(--sim); stroke-width: 2.5; }
@@ -324,7 +341,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
     <div>
       <div class="eyebrow">Concept model · Agent workspace</div>
       <h1>Workspace structure and live launcher config</h1>
-      <p class="lede">The 6 structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. No arrows at rest: click a concept or a card to see only its links; click a card to draw links to its dependency cards.</p>
+      <p class="lede">The 7 structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. No arrows at rest: click a concept or a card to see only its links; click a card to draw links to its dependency cards.</p>
       <div><span class="banner">Declared launcher config · not live session state</span></div>
     </div>
     <div class="controls">
@@ -391,7 +408,7 @@ ${stackBarHTML}
 </div>
 
 ${jsonScript("graph-data", graph)}
-${jsonScript("concept-data", { concepts, links: conceptLinks, staticSpecs: STATIC_SPECS, ownerConcept: OWNER_CONCEPT })}
+${jsonScript("concept-data", { concepts, staticSpecs: STATIC_SPECS, ownerConcept: OWNER_CONCEPT })}
 ${jsonScript("instance-data", { samplePrompts, cardDim: CARD_DIM, mcpExposed: MCP_EXPOSED })}
 
 <script>

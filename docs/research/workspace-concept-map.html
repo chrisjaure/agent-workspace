@@ -594,6 +594,10 @@ html[data-theme="dark"] { --sim: #4ade80; --mcp: #c084fc; }
 textarea.prompt { width: 100%; height: 190px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45;
   color: var(--ink); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
 details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: pointer; font-weight: 600; font-size: 13.5px; margin-bottom: 8px; }
+.prompt-controls { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 8px 0; font-size: 12.5px; }
+.prompt-controls select { max-width: 100%; }
+.prompt-checks { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 8px; font-size: 12.5px; }
+.prompt-checks label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 .copy-status { font-size: 12px; color: var(--c-accent); margin-left: 8px; }
 .note { font-size: 12.5px; color: var(--muted); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; line-height: 1.45; }
 .rel-chip { display: inline-flex; gap: 5px; align-items: center; margin: 3px 4px 3px 0; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink); font-size: 12px; cursor: pointer; }
@@ -673,10 +677,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
       <button type="button" class="btn" id="theme-toggle" aria-pressed="false">Dark mode</button>
     </div>
   </header>
-
-  <div class="controls-line" aria-label="Map controls">
-    <button type="button" class="btn sim" id="simulate-btn" aria-pressed="false">Simulate: scope architect to 2 skills</button>
-  </div>
 
   <div class="layout">
     <div class="map-area">
@@ -798,7 +798,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 
 <script type="application/json" id="graph-data">{"schemaVersion":1,"workspaceRoot":"/home/chrisjaure/agent-workspace","sourceNote":"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.","types":[{"id":"root","label":"Root agent","scopeNote":"Root session configured by pi/settings.json; not an AGENT.md definition."},{"id":"definition","label":"Agent definitions","scopeNote":"model, thinking, skills apply in both launch modes; subagent.* applies only to talk_to_agent launches; subagent.max_turns is enforced only for subagents."},{"id":"model","label":"Models","scopeNote":"Scoped models (enabledModels in pi/settings.json, Pi's cycling subset, not the full available catalog) plus any model referenced by a definition or a pi-blackhole worker."},{"id":"skill","label":"Skills","scopeNote":"Workspace skills in pi/skills/ load via discovery when skills is omitted. Private skills under agents/\u003cname>/skills/ always load."},{"id":"tool","label":"Tools","scopeNote":"Plain tool names from subagent.tools, root defaultTools (+mod), and private scoped tools. MCP wildcards are modeled on MCP server nodes and in compiledToolTokens."},{"id":"mcp","label":"MCP servers","scopeNote":"Servers in pi/mcp.json. subagent.mcp scoping applies only to talk_to_agent launches; mcp: [] passes --no-mcp there."},{"id":"package","label":"Packages","scopeNote":"npm packages listed in pi/settings.json (loaded from agent dir)."},{"id":"extension","label":"Local extensions","scopeNote":"Custom extensions under pi/extensions/, auto-discovered by Pi in every session. Registered tools link extension -> tool."},{"id":"command","label":"Commands","scopeNote":"Human-run slash commands registered by workspace extensions via registerCommand. Pi built-in commands are not enumerated."}],"counts":{"nodes":55,"edges":110,"explicitEdges":61,"byType":{"root":1,"definition":6,"model":13,"skill":8,"tool":13,"mcp":1,"package":4,"extension":4,"command":5}},"nodes":[{"id":"root:agent","type":"root","name":"root agent","label":"Root agent","subtitle":"opencode-go/muse-ember-1.1 · workspace discovery","origin":"config","filePath":"pi/settings.json","badges":["pi/settings.json","inherits 7 workspace skills"],"summary":{"defaultModel":"muse-ember-1.1 -> opencode-go/muse-ember-1.1","defaultThinkingLevel":"medium","defaultTools":"read, bash, edit, write, codemode","scopedModels":12,"packages":4,"workspaceSkills":"7 (via discovery)"},"detail":{"defaultModelRaw":"muse-ember-1.1","defaultModelResolved":"opencode-go/muse-ember-1.1","defaultModelMatchedBySuffix":true,"defaultThinkingLevel":"medium","defaultToolsRaw":["+codemode"],"defaultToolsResolved":["read","bash","edit","write","codemode"],"scopedModels":["google/gemini-flash-lite-latest","opencode-go/gpt-6-luna","opencode-go/kimi-k3.1-pro","opencode-go/hy4","opencode-go/deepseek-v4.1-flash","opencode-go/minimax-m3","opencode-go/qwen4-max","opencode-go/hy4-flash","opencode-go/glm-5.4","opencode-go/muse-ember-1.1","opencode-go/subq-savant-1.5","opencode-go/kimi-k3.2-flash"],"packageSpecs":["npm:@gotgenes/pi-permission-system@58.1.0","npm:pi-context-view@0.10.0","npm:pi-zentui@0.36.0","npm:pi-blackhole@0.6.0"],"skillDiscovery":"workspace (pi/skills)"}},{"id":"package:npm:@gotgenes/pi-permission-system@58.1.0","type":"package","name":"@gotgenes/pi-permission-system","label":"@gotgenes/pi-permission-system","subtitle":"npm:@gotgenes/pi-permission-system@58.1.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"@gotgenes/pi-permission-system@58.1.0","version":"58.1.0"},"detail":{"spec":"npm:@gotgenes/pi-permission-system@58.1.0","packageName":"@gotgenes/pi-permission-system"}},{"id":"package:npm:pi-context-view@0.10.0","type":"package","name":"pi-context-view","label":"pi-context-view","subtitle":"npm:pi-context-view@0.10.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"pi-context-view@0.10.0","version":"0.10.0"},"detail":{"spec":"npm:pi-context-view@0.10.0","packageName":"pi-context-view"}},{"id":"package:npm:pi-zentui@0.36.0","type":"package","name":"pi-zentui","label":"pi-zentui","subtitle":"npm:pi-zentui@0.36.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"pi-zentui@0.36.0","version":"0.36.0"},"detail":{"spec":"npm:pi-zentui@0.36.0","packageName":"pi-zentui"}},{"id":"package:npm:pi-blackhole@0.6.0","type":"package","name":"pi-blackhole","label":"pi-blackhole","subtitle":"npm:pi-blackhole@0.6.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"pi-blackhole@0.6.0","version":"0.6.0"},"detail":{"spec":"npm:pi-blackhole@0.6.0","packageName":"pi-blackhole"}},{"id":"model:google/gemini-flash-lite-latest","type":"model","name":"gemini-flash-lite-latest","label":"gemini-flash-lite-latest","subtitle":"google/gemini-flash-lite-latest","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions"],"summary":{"provider":"google","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"google/gemini-flash-lite-latest","shortName":"gemini-flash-lite-latest","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":[]}},{"id":"model:opencode-go/beam-contributor","type":"model","name":"beam-contributor","label":"beam-contributor","subtitle":"opencode-go/beam-contributor","origin":"config","filePath":"pi/settings.json","badges":["not scoped","unused by definitions","pi-blackhole worker, observer, reflector fallback"],"summary":{"provider":"opencode-go","scopedInSettings":false,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/beam-contributor","shortName":"beam-contributor","scopedInSettings":false,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":["worker","observer","reflector fallback"]}},{"id":"model:opencode-go/deepseek-v4.1-flash","type":"model","name":"deepseek-v4.1-flash","label":"deepseek-v4.1-flash","subtitle":"opencode-go/deepseek-v4.1-flash","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions","pi-blackhole reflector, observer fallback, dropper fallback"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/deepseek-v4.1-flash","shortName":"deepseek-v4.1-flash","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":["reflector","observer fallback","dropper fallback"]}},{"id":"model:opencode-go/glm-5.4","type":"model","name":"glm-5.4","label":"glm-5.4","subtitle":"opencode-go/glm-5.4","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/glm-5.4","shortName":"glm-5.4","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":[]}},{"id":"model:opencode-go/gpt-6-luna","type":"model","name":"gpt-6-luna","label":"gpt-6-luna","subtitle":"opencode-go/gpt-6-luna","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/gpt-6-luna","shortName":"gpt-6-luna","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":[]}},{"id":"model:opencode-go/hy4","type":"model","name":"hy4","label":"hy4","subtitle":"opencode-go/hy4","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/hy4","shortName":"hy4","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":[]}},{"id":"model:opencode-go/hy4-flash","type":"model","name":"hy4-flash","label":"hy4-flash","subtitle":"opencode-go/hy4-flash","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions","pi-blackhole dropper"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/hy4-flash","shortName":"hy4-flash","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":["dropper"]}},{"id":"model:opencode-go/kimi-k3.1-pro","type":"model","name":"kimi-k3.1-pro","label":"kimi-k3.1-pro","subtitle":"opencode-go/kimi-k3.1-pro","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/kimi-k3.1-pro","shortName":"kimi-k3.1-pro","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":[]}},{"id":"model:opencode-go/kimi-k3.2-flash","type":"model","name":"kimi-k3.2-flash","label":"kimi-k3.2-flash","subtitle":"opencode-go/kimi-k3.2-flash","origin":"config","filePath":"pi/settings.json","badges":["scoped","used by 4"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":4},"detail":{"modelId":"opencode-go/kimi-k3.2-flash","shortName":"kimi-k3.2-flash","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":["advisor","architect","comment-sicko","reviewer"],"referencedCount":4,"blackholeRoles":[]}},{"id":"model:opencode-go/minimax-m3","type":"model","name":"minimax-m3","label":"minimax-m3","subtitle":"opencode-go/minimax-m3","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/minimax-m3","shortName":"minimax-m3","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":[]}},{"id":"model:opencode-go/muse-ember-1.1","type":"model","name":"muse-ember-1.1","label":"muse-ember-1.1","subtitle":"opencode-go/muse-ember-1.1","origin":"config","filePath":"pi/settings.json","badges":["root default","scoped","used by 1"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":1},"detail":{"modelId":"opencode-go/muse-ember-1.1","shortName":"muse-ember-1.1","scopedInSettings":true,"isRootDefault":true,"referencedByDefinitions":["worker"],"referencedCount":1,"blackholeRoles":[]}},{"id":"model:opencode-go/qwen4-max","type":"model","name":"qwen4-max","label":"qwen4-max","subtitle":"opencode-go/qwen4-max","origin":"config","filePath":"pi/settings.json","badges":["scoped","unused by definitions"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/qwen4-max","shortName":"qwen4-max","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0,"blackholeRoles":[]}},{"id":"model:opencode-go/subq-savant-1.5","type":"model","name":"subq-savant-1.5","label":"subq-savant-1.5","subtitle":"opencode-go/subq-savant-1.5","origin":"config","filePath":"pi/settings.json","badges":["scoped","used by 1"],"summary":{"provider":"opencode-go","scopedInSettings":true,"usedByDefinitions":1},"detail":{"modelId":"opencode-go/subq-savant-1.5","shortName":"subq-savant-1.5","scopedInSettings":true,"isRootDefault":false,"referencedByDefinitions":["researcher"],"referencedCount":1,"blackholeRoles":[]}},{"id":"skill:context-audit","type":"skill","name":"context-audit","label":"context-audit","subtitle":"Use when auditing or refining always-loaded context (AGENTS.md layers, skill metadata, subagent roster), de...","origin":"workspace","filePath":"pi/skills/context-audit/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"context-audit","description":"Use when auditing or refining always-loaded context (AGENTS.md layers, skill metadata, subagent roster), deciding what earns its place every session, or repeating a context-usage audit.","origin":"workspace","directory":"pi/skills/context-audit","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:decompose-problem","type":"skill","name":"decompose-problem","label":"decompose-problem","subtitle":"Use before writing custom procedural code for a solved problem: decompose into S-type (stable CS primitives...","origin":"workspace","filePath":"pi/skills/decompose-problem/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"decompose-problem","description":"Use before writing custom procedural code for a solved problem: decompose into S-type (stable CS primitives) and E-type (volatile domain rules), then reuse stdlib or existing packages instead of hand-rolling (sorting, grouping, retry, parsing, search, top-N, and similar).","origin":"workspace","directory":"pi/skills/decompose-problem","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:documentation","type":"skill","name":"documentation","label":"documentation","subtitle":"Decides where each fact belongs in documentation, placing it in one canonical home and linking elsewhere. U...","origin":"workspace","filePath":"pi/skills/documentation/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"documentation","description":"Decides where each fact belongs in documentation, placing it in one canonical home and linking elsewhere. Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), or when a code change alters what docs describe.","origin":"workspace","directory":"pi/skills/documentation","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:mode-challenge","type":"skill","name":"mode-challenge","label":"mode-challenge","subtitle":"Use when the user proposes, validates, or challenges a technical or design decision. Triggers on: 'I'm thin...","origin":"workspace","filePath":"pi/skills/mode-challenge/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"mode-challenge","description":"Use when the user proposes, validates, or challenges a technical or design decision. Triggers on: 'I'm thinking of', 'what do you think about', 'I'm considering', 'should we [do X]', 'what if we [did X]'. Does not apply to casual phrasing.","origin":"workspace","directory":"pi/skills/mode-challenge","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:mode-clarify","type":"skill","name":"mode-clarify","label":"mode-clarify","subtitle":"Use when the request leaves real choices unpinned. Triggers on: task requests without approach/scope/file (...","origin":"workspace","filePath":"pi/skills/mode-clarify/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"mode-clarify","description":"Use when the request leaves real choices unpinned. Triggers on: task requests without approach/scope/file ('implement X', 'add Y', 'fix Z'); content generation from incomplete input ('create a Jira ticket for'); or repeated retry signals ('let's try again', third failed attempt).","origin":"workspace","directory":"pi/skills/mode-clarify","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:mode-trace","type":"skill","name":"mode-trace","label":"mode-trace","subtitle":"Use when a visible signal might not reflect the underlying truth. Triggers on: 'the test is failing', 'why ...","origin":"workspace","filePath":"pi/skills/mode-trace/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"mode-trace","description":"Use when a visible signal might not reflect the underlying truth. Triggers on: 'the test is failing', 'why is X returning Y', 'can you fix this error', 'something's off', suspicious metrics, CI failures, or when symptom may not equal cause. Skip trivial cases: typo, syntax error, missing import.","origin":"workspace","directory":"pi/skills/mode-trace","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:skill-writing","type":"skill","name":"skill-writing","label":"skill-writing","subtitle":"Use when writing or editing a skill (SKILL.md): its name, description, trigger behavior, and body. Also aud...","origin":"workspace","filePath":"pi/skills/skill-writing/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"skill-writing","description":"Use when writing or editing a skill (SKILL.md): its name, description, trigger behavior, and body. Also audits an existing skill on request.","origin":"workspace","directory":"pi/skills/skill-writing","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:private:architect/refactoring","type":"skill","name":"refactoring","label":"refactoring (private)","subtitle":"Use when asked to judge, survey, or plan a refactoring, cleanup, decomposition, deduplication, or extractio","origin":"private","filePath":"agents/architect/skills/refactoring/SKILL.md","badges":["private skill","always loads for architect"],"summary":{"origin":"private","owner":"architect","inheritedBy":"n/a (private)"},"detail":{"skillName":"refactoring","description":"Use when asked to judge, survey, or plan a refactoring, cleanup, decomposition, deduplication, or extraction that must not change behavior. Produces an evidence-ranked survey, the step-by-step refactoring process for an executor, and a slice plan; read-only, so it never edits files, runs tests, or creates commits.","origin":"private","directory":"agents/architect/skills/refactoring","ownerDefinition":"architect","inheritedByDefinitions":[],"explicitlyLoadedBy":[]}},{"id":"tool:bash","type":"tool","name":"bash","label":"bash","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 1"],"summary":{"declaredByCount":1,"origin":"builtin/known"},"detail":{"toolName":"bash","origin":"builtin","declaredByDefinitions":["worker"]}},{"id":"tool:codemode","type":"tool","name":"codemode","label":"codemode","subtitle":"codemode tool","origin":"builtin","filePath":null,"badges":["declared by 3"],"summary":{"declaredByCount":3,"origin":"builtin/known"},"detail":{"toolName":"codemode","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher"]}},{"id":"tool:edit","type":"tool","name":"edit","label":"edit","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 1"],"summary":{"declaredByCount":1,"origin":"builtin/known"},"detail":{"toolName":"edit","origin":"builtin","declaredByDefinitions":["worker"]}},{"id":"tool:find","type":"tool","name":"find","label":"find","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 5"],"summary":{"declaredByCount":5,"origin":"builtin/known"},"detail":{"toolName":"find","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:grep","type":"tool","name":"grep","label":"grep","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 5"],"summary":{"declaredByCount":5,"origin":"builtin/known"},"detail":{"toolName":"grep","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:ls","type":"tool","name":"ls","label":"ls","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 5"],"summary":{"declaredByCount":5,"origin":"builtin/known"},"detail":{"toolName":"ls","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:read","type":"tool","name":"read","label":"read","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 6"],"summary":{"declaredByCount":6,"origin":"builtin/known"},"detail":{"toolName":"read","origin":"builtin","declaredByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:record_research","type":"tool","name":"record_research","label":"record_research","subtitle":"private scoped tool (researcher)","origin":"private","filePath":"agents/researcher/tools/record_research.ts","badges":["private tool file (-e)"],"summary":{"declaredByCount":0,"origin":"private scoped"},"detail":{"toolName":"record_research","origin":"private","declaredByDefinitions":[]}},{"id":"tool:write","type":"tool","name":"write","label":"write","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 1"],"summary":{"declaredByCount":1,"origin":"builtin/known"},"detail":{"toolName":"write","origin":"builtin","declaredByDefinitions":["worker"]}},{"id":"mcp:parallel-mcp-custom","type":"mcp","name":"parallel-mcp-custom","label":"parallel-mcp-custom","subtitle":"pi/mcp.json mcpServers entry","origin":"config","filePath":"pi/mcp.json","badges":["declared by 1","--no-mcp for 5"],"summary":{"declaredBy":"researcher","subagentNoMcpCount":5},"detail":{"serverName":"parallel-mcp-custom","declaredByDefinitions":["researcher"],"disabledBySubagentNoMcpDefinitions":["advisor","architect","comment-sicko","reviewer","worker"],"toolPattern":"mcp__parallel_mcp_custom__*"}},{"id":"definition:advisor","type":"definition","name":"advisor","label":"advisor","subtitle":"Independent second opinion on a plan, draft, or question; read-only and cannot run commands, so attach cont...","origin":"workspace","filePath":"agents/advisor/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"medium","subagent.max_turns":"4 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read","compiledTools":"read"},"detail":{"path":"agents/advisor/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/advisor/AGENT.md","description":"Independent second opinion on a plan, draft, or question; read-only and cannot run commands, so attach context files (e.g. a git diff scratch file).","model":"opencode-go/kimi-k3.2-flash","thinking":"medium","maxTurns":"4","maxTurnsNumber":4,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read"],"compiledToolsCsv":"read","compiledToolTokens":["read"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:architect","type":"definition","name":"architect","label":"architect","subtitle":"Direction reviewer that judges plans and changes against the repository's canonical documents.","origin":"workspace","filePath":"agents/architect/AGENT.md","badges":["inherits 7 skills","+ private: refactoring","subagent: --no-mcp"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"high","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, codemode","compiledTools":"read,grep,find,ls,codemode"},"detail":{"path":"agents/architect/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/architect/AGENT.md","description":"Direction reviewer that judges plans and changes against the repository's canonical documents.","model":"opencode-go/kimi-k3.2-flash","thinking":"high","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":["refactoring"],"skillPaths":["agents/architect/skills/refactoring"],"toolsPresent":true,"declaredTools":["read","grep","find","ls","codemode"],"compiledToolsCsv":"read,grep,find,ls,codemode","compiledToolTokens":["read","grep","find","ls","codemode"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:comment-sicko","type":"definition","name":"comment-sicko","label":"comment-sicko","subtitle":"Read-only comment auditor; attach the git diff in a scratch file.","origin":"workspace","filePath":"agents/comment-sicko/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"high","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, codemode","compiledTools":"read,grep,find,ls,codemode"},"detail":{"path":"agents/comment-sicko/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/comment-sicko/AGENT.md","description":"Read-only comment auditor; attach the git diff in a scratch file.","model":"opencode-go/kimi-k3.2-flash","thinking":"high","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls","codemode"],"compiledToolsCsv":"read,grep,find,ls,codemode","compiledToolTokens":["read","grep","find","ls","codemode"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:researcher","type":"definition","name":"researcher","label":"researcher","subtitle":"Long-context research over local files and the web, with cited findings.","origin":"workspace","filePath":"agents/researcher/AGENT.md","badges":["inherits 7 skills","subagent mcp: parallel-mcp-custom"],"summary":{"model":"opencode-go/subq-savant-1.5","thinking":"high","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, codemode","compiledTools":"read,grep,find,ls,codemode,mcp__parallel_mcp_custom__*,record_research"},"detail":{"path":"agents/researcher/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/researcher/AGENT.md","description":"Long-context research over local files and the web, with cited findings.","model":"opencode-go/subq-savant-1.5","thinking":"high","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls","codemode"],"compiledToolsCsv":"read,grep,find,ls,codemode,mcp__parallel_mcp_custom__*,record_research","compiledToolTokens":["read","grep","find","ls","codemode","mcp__parallel_mcp_custom__*","record_research"],"privateTools":["record_research"],"mcpPresent":true,"mcp":["parallel-mcp-custom"],"mcpDisabledInSubagent":false,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:reviewer","type":"definition","name":"reviewer","label":"reviewer","subtitle":"Read-only reviewer for workspace code and documents.","origin":"workspace","filePath":"agents/reviewer/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp","thinking unset"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"(default)","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls","compiledTools":"read,grep,find,ls"},"detail":{"path":"agents/reviewer/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/reviewer/AGENT.md","description":"Read-only reviewer for workspace code and documents.","model":"opencode-go/kimi-k3.2-flash","thinking":"","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls"],"compiledToolsCsv":"read,grep,find,ls","compiledToolTokens":["read","grep","find","ls"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:worker","type":"definition","name":"worker","label":"worker","subtitle":"General-purpose worker with full coding tools, for bounded tasks the caller can specify and verify.","origin":"workspace","filePath":"agents/worker/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp"],"summary":{"model":"opencode-go/muse-ember-1.1","thinking":"medium","subagent.max_turns":"75 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, bash, edit, write","compiledTools":"read,grep,find,ls,bash,edit,write"},"detail":{"path":"agents/worker/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/worker/AGENT.md","description":"General-purpose worker with full coding tools, for bounded tasks the caller can specify and verify.","model":"opencode-go/muse-ember-1.1","thinking":"medium","maxTurns":"75","maxTurnsNumber":75,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls","bash","edit","write"],"compiledToolsCsv":"read,grep,find,ls,bash,edit,write","compiledToolTokens":["read","grep","find","ls","bash","edit","write"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"extension:edit","type":"extension","name":"edit","label":"edit","subtitle":"command /edit","origin":"extension","filePath":"pi/extensions/edit.ts","badges":[],"summary":{"provides":"/edit"},"detail":{"entry":"pi/extensions/edit.ts","tools":[],"commands":["edit"]}},{"id":"command:edit","type":"command","name":"edit","label":"/edit","subtitle":"via edit extension","origin":"extension","filePath":"pi/extensions/edit.ts","badges":[],"summary":{},"detail":{"providedBy":"edit"}},{"id":"extension:peer-chat","type":"extension","name":"peer-chat","label":"peer-chat","subtitle":"provides peer_send + 4 commands","origin":"extension","filePath":"pi/extensions/peer-chat/index.ts","badges":[],"summary":{"provides":"peer_send, /peers, /peer-inbox, /kick, /invite"},"detail":{"entry":"pi/extensions/peer-chat/index.ts","tools":["peer_send"],"commands":["peers","peer-inbox","kick","invite"]}},{"id":"command:peers","type":"command","name":"peers","label":"/peers","subtitle":"via peer-chat extension","origin":"extension","filePath":"pi/extensions/peer-chat/index.ts","badges":[],"summary":{},"detail":{"providedBy":"peer-chat"}},{"id":"command:peer-inbox","type":"command","name":"peer-inbox","label":"/peer-inbox","subtitle":"via peer-chat extension","origin":"extension","filePath":"pi/extensions/peer-chat/index.ts","badges":[],"summary":{},"detail":{"providedBy":"peer-chat"}},{"id":"command:kick","type":"command","name":"kick","label":"/kick","subtitle":"via peer-chat extension","origin":"extension","filePath":"pi/extensions/peer-chat/index.ts","badges":[],"summary":{},"detail":{"providedBy":"peer-chat"}},{"id":"command:invite","type":"command","name":"invite","label":"/invite","subtitle":"via peer-chat extension","origin":"extension","filePath":"pi/extensions/peer-chat/index.ts","badges":[],"summary":{},"detail":{"providedBy":"peer-chat"}},{"id":"tool:peer_send","type":"tool","name":"peer_send","label":"peer_send","subtitle":"via peer-chat extension","origin":"extension","filePath":"pi/extensions/peer-chat/index.ts","badges":[],"summary":{},"detail":{"providedBy":"peer-chat"}},{"id":"extension:session-search","type":"extension","name":"session-search","label":"session-search","subtitle":"provides session_search","origin":"extension","filePath":"pi/extensions/session-search.ts","badges":[],"summary":{"provides":"session_search"},"detail":{"entry":"pi/extensions/session-search.ts","tools":["session_search"],"commands":[]}},{"id":"tool:session_search","type":"tool","name":"session_search","label":"session_search","subtitle":"via session-search extension","origin":"extension","filePath":"pi/extensions/session-search.ts","badges":[],"summary":{},"detail":{"providedBy":"session-search"}},{"id":"extension:subagents","type":"extension","name":"subagents","label":"subagents","subtitle":"provides talk_to_agent, stop_agent","origin":"extension","filePath":"pi/extensions/subagents/index.ts","badges":[],"summary":{"provides":"talk_to_agent, stop_agent"},"detail":{"entry":"pi/extensions/subagents/index.ts","tools":["talk_to_agent","stop_agent"],"commands":[]}},{"id":"tool:talk_to_agent","type":"tool","name":"talk_to_agent","label":"talk_to_agent","subtitle":"via subagents extension","origin":"extension","filePath":"pi/extensions/subagents/index.ts","badges":[],"summary":{},"detail":{"providedBy":"subagents"}},{"id":"tool:stop_agent","type":"tool","name":"stop_agent","label":"stop_agent","subtitle":"via subagents extension","origin":"extension","filePath":"pi/extensions/subagents/index.ts","badges":[],"summary":{},"detail":{"providedBy":"subagents"}},{"id":"tool:mcp__parallel_mcp_custom__web_search","type":"tool","name":"mcp__parallel_mcp_custom__web_search","label":"web_search","subtitle":"via parallel-mcp-custom (MCP)","origin":"mcp","filePath":"pi/mcp.json","badges":["MCP"],"summary":{},"detail":{"mcpServer":"parallel-mcp-custom","piToolName":"mcp__parallel_mcp_custom__web_search","declaredByDefinitions":[]}},{"id":"tool:mcp__parallel_mcp_custom__web_fetch","type":"tool","name":"mcp__parallel_mcp_custom__web_fetch","label":"web_fetch","subtitle":"via parallel-mcp-custom (MCP)","origin":"mcp","filePath":"pi/mcp.json","badges":["MCP"],"summary":{},"detail":{"mcpServer":"parallel-mcp-custom","piToolName":"mcp__parallel_mcp_custom__web_fetch","declaredByDefinitions":[]}},{"id":"tool:mcp__parallel_mcp_custom__web_decisions","type":"tool","name":"mcp__parallel_mcp_custom__web_decisions","label":"web_decisions","subtitle":"via parallel-mcp-custom (MCP)","origin":"mcp","filePath":"pi/mcp.json","badges":["MCP"],"summary":{},"detail":{"mcpServer":"parallel-mcp-custom","piToolName":"mcp__parallel_mcp_custom__web_decisions","declaredByDefinitions":[]}}],"edges":[{"source":"root:agent","target":"model:opencode-go/muse-ember-1.1","kind":"root-default-model","explicit":true,"modes":["root"],"label":"defaultModel"},{"source":"package:npm:pi-blackhole@0.6.0","target":"model:opencode-go/beam-contributor","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"pi-blackhole worker, observer, reflector fallback"},{"source":"package:npm:pi-blackhole@0.6.0","target":"model:opencode-go/deepseek-v4.1-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"pi-blackhole reflector, observer fallback, dropper fallback"},{"source":"package:npm:pi-blackhole@0.6.0","target":"model:opencode-go/hy4-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"pi-blackhole dropper"},{"source":"definition:architect","target":"skill:private:architect/refactoring","kind":"loads-skill-private","explicit":true,"modes":["subagent","root"],"label":"private --skill"},{"source":"definition:advisor","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:advisor","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:architect","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:codemode","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:comment-sicko","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:codemode","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"model:opencode-go/subq-savant-1.5","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:researcher","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:codemode","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:record_research","kind":"private-tool-file","explicit":true,"modes":["subagent","root"],"label":"private tool (-e)"},{"source":"definition:researcher","target":"mcp:parallel-mcp-custom","kind":"declares-mcp","explicit":true,"modes":["subagent"],"label":"subagent.mcp"},{"source":"definition:reviewer","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:reviewer","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:reviewer","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:reviewer","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:reviewer","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"model:opencode-go/muse-ember-1.1","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:worker","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:bash","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:edit","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:write","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"root:agent","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:agent","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:agent","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:agent","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:agent","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:agent","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:agent","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:agent","target":"tool:read","kind":"root-default-tool","explicit":true,"modes":["root"],"label":"default tool"},{"source":"root:agent","target":"tool:bash","kind":"root-default-tool","explicit":true,"modes":["root"],"label":"default tool"},{"source":"root:agent","target":"tool:edit","kind":"root-default-tool","explicit":true,"modes":["root"],"label":"default tool"},{"source":"root:agent","target":"tool:write","kind":"root-default-tool","explicit":true,"modes":["root"],"label":"default tool"},{"source":"root:agent","target":"tool:codemode","kind":"root-default-tool","explicit":true,"modes":["root"],"label":"default tool"},{"source":"root:agent","target":"extension:edit","kind":"loads-extension","explicit":true,"modes":["subagent","root"],"label":"pi/extensions"},{"source":"extension:edit","target":"command:edit","kind":"provides-command","explicit":true,"modes":["root"],"label":"registerCommand"},{"source":"root:agent","target":"extension:peer-chat","kind":"loads-extension","explicit":true,"modes":["subagent","root"],"label":"pi/extensions"},{"source":"extension:peer-chat","target":"command:peers","kind":"provides-command","explicit":true,"modes":["root"],"label":"registerCommand"},{"source":"extension:peer-chat","target":"command:peer-inbox","kind":"provides-command","explicit":true,"modes":["root"],"label":"registerCommand"},{"source":"extension:peer-chat","target":"command:kick","kind":"provides-command","explicit":true,"modes":["root"],"label":"registerCommand"},{"source":"extension:peer-chat","target":"command:invite","kind":"provides-command","explicit":true,"modes":["root"],"label":"registerCommand"},{"source":"extension:peer-chat","target":"tool:peer_send","kind":"provides-tool","explicit":true,"modes":["subagent","root"],"label":"registerTool"},{"source":"root:agent","target":"extension:session-search","kind":"loads-extension","explicit":true,"modes":["subagent","root"],"label":"pi/extensions"},{"source":"extension:session-search","target":"tool:session_search","kind":"provides-tool","explicit":true,"modes":["subagent","root"],"label":"registerTool"},{"source":"root:agent","target":"extension:subagents","kind":"loads-extension","explicit":true,"modes":["subagent","root"],"label":"pi/extensions"},{"source":"extension:subagents","target":"tool:talk_to_agent","kind":"provides-tool","explicit":true,"modes":["subagent","root"],"label":"registerTool"},{"source":"extension:subagents","target":"tool:stop_agent","kind":"provides-tool","explicit":true,"modes":["subagent","root"],"label":"registerTool"},{"source":"command:invite","target":"tool:peer_send","kind":"activates-tool","explicit":true,"modes":["root"],"label":"opts in: activates peer_send"},{"source":"command:peer-inbox","target":"tool:peer_send","kind":"activates-tool","explicit":true,"modes":["root"],"label":"opts in: activates peer_send"},{"source":"tool:talk_to_agent","target":"tool:stop_agent","kind":"activates-tool","explicit":true,"modes":["subagent","root"],"label":"activates after background dispatch"},{"source":"mcp:parallel-mcp-custom","target":"tool:mcp__parallel_mcp_custom__web_search","kind":"mcp-exposes-tool","explicit":true,"modes":["subagent","root"],"label":"exposes"},{"source":"mcp:parallel-mcp-custom","target":"tool:mcp__parallel_mcp_custom__web_fetch","kind":"mcp-exposes-tool","explicit":true,"modes":["subagent","root"],"label":"exposes"},{"source":"mcp:parallel-mcp-custom","target":"tool:mcp__parallel_mcp_custom__web_decisions","kind":"mcp-exposes-tool","explicit":true,"modes":["subagent","root"],"label":"exposes"}]}</script>
 <script type="application/json" id="concept-data">{"concepts":[{"id":"agent-definition","cat":"structural","title":"Agent definition","gloss":"Portable blueprint / bundle","inst":"agents/\u003cname>/","desc":"Specializes the harness for one job by bundling model, instructions, skills, tools, and tool bounds. Launches into live agent instances.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 6 AGENT.md + 1 root agent"},{"id":"skill","cat":"structural","title":"Skill","gloss":"Knowledge & procedure","inst":"SKILL.md files","desc":"Reusable knowledge or procedure loaded into context on demand. Extends what an agent knows and how it approaches work, rather than adding a callable function.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 7 workspace + 1 private"},{"id":"model","cat":"structural","title":"Model","gloss":"Inference engine","inst":"OpenCode Go","desc":"The inference model providing intelligence, distinct from the harness driving its loop. Can be chosen or swapped per blueprint and role.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 12 scoped · 6 in use"},{"id":"tool","cat":"structural","title":"Tool","gloss":"Executable capability","inst":"Pi tools · bench CLI","desc":"Deterministic capabilities that produce effects or fetch data. Model-facing tools run inside the agent loop; CLI primitives work for human, shell, or agent alike.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 12 tools (3 via MCP) + 1 MCP server"},{"id":"command","cat":"structural","title":"Command","gloss":"Human-run slash commands","inst":"workspace extensions","desc":"Slash commands a human runs in a root session, registered by workspace extensions. Running one can activate a tool that starts inactive (for example /invite opts in to peer_send). Pi built-in commands are not enumerated.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 5 commands · human-run"},{"id":"harness","cat":"structural","title":"Harness","gloss":"Agent loop & environment","inst":"Pi + pi/ config","desc":"The agent loop and execution environment that turn a model plus context into an acting agent. Its settings, permissions, and extensions are part of its configuration.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: Pi · 4 local extensions · 4 packages"}],"staticSpecs":[{"from":"agent-definition","to":"skill","label":"bundles"},{"from":"agent-definition","to":"model","label":"runs on"},{"from":"agent-definition","to":"tool","label":"declares tools"},{"from":"skill","to":"harness","label":"loads into context"},{"from":"harness","to":"model","label":"calls"},{"from":"harness","to":"tool","label":"invokes","both":true},{"from":"harness","to":"agent-definition","label":"drives loop"},{"from":"harness","to":"command","label":"registers"},{"from":"command","to":"tool","label":"activates on run"}],"ownerConcept":{"definition":"agent-definition","skill":"skill","model":"model","tool":"tool","root":"agent-definition","package":"harness","extension":"harness","mcp":"tool","command":"command"}}</script>
-<script type="application/json" id="instance-data">{"samplePrompts":{"definition:advisor":"I'd like to narrow down which workspace skills advisor loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/advisor/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is `medium`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave advisor loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent advisor` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (`medium`), subagent.max_turns: 4, subagent.tools (read), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/advisor/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:architect":"I'd like to narrow down which workspace skills architect loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/architect/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is `high`; Private skills for this definition (`refactoring`) are passed via --skill and always load regardless of the skills: setting; they are not part of the workspace skills list you write.\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so `refactoring` will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave architect loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent architect` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (`high`), subagent.max_turns: 40, subagent.tools (read, grep, find, ls, codemode), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/architect/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:comment-sicko":"I'd like to narrow down which workspace skills comment-sicko loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/comment-sicko/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is `high`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave comment-sicko loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent comment-sicko` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (`high`), subagent.max_turns: 40, subagent.tools (read, grep, find, ls, codemode), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/comment-sicko/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:researcher":"I'd like to narrow down which workspace skills researcher loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/researcher/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/subq-savant-1.5` and thinking is `high`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave researcher loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent researcher` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/subq-savant-1.5`), thinking (`high`), subagent.max_turns: 40, subagent.tools (read, grep, find, ls, codemode), and subagent.mcp (parallel-mcp-custom). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/researcher/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:reviewer":"I'd like to narrow down which workspace skills reviewer loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/reviewer/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is unset (no thinking: line; do not add one)\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave reviewer loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent reviewer` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (unset (no thinking: line; do not add one)), subagent.max_turns: 40, subagent.tools (read, grep, find, ls), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/reviewer/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:worker":"I'd like to narrow down which workspace skills worker loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/worker/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/muse-ember-1.1` and thinking is `medium`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave worker loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent worker` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/muse-ember-1.1`), thinking (`medium`), subagent.max_turns: 75, subagent.tools (read, grep, find, ls, bash, edit, write), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/worker/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged."},"cardDim":{"definition":{"w":336,"h":58},"model":{"w":163,"h":40},"skill":{"w":336,"h":32},"root":{"w":336,"h":58},"tool":{"w":163,"h":34},"package":{"w":336,"h":32},"extension":{"w":336,"h":40},"mcp":{"w":336,"h":32},"command":{"w":336,"h":34}},"mcpExposed":[{"name":"web_search","piTool":"mcp__parallel_mcp_custom__web_search","id":"__mcptool:web_search"},{"name":"web_fetch","piTool":"mcp__parallel_mcp_custom__web_fetch","id":"__mcptool:web_fetch"},{"name":"web_decisions","piTool":"mcp__parallel_mcp_custom__web_decisions","id":"__mcptool:web_decisions"}]}</script>
+<script type="application/json" id="instance-data">{"cardDim":{"definition":{"w":336,"h":58},"model":{"w":163,"h":40},"skill":{"w":336,"h":32},"root":{"w":336,"h":58},"tool":{"w":163,"h":34},"package":{"w":336,"h":32},"extension":{"w":336,"h":40},"mcp":{"w":336,"h":32},"command":{"w":336,"h":34}},"mcpExposed":[{"name":"web_search","piTool":"mcp__parallel_mcp_custom__web_search","id":"__mcptool:web_search"},{"name":"web_fetch","piTool":"mcp__parallel_mcp_custom__web_fetch","id":"__mcptool:web_fetch"},{"name":"web_decisions","piTool":"mcp__parallel_mcp_custom__web_decisions","id":"__mcptool:web_decisions"}]}</script>
 
 <script>
 // Workspace concept map client: layout, focus links, inspector, pan/zoom.
@@ -817,7 +817,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 	var concepts = conceptData.concepts,
 		STATIC_SPECS = conceptData.staticSpecs;
 	var OWNER_CONCEPT = conceptData.ownerConcept,
-		PROMPTS = instanceData.samplePrompts,
 		CARD_DIM = instanceData.cardDim;
 	var MCP_EXPOSED = instanceData.mcpExposed || [];
 	var MCP_TOOL_IDS = MCP_EXPOSED.map(function (t) {
@@ -958,18 +957,79 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 		],
 	};
 
-	var ARCH = "definition:architect";
-	var SIM_TARGETS = ["skill:mode-clarify", "skill:skill-writing"];
 	var WS_SKILL_IDS = CHILDREN_OF.skill.filter(function (id) {
 		return nodeById[id].detail.origin === "workspace";
 	});
+	function wsSkillName(n) {
+		return (n.detail && n.detail.skillName) || n.name;
+	}
+	var WS_SKILLS = WS_SKILL_IDS.map(function (id) {
+		return { id: id, name: wsSkillName(nodeById[id]) };
+	});
+	var MODEL_IDS = graph.nodes
+		.filter(function (n) {
+			return n.type === "model";
+		})
+		.map(function (n) {
+			return n.detail.modelId;
+		});
+	var MCP_SERVERS = graph.nodes
+		.filter(function (n) {
+			return n.type === "mcp";
+		})
+		.map(function (n) {
+			return n.detail.serverName;
+		});
+	function resolveWsSkillName(raw) {
+		for (var i = 0; i < WS_SKILLS.length; i++) {
+			var nm = WS_SKILLS[i].name;
+			if (raw === nm || raw.endsWith("/" + nm)) return nm;
+		}
+		return null;
+	}
+	function effectiveSkillNames(d) {
+		if (!d.skillsPresent)
+			return WS_SKILLS.map(function (s) {
+				return s.name;
+			});
+		return (d.skills || []).map(resolveWsSkillName).filter(Boolean);
+	}
+	var promptByDef = {};
+	function promptStateFor(node) {
+		var ps = promptByDef[node.id];
+		if (!ps) {
+			var d = node.detail;
+			ps = promptByDef[node.id] = {
+				action: "skills",
+				skills: effectiveSkillNames(d),
+				model: d.model,
+				mcp: (d.mcp || []).slice(),
+			};
+		}
+		return ps;
+	}
+	function isSimulating(defId) {
+		if (state.selType !== "instance" || state.selId !== defId) return false;
+		var node = nodeById[defId];
+		if (!node || node.type !== "definition") return false;
+		var a = promptStateFor(node).skills.slice().sort().join("\n");
+		var b = effectiveSkillNames(node.detail).slice().sort().join("\n");
+		return a !== b;
+	}
+	function simSkillIds(defId) {
+		var ps = promptStateFor(nodeById[defId]);
+		return WS_SKILLS.filter(function (s) {
+			return ps.skills.indexOf(s.name) >= 0;
+		}).map(function (s) {
+			return s.id;
+		});
+	}
 
 	// Default: only the Agent definition stack is open (root agent + 6 definitions); no focus, no arrows.
 	var state = {
 		selType: null,
 		selId: null,
 		expandedConcepts: { "agent-definition": true },
-		simulate: false,
 		tx: 0,
 		ty: 0,
 		k: 1,
@@ -1448,7 +1508,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 			return true;
 		}
 		if (e.kind === "inherits-skill-discovery" && e.source === sel) {
-			if (state.simulate && sel === ARCH) return false;
+			if (isSimulating(sel)) return false;
 			return true;
 		}
 		return false;
@@ -1508,20 +1568,17 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 				draw(h.edge, h.via);
 			});
 		}
-		if (
-			state.simulate &&
-			state.selType === "instance" &&
-			state.selId === ARCH
-		) {
-			SIM_TARGETS.forEach(function (tid) {
-				var a = POS[ARCH],
+		if (state.selType === "instance" && isSimulating(state.selId)) {
+			var simSrc = state.selId;
+			simSkillIds(simSrc).forEach(function (tid) {
+				var a = POS[simSrc],
 					b = POS[tid];
 				if (a && b)
 					drawEdge(instEdges, a, b, {
 						cls: "inst-edge sim-edge",
 						kind: "simulated-skill",
 						sim: true,
-						source: ARCH,
+						source: simSrc,
 						target: tid,
 						marker: "arr-sim",
 						label: "Simulated: skills -> " + nodeById[tid].label,
@@ -1592,11 +1649,12 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 				related[h.far] = true;
 			});
 			related[state.selId] = true;
-			if (state.simulate && state.selId === ARCH) {
+			if (isSimulating(state.selId)) {
+				var simIds = simSkillIds(state.selId);
 				WS_SKILL_IDS.forEach(function (id) {
-					if (SIM_TARGETS.indexOf(id) < 0) delete related[id];
+					if (simIds.indexOf(id) < 0) delete related[id];
 				});
-				SIM_TARGETS.forEach(function (id) {
+				simIds.forEach(function (id) {
 					related[id] = true;
 				});
 			}
@@ -1616,7 +1674,8 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 				g.classList.toggle("dimmed-inst", !!related && !related[id]);
 				g.classList.toggle(
 					"sim-target",
-					state.simulate && (id === SIM_TARGETS[0] || id === SIM_TARGETS[1]),
+					isSimulating(state.selId) &&
+						simSkillIds(state.selId).indexOf(id) >= 0,
 				);
 			});
 	}
@@ -1627,6 +1686,232 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 		renderInstanceEdges();
 		renderDynamicEdges();
 		updateClasses();
+	}
+
+	// ---------- prompt templates (browser-only generation from embedded graph) ----------
+	function thinkingNote(d) {
+		return d.thinking
+			? "`" + d.thinking + "`"
+			: "unset (no thinking: line; do not add one)";
+	}
+	function currentSkillsState(d) {
+		if (!d.skillsPresent)
+			return (
+				"skills is currently omitted, so this definition inherits workspace skill discovery (all " +
+				WS_SKILLS.length +
+				" workspace skills in pi/skills/)"
+			);
+		if (!d.skills || d.skills.length === 0)
+			return "skills is currently explicitly set to [] (no workspace skills; discovery is off)";
+		return "skills is currently explicitly set to: " + d.skills.join(", ");
+	}
+	function privateNote(d) {
+		var priv = d.privateSkills || [];
+		if (priv.length)
+			return (
+				"Private skills for this definition (" +
+				priv
+					.map(function (s) {
+						return "`" + s + "`";
+					})
+					.join(", ") +
+				") are passed via --skill and always load regardless of the skills: setting; they are not part of the workspace skills list you write."
+			);
+		return "This definition has no private skills; private skills, when present, always load via --skill regardless of the skills: setting.";
+	}
+	function scopeSkillsPrompt(node, targets) {
+		var d = node.detail,
+			defName = node.name,
+			filePath = d.absPath || node.filePath || "";
+		var yaml = targets.length
+			? "skills:\n" +
+				targets
+					.map(function (s) {
+						return "  - " + s;
+					})
+					.join("\n")
+			: "skills: []";
+		return [
+			"I'd like to narrow down which workspace skills " +
+				defName +
+				" loads. Please edit the frontmatter of " +
+				filePath +
+				" for me.",
+			"Right now " +
+				currentSkillsState(d) +
+				". Its current model is `" +
+				d.model +
+				"` and thinking is " +
+				thinkingNote(d) +
+				(d.privateSkills && d.privateSkills.length
+					? "; " + privateNote(d)
+					: ""),
+			"Here is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so " +
+				(d.privateSkills && d.privateSkills.length
+					? d.privateSkills
+							.map(function (s) {
+								return "`" + s + "`";
+							})
+							.join(", ") + " will still load"
+					: "any private skills will still load") +
+				".",
+			targets.length
+				? "Please write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\n" +
+					yaml +
+					"\n\nThat should leave " +
+					defName +
+					" loading only " +
+					targets
+						.map(function (s) {
+							return "`" + s + "`";
+						})
+						.join(", ") +
+					" from workspace skills, plus its private skills."
+				: "Please write exactly `skills: []` in the frontmatter. That should leave " +
+					defName +
+					" loading no workspace skills at all, plus any private skills.",
+			"Scope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent " +
+				defName +
+				"` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.",
+			"Please preserve everything else exactly as it is: model (`" +
+				d.model +
+				"`), thinking (" +
+				thinkingNote(d) +
+				"), " +
+				(d.maxTurns ? "subagent.max_turns: " + d.maxTurns + ", " : "") +
+				"subagent.tools (" +
+				((d.declaredTools || []).join(", ") || "unset") +
+				"), and subagent.mcp (" +
+				((d.mcp || []).join(", ") || "[]") +
+				"). Edit ONLY the frontmatter in that one file (" +
+				filePath +
+				"): do not touch the body below the closing ---, and do not touch any other file.",
+			"When you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.",
+		].join("\n\n");
+	}
+	function changeModelPrompt(node, targetModel) {
+		var d = node.detail,
+			defName = node.name,
+			filePath = d.absPath || node.filePath || "";
+		return [
+			"Could you switch " +
+				defName +
+				" to a different model? Please edit the frontmatter of " +
+				filePath +
+				".",
+			"It currently uses `" +
+				d.model +
+				"`; I'd like it to use `" +
+				targetModel +
+				"` (full provider-qualified id). The top-level `model:` field applies to both launch modes (talk_to_agent and peer `bench agent " +
+				defName +
+				"`), so this one change covers both.",
+			"Please change only the model line to:\n\nmodel: " +
+				targetModel +
+				"\n\nPreserve everything else exactly: thinking (" +
+				thinkingNote(d) +
+				"), skills (" +
+				(d.skillsPresent
+					? d.skills.length
+						? d.skills.join(", ")
+						: "[]"
+					: "omitted, inheriting workspace discovery") +
+				"), subagent.max_turns (" +
+				(d.maxTurns || "unset") +
+				"), subagent.tools (" +
+				((d.declaredTools || []).join(", ") || "unset") +
+				"), subagent.mcp (" +
+				((d.mcp || []).join(", ") || "[]") +
+				"), and the body below the closing ---. Edit ONLY the frontmatter in that one file and do not touch any other file.",
+			"Briefly report the old and new model when you are done.",
+		].join("\n\n");
+	}
+	function restrictMcpPrompt(node, targets) {
+		var d = node.detail,
+			defName = node.name,
+			filePath = d.absPath || node.filePath || "";
+		var yaml = targets.length
+			? "subagent:\n  mcp:\n" +
+				targets
+					.map(function (s) {
+						return "    - " + s;
+					})
+					.join("\n")
+			: "subagent:\n  mcp: []";
+		var normWild = targets.map(function (s) {
+			return "mcp__" + s.replace(/-/g, "_") + "__*";
+		});
+		var privTools = d.privateTools || [];
+		return [
+			"I'd like to adjust which MCP servers " +
+				defName +
+				" can use in subagent launches. Please edit the frontmatter of " +
+				filePath +
+				".",
+			"It currently declares subagent.mcp as " +
+				(d.mcpPresent ? (d.mcp.length ? d.mcp.join(", ") : "[]") : "unset") +
+				" and subagent.tools as " +
+				((d.declaredTools || []).join(", ") || "unset") +
+				(privTools.length
+					? "; it also has private tool" +
+						(privTools.length > 1 ? "s" : "") +
+						" (" +
+						privTools.join(", ") +
+						") which still load via -e (private tool files) regardless of this change"
+					: "") +
+				". Its model is `" +
+				d.model +
+				"` and thinking is " +
+				thinkingNote(d) +
+				".",
+			"Please write exactly this under subagent: in the frontmatter:\n\n" +
+				yaml +
+				"\n\n" +
+				(targets.length
+					? "With a non-empty list, MCP is scoped to " +
+						targets.join(", ") +
+						" for talk_to_agent launches, and when subagent.tools is non-empty the launcher auto-adds " +
+						normWild
+							.map(function (s) {
+								return "`" + s + "`";
+							})
+							.join(", ") +
+						" wildcard(s) to the compiled tool allowlist unless an exact mcp__" +
+						targets
+							.map(function (s) {
+								return s.replace(/-/g, "_");
+							})
+							.join(", mcp__") +
+						"__... entry is already present in subagent.tools."
+					: "Writing mcp: [] disables MCP for talk_to_agent launches (--no-mcp in subagent mode); there will be no mcp__ tools in the compiled allowlist."),
+			"Two rules worth noting: subagent.mcp (and subagent.tools) apply ONLY to talk_to_agent launches; peer root launches (`bench agent " +
+				defName +
+				'`) ignore them entirely (root argv omits --tools and --no-mcp). And a non-empty mcp together with subagent.tools: [] fails launch compile ("no tools can load them"), so do NOT set subagent.tools: [] as part of this change.',
+			"Preserve everything else exactly: model (`" +
+				d.model +
+				"`), thinking (" +
+				thinkingNote(d) +
+				"), skills (" +
+				(d.skillsPresent
+					? d.skills.length
+						? d.skills.join(", ")
+						: "[]"
+					: "omitted, inheriting workspace discovery") +
+				"), subagent.max_turns (" +
+				(d.maxTurns || "unset") +
+				"), subagent.tools (" +
+				((d.declaredTools || []).join(", ") || "unset") +
+				") unchanged (note the wildcard behaviour above in your reply instead of editing tools), and the body below the closing ---. Edit ONLY the frontmatter in that one file (" +
+				filePath +
+				") and do not touch any other file.",
+			"Briefly report the new subagent.mcp list, whether a wildcard was/is expected to be auto-added, and confirm the preserved fields were left unchanged.",
+		].join("\n\n");
+	}
+	function generatePrompt(node) {
+		var ps = promptStateFor(node);
+		if (ps.action === "model") return changeModelPrompt(node, ps.model);
+		if (ps.action === "mcp") return restrictMcpPrompt(node, ps.mcp);
+		return scopeSkillsPrompt(node, ps.skills);
 	}
 
 	// ---------- inspector ----------
@@ -1663,7 +1948,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 		);
 	}
 	function simBanner() {
-		if (!state.simulate) return "";
+		if (!isSimulating(state.selId)) return "";
 		return (
 			'<div class="sim-banner" id="sim-banner"><span>Simulation preview · no files changed</span>' +
 			'<button type="button" class="btn" id="reset-sim">Reset simulation</button></div>'
@@ -1674,14 +1959,15 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 			d.mcp && d.mcp.length
 				? d.mcp.join(", ")
 				: "[] (--no-mcp in subagent; ignored in peer root)";
-		var skillVal =
-			state.simulate && defId === ARCH
-				? "SIMULATION PREVIEW: skills: [mode-clarify, skill-writing] (--no-skills on, discovery off)"
-				: d.skillsPresent
-					? "Explicit skills: " +
-						((d.skills || []).join(", ") || "[] (none)") +
-						" — workspace discovery off (--no-skills)."
-					: "Inherits all 7 workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
+		var skillVal = isSimulating(defId)
+			? "SIMULATION PREVIEW: skills: [" +
+				promptStateFor(nodeById[defId]).skills.join(", ") +
+				"] (--no-skills on, discovery off)"
+			: d.skillsPresent
+				? "Explicit skills: " +
+					((d.skills || []).join(", ") || "[] (none)") +
+					" — workspace discovery off (--no-skills)."
+				: "Inherits all 7 workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
 		var rows = [
 			["model", '<span class="mtag both">both modes</span>', d.model || ""],
 			[
@@ -1726,6 +2012,78 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 			})
 			.join("");
 	}
+	function promptControlsHtml(node) {
+		var d = node.detail,
+			ps = promptStateFor(node);
+		var opt = function (v, label) {
+			return (
+				'<option value="' +
+				esc(v) +
+				'"' +
+				(ps.action === v ? " selected" : "") +
+				">" +
+				esc(label) +
+				"</option>"
+			);
+		};
+		var html =
+			'<div class="prompt-controls"><label>Action <select id="prompt-action">' +
+			opt("skills", "Scope skills") +
+			opt("model", "Change model") +
+			opt("mcp", "Restrict MCP") +
+			"</select></label></div>";
+		if (ps.action === "model") {
+			var models = MODEL_IDS.slice();
+			if (models.indexOf(d.model) < 0) models.push(d.model);
+			html +=
+				'<div class="prompt-checks"><label>Model <select id="prompt-model">' +
+				models
+					.map(function (m) {
+						return (
+							'<option value="' +
+							esc(m) +
+							'"' +
+							(ps.model === m ? " selected" : "") +
+							">" +
+							esc(m) +
+							"</option>"
+						);
+					})
+					.join("") +
+				"</select></label></div>";
+		} else if (ps.action === "mcp") {
+			html +=
+				'<div class="prompt-checks" id="prompt-targets">' +
+				MCP_SERVERS.map(function (s) {
+					return (
+						'<label><input type="checkbox" class="prompt-mcp" value="' +
+						esc(s) +
+						'"' +
+						(ps.mcp.indexOf(s) >= 0 ? " checked" : "") +
+						"> " +
+						esc(s) +
+						"</label>"
+					);
+				}).join("") +
+				'</div><p class="note">Uncheck all to write mcp: [] (disables MCP in subagent launches; peer root launches ignore subagent.mcp either way).</p>';
+		} else {
+			html +=
+				'<div class="prompt-checks" id="prompt-targets">' +
+				WS_SKILLS.map(function (s) {
+					return (
+						'<label><input type="checkbox" class="prompt-skill" value="' +
+						esc(s.name) +
+						'"' +
+						(ps.skills.indexOf(s.name) >= 0 ? " checked" : "") +
+						"> " +
+						esc(s.name) +
+						"</label>"
+					);
+				}).join("") +
+				'</div><p class="note">Checked skills are simulated on the canvas (green links) when they differ from the current setting. Private skills always load via --skill and are not part of this list.</p>';
+		}
+		return html;
+	}
 	function definitionInspector(n) {
 		var d = n.detail;
 		var html =
@@ -1746,9 +2104,10 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 			"</div>";
 
 		html +=
-			'<details class="prompt-box" open><summary>Generated prompt preview (skills scoping sample)</summary>' +
+			'<details class="prompt-box" open><summary>Generated prompt (copy-paste handoff)</summary>' +
+			promptControlsHtml(n) +
 			'<textarea class="prompt" id="prompt-preview" readonly>' +
-			esc(PROMPTS[n.id] || "") +
+			esc(generatePrompt(n)) +
 			"</textarea>" +
 			'<div style="margin-top:8px"><button type="button" class="btn" id="copy-prompt">Copy prompt</button><span class="copy-status" id="copy-status"></span></div></details>';
 		return html;
@@ -2002,25 +2361,13 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 	function clearAll() {
 		state.selType = null;
 		state.selId = null;
-		if (state.simulate) setSimulate(false);
 		refresh();
 		renderInspector();
 	}
-	function setSimulate(on) {
-		state.simulate = on;
-		var btn = document.getElementById("simulate-btn");
-		btn.setAttribute("aria-pressed", on ? "true" : "false");
-		btn.textContent = on
-			? "Reset simulation"
-			: "Simulate: scope architect to 2 skills";
-		if (on) {
-			state.selType = "instance";
-			state.selId = ARCH;
-			["agent-definition", "skill", "model", "tool"].forEach(function (cid) {
-				state.expandedConcepts[cid] = true;
-			});
-			ensureDepStacksOpen(ARCH);
-		}
+	function resetPromptSkills() {
+		var node = nodeById[state.selId];
+		if (!node || node.type !== "definition") return;
+		promptStateFor(node).skills = effectiveSkillNames(node.detail);
 		refresh();
 		renderInspector();
 	}
@@ -2090,17 +2437,12 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 			root.setAttribute("data-theme", dark ? "dark" : "light");
 			this.setAttribute("aria-pressed", dark ? "true" : "false");
 		});
-	document
-		.getElementById("simulate-btn")
-		.addEventListener("click", function () {
-			setSimulate(!state.simulate);
-		});
 	inspector.addEventListener("click", function (ev) {
 		var t = ev.target;
 		var inst = t.closest ? t.closest("[data-inst]") : null;
 		var conc = t.closest ? t.closest("[data-concept]") : null;
 		if (t.closest && t.closest("#reset-sim")) {
-			setSimulate(false);
+			resetPromptSkills();
 			return;
 		}
 		if (t.closest && t.closest("#trace-reset")) {
@@ -2154,6 +2496,34 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 				fallback();
 			}
 		}
+	});
+	inspector.addEventListener("change", function (ev) {
+		var t = ev.target;
+		var node = nodeById[state.selId];
+		if (!node || node.type !== "definition") return;
+		var ps = promptStateFor(node);
+		if (t.id === "prompt-action") {
+			ps.action = t.value;
+			renderInspector();
+			return;
+		}
+		var checkedValues = function (cls) {
+			return Array.prototype.filter
+				.call(inspector.querySelectorAll("." + cls), function (el) {
+					return el.checked;
+				})
+				.map(function (el) {
+					return el.value;
+				});
+		};
+		if (t.classList && t.classList.contains("prompt-skill"))
+			ps.skills = checkedValues("prompt-skill");
+		else if (t.id === "prompt-model") ps.model = t.value;
+		else if (t.classList && t.classList.contains("prompt-mcp"))
+			ps.mcp = checkedValues("prompt-mcp");
+		else return;
+		refresh();
+		renderInspector();
 	});
 	document.addEventListener("keydown", function (ev) {
 		if (ev.key === "Escape") clearAll();

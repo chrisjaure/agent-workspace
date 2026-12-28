@@ -23,12 +23,11 @@ mise run map:verify                                      # same as verify.mjs
 
 | File | What lives there |
 | --- | --- |
-| `extract.mjs` | Graph builder: wraps `pi/extensions/subagents/definition.ts` (`compileDefinition`) plus settings/mcp/skills, `pi/extensions/` entry points, and `zellij/` artifacts on disk. New node/edge kinds start here |
+| `extract.mjs` | Graph builder: wraps `pi/extensions/subagents/definition.ts` (`compileDefinition`) plus settings/mcp/skills, `pi/extensions/` entry points on disk. New node/edge kinds start here |
 | `build.mjs` | Assembler: loads graph + data, inlines `style.css` and `client.js`, writes the single HTML file. Card sizes (`CARD_DIM`), subtitle lines (`CT`/`CL`), body copy, and `Today:` counts live here; a new node type needs a `CARD_DIM` entry or layout falls back silently |
-| `client.js` | All browser logic: layout, stacks, focus links, inspector, pan/zoom. Edit here for behavior changes |
+| `client.js` | All browser logic: layout, stacks, focus links, inspector, pan/zoom, and prompt generation (Scope skills / Change model / Restrict MCP templates run in the browser from embedded graph data). Edit here for behavior changes |
 | `style.css` | Page and SVG styling (inlined by the build) |
 | `concept-data.json` | The 6 structural concepts and their curated links |
-| `prompts.mjs` | Read-only prompt preview templates (skills scoping) |
 | `verify.mjs` / `test-extract.mjs` | Loop tools above; not CI gates |
 
 ## Framing notes

@@ -4,7 +4,6 @@ import fs from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scopeSkillsPrompt } from "./prompts.mjs";
 import { buildGraph, WORKSPACE_ROOT } from "./extract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -149,19 +148,6 @@ for (const t of MCP_EXPOSED) {
 		modes: ["subagent", "root"],
 		label: "exposes",
 	});
-}
-
-const samplePrompts = {};
-for (const def of byType("definition")) {
-	const d = def.detail;
-	const targets = d.skillsPresent
-		? d.skills
-		: ["mode-clarify", "skill-writing"];
-	try {
-		samplePrompts[def.id] = scopeSkillsPrompt(graph, def.name, targets);
-	} catch {
-		samplePrompts[def.id] = "";
-	}
 }
 
 const esc = (s) =>
@@ -369,6 +355,10 @@ html[data-theme="dark"] { --sim: #4ade80; --mcp: #c084fc; }
 textarea.prompt { width: 100%; height: 190px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45;
   color: var(--ink); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
 details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: pointer; font-weight: 600; font-size: 13.5px; margin-bottom: 8px; }
+.prompt-controls { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 8px 0; font-size: 12.5px; }
+.prompt-controls select { max-width: 100%; }
+.prompt-checks { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 8px; font-size: 12.5px; }
+.prompt-checks label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 .copy-status { font-size: 12px; color: var(--c-accent); margin-left: 8px; }
 .note { font-size: 12.5px; color: var(--muted); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; line-height: 1.45; }
 .rel-chip { display: inline-flex; gap: 5px; align-items: center; margin: 3px 4px 3px 0; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink); font-size: 12px; cursor: pointer; }
@@ -449,10 +439,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
     </div>
   </header>
 
-  <div class="controls-line" aria-label="Map controls">
-    <button type="button" class="btn sim" id="simulate-btn" aria-pressed="false">Simulate: scope architect to 2 skills</button>
-  </div>
-
   <div class="layout">
     <div class="map-area">
       <div class="map-card">
@@ -506,7 +492,7 @@ ${stackBarHTML}
 
 ${jsonScript("graph-data", graph)}
 ${jsonScript("concept-data", { concepts, staticSpecs: STATIC_SPECS, ownerConcept: OWNER_CONCEPT })}
-${jsonScript("instance-data", { samplePrompts, cardDim: CARD_DIM, mcpExposed: MCP_EXPOSED })}
+${jsonScript("instance-data", { cardDim: CARD_DIM, mcpExposed: MCP_EXPOSED })}
 
 <script>
 ${clientJs}</script>

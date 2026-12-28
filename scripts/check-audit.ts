@@ -27,6 +27,10 @@ const NON_COMPONENT_INPUTS = new Set([
 	"docs/research/concept-map/prompts.mjs",
 	"docs/research/concept-map/style.css",
 	"docs/research/concept-map/concept-data.json",
+	"docs/research/concept-map/client.js",
+	"docs/research/concept-map/verify.mjs",
+	"docs/research/concept-map/test-extract.mjs",
+	"docs/research/concept-map/README.md",
 ]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against

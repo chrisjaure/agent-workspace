@@ -148,6 +148,14 @@ run = "sh scripts/update-pi.sh"
 description = "Update the Pi extension package pins in pi/settings.json (on version changes, also rebuild extensionChangelogVersions from the new pins, dropping orphaned keys) to the newest npm release at least MIN_RELEASE_AGE_DAYS (default 1) old. Usage: mise run update:extensions [-- --dry-run]."
 run = "sh scripts/update-extensions.sh"
 
+[tasks."map:build"]
+description = "Regenerate the workspace concept map HTML from live launcher config (provisional POC tooling)"
+run = "node docs/research/concept-map/build.mjs"
+
+[tasks."map:verify"]
+description = "Rebuild the concept map to /tmp and smoke-check it in a headless browser (provisional POC tooling)"
+run = "node docs/research/concept-map/verify.mjs"
+
 [tasks."check:full"]
 # Full gate: what CI runs. --force overrides sources skipping; the
 # extension task is the --all variant, so every check runs regardless

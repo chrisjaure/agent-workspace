@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Workspace · Concept Map</title>
+<style>
+  :root {
+    --bg: #f6f5f1;
+    --surface: #ffffff;
+    --surface-soft: #faf9f6;
+    --ink: #182230;
+    --muted: #5b6675;
+    --faint: #8a94a3;
+    --border: #e3e1da;
+    --grid-dot: rgba(24, 34, 48, 0.06);
+    --p-accent: #b45309;
+    --p-tint: #fef3c7;
+    --p-soft: #fffbeb;
+    --p-border: #f0d18a;
+    --s-accent: #4338ca;
+    --s-tint: #e0e7ff;
+    --s-soft: #f5f7ff;
+    --s-border: #c7d2fe;
+    --c-accent: #0f766e;
+    --c-tint: #ccfbf1;
+    --c-soft: #f0fdfa;
+    --c-border: #99f6e4;
+    --edge: #7c86a2;
+    --edge-hi: #4338ca;
+    --cross-edge: #2aa79b;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -12px rgba(16, 24, 40, 0.12);
+    --shadow-lift: 0 4px 14px -4px rgba(16, 24, 40, 0.16);
+  }
+
+  html[data-theme="dark"] {
+    --bg: #0e141f;
+    --surface: #161f2e;
+    --surface-soft: #1b2638;
+    --ink: #e7ecf4;
+    --muted: #a5b0c0;
+    --faint: #778396;
+    --border: #2a364b;
+    --grid-dot: rgba(255, 255, 255, 0.045);
+    --p-accent: #f59e0b;
+    --p-tint: #3d2d10;
+    --p-soft: #221d14;
+    --p-border: #5c451a;
+    --s-accent: #818cf8;
+    --s-tint: #262e57;
+    --s-soft: #1a2038;
+    --s-border: #3d4780;
+    --c-accent: #2dd4bf;
+    --c-tint: #113d39;
+    --c-soft: #122827;
+    --c-border: #205e58;
+    --edge: #64748b;
+    --edge-hi: #818cf8;
+    --cross-edge: #2dd4bf;
+    --shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.45);
+    --shadow-lift: 0 12px 28px -8px rgba(0, 0, 0, 0.55);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 32px 28px 64px; }
+
+  header.top {
+    display: flex; flex-wrap: wrap; justify-content: space-between;
+    align-items: flex-end; gap: 20px; margin-bottom: 22px;
+  }
+  .eyebrow {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--s-accent); margin-bottom: 6px;
+  }
+  h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.025em; }
+  .lede { margin: 0; color: var(--muted); font-size: 15px; max-width: 680px; }
+  .lede strong { color: var(--ink); font-weight: 600; }
+
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  }
+  button.btn, .pill-group button {
+    appearance: none; border: 1px solid var(--border); background: var(--surface);
+    color: var(--ink); font: inherit; font-size: 13px; font-weight: 500;
+    padding: 7px 12px; border-radius: 8px; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  button:hover { border-color: var(--faint); }
+  button:focus-visible { outline: 2px solid var(--s-accent); outline-offset: 2px; }
+  .pill-group { display: flex; gap: 4px; background: var(--surface-soft); padding: 3px; border: 1px solid var(--border); border-radius: 10px; flex-wrap: wrap; }
+  .pill-group button { border: none; background: transparent; padding: 5px 11px; border-radius: 7px; }
+  .pill-group button[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow); font-weight: 600; }
+  .pill-group button .dot { margin-right: 6px; vertical-align: 1px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+  .dot.p { background: var(--p-accent); }
+  .dot.s { background: var(--s-accent); }
+  .dot.c { background: var(--c-accent); }
+
+  .map-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .map-toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--border);
+    background: var(--surface-soft); font-size: 12.5px; color: var(--muted);
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .line-sample { width: 22px; height: 0; border-top: 2px solid var(--edge); display: inline-block; }
+  .line-sample.cross { border-top: 2px dashed var(--cross-edge); }
+  .map-hint { color: var(--faint); }
+
+  .map-scroll { overflow-x: auto; }
+  .map-canvas {
+    width: 100%; min-width: 960px; margin: 0 auto;
+    background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+    background-size: 20px 20px;
+    transition: width 0.2s ease;
+  }
+  svg { display: block; width: 100%; height: auto; font-family: inherit; user-select: none; }
+
+  .band-label { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; fill: var(--muted); }
+
+  .node { cursor: pointer; outline: none; }
+  .node .box { transition: stroke-width 0.15s, filter 0.15s, opacity 0.2s; }
+  .node:hover .box { filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.12)); }
+  .node:focus-visible .box { stroke-width: 3; stroke: var(--s-accent); }
+  .node .title { fill: var(--ink); font-weight: 700; }
+  .node .gloss { fill: var(--muted); }
+  .node .inst { font-weight: 600; }
+
+  .node.p .box { fill: var(--p-soft); stroke: var(--p-border); }
+  .node.p .accent-bar { fill: var(--p-accent); }
+  .node.p .inst { fill: var(--p-accent); }
+  .node.s .box { fill: var(--surface); stroke: var(--s-border); }
+  .node.s .accent-bar { fill: var(--s-accent); }
+  .node.s .inst { fill: var(--s-accent); }
+  .node.c .box { fill: var(--c-soft); stroke: var(--c-border); stroke-dasharray: 5 3; }
+  .node.c .accent-bar { fill: var(--c-accent); }
+  .node.c .inst { fill: var(--c-accent); }
+
+  .edge { fill: none; stroke: var(--edge); stroke-width: 1.7; transition: opacity 0.2s, stroke 0.15s, stroke-width 0.15s; }
+  .edge.cross { stroke: var(--cross-edge); stroke-dasharray: 5 4; stroke-width: 1.8; }
+  .edge-label { font-size: 11.5px; font-weight: 500; fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+
+  .dimmed { opacity: 0.18; }
+  .edge.hl, .edge.cross.hl { stroke: var(--edge-hi); stroke-width: 2.8; opacity: 1; }
+  .node.selected .box { stroke-width: 3; stroke: var(--edge-hi); filter: var(--shadow-lift); }
+
+  /* Detail panel */
+  .detail-panel {
+    margin-top: 16px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 22px; box-shadow: var(--shadow);
+    min-height: 108px;
+  }
+  .detail-empty { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; align-items: center; }
+  .detail-empty p { margin: 0; color: var(--muted); font-size: 14px; max-width: 760px; }
+  .detail-empty strong { color: var(--ink); }
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
+    text-transform: uppercase; padding: 3px 9px; border-radius: 999px;
+  }
+  .tag.p { background: var(--p-tint); color: var(--p-accent); }
+  .tag.s { background: var(--s-tint); color: var(--s-accent); }
+  .tag.c { background: var(--c-tint); color: var(--c-accent); }
+
+  .detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .detail-head h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+  .detail-inst { font-size: 13px; color: var(--s-accent); font-weight: 600; }
+  .detail-desc { margin: 4px 0 12px; color: var(--ink); font-size: 14.5px; max-width: 920px; }
+  .rel-list { display: flex; flex-wrap: wrap; gap: 7px; }
+  .rel-chip {
+    border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink);
+    border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer;
+  }
+  .rel-chip:hover { border-color: var(--s-accent); color: var(--s-accent); }
+  .rel-chip .dir { color: var(--faint); margin: 0 5px; font-weight: 700; }
+  .rel-chip .verb { color: var(--muted); }
+
+  /* Concept sections */
+  .section { margin-top: 34px; }
+  .section-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+  .section-head h2 { margin: 0; font-size: 19px; letter-spacing: -0.01em; }
+  .section-head span { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; gap: 12px; }
+  .grid.principles { grid-template-columns: repeat(auto-fit, minmax(285px, 1fr)); }
+  .grid.structural { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+  .grid.cross { grid-template-columns: repeat(auto-fit, minmax(285px, 1fr)); }
+
+  .card {
+    text-align: left; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 15px 17px; cursor: pointer; font: inherit; color: inherit;
+    display: flex; flex-direction: column; gap: 7px; position: relative;
+    transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+  }
+  .card:hover { border-color: var(--faint); box-shadow: var(--shadow); }
+  .card.active { border-color: var(--s-accent); box-shadow: 0 0 0 1px var(--s-accent); }
+  .card.p { border-top: 3px solid var(--p-border); }
+  .card.s { border-top: 3px solid var(--s-border); }
+  .card.c { border-top: 3px dashed var(--c-border); }
+  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .card h3 { margin: 0; font-size: 15.5px; font-weight: 700; }
+  .card .inst-line { font-size: 12.5px; font-weight: 600; color: var(--s-accent); }
+  .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+
+  footer { margin-top: 40px; font-size: 12.5px; color: var(--faint); text-align: center; }
+
+  body[data-show-instances="false"] .instance-only { display: none !important; }
+
+  @media (max-width: 700px) {
+    .wrap { padding: 20px 14px 48px; }
+    h1 { font-size: 24px; }
+  }
+</style>
+</head>
+<body data-show-instances="true">
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Concept model · Agent Workspace</div>
+      <h1>From general roles to this workspace</h1>
+      <p class="lede">An interactive map of the guiding principles, structural components, and cross-cutting concerns behind the workspace, with <strong>Zellij, Pi, and OpenCode Go</strong> as today&rsquo;s instances.</p>
+    </div>
+    <div class="controls">
+      <div class="pill-group" role="group" aria-label="Filter by concept category">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="principles" aria-pressed="false"><span class="dot p"></span>Principles</button>
+        <button type="button" data-filter="structural" aria-pressed="false"><span class="dot s"></span>Structural</button>
+        <button type="button" data-filter="cross" aria-pressed="false"><span class="dot c"></span>Cross-cutting</button>
+      </div>
+      <button type="button" class="btn" id="toggle-instances" aria-pressed="true">Workspace instances: On</button>
+      <button type="button" class="btn" id="toggle-theme" aria-label="Switch color theme">Dark mode</button>
+    </div>
+  </header>
+
+  <div class="map-card" id="map-card">
+    <div class="map-toolbar">
+      <div class="legend">
+        <span class="legend-item"><span class="dot p"></span>Guiding principles (lens)</span>
+        <span class="legend-item"><span class="dot s"></span>Structural nouns (parts)</span>
+        <span class="legend-item"><span class="dot c"></span>Cross-cutting concerns</span>
+        <span class="legend-item"><span class="line-sample"></span>Composes / executes</span>
+        <span class="legend-item"><span class="line-sample cross"></span>Shapes / constrains</span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <span class="map-hint" id="filter-status" style="margin-right:8px;">Click a node or card to trace relationships · Esc to clear</span>
+        <button type="button" class="btn" id="zoom-out" aria-label="Zoom out">&minus;</button>
+        <button type="button" class="btn" id="zoom-reset">Fit</button>
+        <button type="button" class="btn" id="zoom-in" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <div class="map-scroll">
+      <div class="map-canvas" id="map-canvas">
+        <svg id="concept-svg" viewBox="0 0 1130 726" role="group" aria-label="Interactive concept map">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--edge)"></path>
+            </marker>
+            <marker id="arrow-cross" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--cross-edge)"></path>
+            </marker>
+          </defs>
+          <text x="24" y="22" class="band-label">GUIDING PRINCIPLES · THE LENS</text>
+          <text x="24" y="132" class="band-label">STRUCTURAL COMPONENTS · THE NOUNS</text>
+          <text x="880" y="132" class="band-label">CROSS-CUTTING</text>
+          <g id="edges-static"></g>
+          <g id="edges-dynamic"></g>
+          <g id="nodes-layer"></g>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="detail-panel" id="detail-panel" aria-live="polite"></div>
+
+  <section class="section" data-section="principles">
+    <div class="section-head">
+      <h2><span class="dot p"></span> Guiding principles</h2>
+      <span>Qualities the workspace optimizes for. They act as a lens over every part rather than a box in the diagram.</span>
+    </div>
+    <div class="grid principles" id="cards-principles"></div>
+  </section>
+
+  <section class="section" data-section="structural">
+    <div class="section-head">
+      <h2><span class="dot s"></span> Structural components</h2>
+      <span>The nouns you can point to: media, runtimes, blueprints, and live actors.</span>
+    </div>
+    <div class="grid structural" id="cards-structural"></div>
+  </section>
+
+  <section class="section" data-section="cross">
+    <div class="section-head">
+      <h2><span class="dot c"></span> Cross-cutting concerns</h2>
+      <span>Concepts that touch multiple components at once instead of living inside a single box.</span>
+    </div>
+    <div class="grid cross" id="cards-cross"></div>
+  </section>
+
+  <footer>General concepts and current instances · Interactive single-file HTML, no external assets</footer>
+</div>
+
+<script>
+const CATEGORIES = {
+  principles: { label: "Guiding principle" },
+  structural: { label: "Structural component" },
+  cross: { label: "Cross-cutting concern" }
+};
+
+const CONCEPTS = [
+  // Principles (top band)
+  { id: "malleability", cat: "principles", title: ["Malleability"], gloss: "Reshape in use",
+    inst: "Pi extensions, Zellij config, skills", "no-pill-inst": true,
+    desc: "The workspace can be reshaped in the context of use, by either the human or the collaborator agent.",
+    box: { x: 24, y: 34, w: 160, h: 76 }, small: true },
+
+  { id: "amplification", cat: "principles", title: ["Amplification", "& bounds"], gloss: "Multiplies intent",
+    inst: "Agent loop + guardrails", "no-pill-inst": true,
+    desc: "AI amplifies human action like a 3D animation rig: move a hand and the skeleton moves with it, bounded by constraints baked into the rig.",
+    box: { x: 196, y: 34, w: 176, h: 76 }, small: true },
+
+  { id: "legible-feedback", cat: "principles", title: ["Legible", "feedback"], gloss: "Spot anomalies",
+    inst: "Overviews linked to raw artifacts", "no-pill-inst": true,
+    desc: "Amplification only pays off if a human can perceive results quickly without reading every line, then drill down to where judgment matters.",
+    box: { x: 384, y: 34, w: 166, h: 76 }, small: true },
+
+  { id: "intellectual-control", cat: "principles", title: ["Intellectual", "control"], gloss: "Human keeps agency",
+    inst: "Layers of inspection", "no-pill-inst": true,
+    desc: "The human stays an actor in the system rather than a passive monitor. Teaching and inspecting happen in layers.",
+    box: { x: 562, y: 34, w: 174, h: 76 }, small: true },
+
+  { id: "workarounds", cat: "principles", title: ["Workarounds,", "not perfection"], gloss: "Friction needs a lever",
+    inst: "Knobs, flags, keybindings", "no-pill-inst": true,
+    desc: "Friction is acceptable when a knob or workaround exists. Remove blockers rather than polishing everything to perfection.",
+    box: { x: 748, y: 34, w: 172, h: 76 }, small: true },
+
+  { id: "self-contained", cat: "principles", title: ["Self-contained", "& disposable"], gloss: "Local, easy to copy",
+    inst: "Repo-local config & tools", "no-pill-inst": true,
+    desc: "The workspace is local and self-contained so it can be copied as a template, moved, or thrown away without global entanglement.",
+    box: { x: 932, y: 34, w: 174, h: 76 }, small: true },
+
+  // Structural components (center stage)
+  { id: "agent-definition", cat: "structural", title: ["Agent definition"], gloss: "Portable blueprint / bundle",
+    inst: "agents/<name>/",
+    desc: "Specializes the harness for one job by bundling model, instructions, skills, tools, and tool bounds. Launches into live agent instances.",
+    box: { x: 24, y: 155, w: 196, h: 106 } },
+
+  { id: "skill", cat: "structural", title: ["Skill"], gloss: "Knowledge & procedure",
+    inst: "SKILL.md files",
+    desc: "Reusable knowledge or procedure loaded into context on demand. Extends what an agent knows and how it approaches work, rather than adding a callable function.",
+    box: { x: 330, y: 152, w: 200, h: 92 } },
+
+  { id: "surface", cat: "structural", title: ["Surface"], gloss: "Medium for human ↔ work",
+    inst: "Zellij (TUI)",
+    desc: "Where the human perceives state and steers work. Zellij is today’s surface; GUI or knowledge surfaces are candidate complements, not replacements in principle.",
+    box: { x: 24, y: 355, w: 196, h: 112 } },
+
+  { id: "agent-instance", cat: "structural", title: ["Agent instance"], gloss: "Live loop + context window",
+    inst: "Root · subagent",
+    desc: "A running agent with its own accumulating context window. Collaborator, task agent, subagent, and peer are roles or positions of instances, not different blueprint types.",
+    box: { x: 330, y: 300, w: 200, h: 124 } },
+
+  { id: "tool", cat: "structural", title: ["Tool / primitive"], gloss: "Executable capability",
+    inst: "Pi tools · bench CLI",
+    desc: "Deterministic capabilities that produce effects or fetch data. Model-facing tools run inside the agent loop; CLI primitives work for human, shell, or agent alike.",
+    box: { x: 625, y: 305, w: 210, h: 110 } },
+
+  { id: "harness", cat: "structural", title: ["Harness"], gloss: "Agent loop & environment",
+    inst: "Pi + pi/ config",
+    desc: "The agent loop and execution environment that turn a model plus context into an acting agent. Its settings, permissions, and extensions are part of its configuration.",
+    box: { x: 330, y: 482, w: 200, h: 94 } },
+
+  { id: "model", cat: "structural", title: ["Model"], gloss: "Inference engine",
+    inst: "OpenCode Go",
+    desc: "The inference model providing intelligence, distinct from the harness driving its loop. Can be chosen or swapped per blueprint and role.",
+    box: { x: 330, y: 628, w: 200, h: 80 } },
+
+  { id: "workflow", cat: "structural", title: ["Workflow"], gloss: "Process over time",
+    inst: "PR review flows",
+    desc: "Coordinates steps, actors, and checks over time toward an outcome. A coordinator is one instantiation: an agent instance carrying out the workflow’s control flow.",
+    box: { x: 625, y: 518, w: 210, h: 120 } },
+
+  // Cross-cutting concerns (right column)
+  { id: "context", cat: "cross", title: ["Context"], gloss: "What the model sees now",
+    inst: "Skills & history",
+    desc: "The working context window. Skills load into it, definitions pre-specify parts of it, and running instances accumulate it over a session.",
+    box: { x: 880, y: 148, w: 226, h: 108 } },
+
+  { id: "guardrails", cat: "cross", title: ["Guardrails / bounds"], gloss: "Constraints on the rig",
+    inst: "Tests, permissions, CI",
+    desc: "The rig’s bounds made concrete. Live partly in the harness (permissions, tool allowlists) and partly in workflows (CI gates, review loops), but form one conceptual family.",
+    box: { x: 880, y: 280, w: 226, h: 112 } },
+
+  { id: "def-vs-inst", cat: "cross", title: ["Definition vs", "instance"], gloss: "Blueprint vs live run",
+    inst: "Definitions ↔ sessions",
+    desc: "A recurring distinction across the model: a reusable specification versus one live execution of it. Applies to agents (definition vs instance) and workflows (process vs run).",
+    box: { x: 880, y: 416, w: 226, h: 112 } },
+
+  { id: "steering-perception", cat: "cross", title: ["Steering vs", "perception"], gloss: "Two halves of the loop",
+    inst: "Controls ↔ overview",
+    desc: "Steering amplifies intent through higher-level controls; perception exposes shape and anomalies at a glance while keeping underlying artifacts inspectable in layers.",
+    box: { x: 880, y: 552, w: 226, h: 112 } }
+];
+
+// Curated static edges with hand-placed paths and labels (no spaghetti in default view)
+const STATIC_EDGES = [
+  { from: "agent-definition", to: "skill", d: "M 220 180 L 330 180", label: "bundles", lx: 275, ly: 171, anchor: "middle" },
+  { from: "agent-definition", to: "agent-instance", d: "M 220 212 L 330 332", label: "instantiates", lx: 275, ly: 264, anchor: "middle" },
+  { from: "skill", to: "agent-instance", d: "M 430 244 L 430 300", label: "loads into context", lx: 440, ly: 276, anchor: "start" },
+  { from: "surface", to: "agent-instance", d: "M 220 405 L 330 394", both: true, label: "steers & inspects", lx: 275, ly: 386, anchor: "middle" },
+  { from: "harness", to: "agent-instance", d: "M 430 482 L 430 424", label: "drives loop", lx: 440, ly: 458, anchor: "start" },
+  { from: "harness", to: "model", d: "M 430 576 L 430 628", label: "calls", lx: 440, ly: 606, anchor: "start" },
+  { from: "agent-instance", to: "tool", d: "M 530 350 L 625 350", both: true, label: "invokes", lx: 577, ly: 374, anchor: "middle" },
+  { from: "workflow", to: "tool", d: "M 700 518 L 700 415", label: "sequences steps", lx: 710, ly: 470, anchor: "start" },
+  { from: "workflow", to: "agent-instance", d: "M 625 548 L 530 408", label: "coordinates", lx: 570, ly: 439, anchor: "start" },
+  { from: "context", to: "agent-instance", cross: true, d: "M 880 200 L 576 200 L 576 312 L 530 312", label: "context window", lx: 725, ly: 190, anchor: "middle" },
+  { from: "guardrails", to: "tool", cross: true, d: "M 880 320 L 835 336" },
+  { from: "guardrails", to: "workflow", cross: true, d: "M 880 366 L 835 548" }
+];
+
+// Full semantic relationship graph (drives detail panel and selection highlighting)
+const LINKS = [
+  ["malleability", "harness", "reshapes"], ["malleability", "skill", "authors"],
+  ["malleability", "tool", "adds / edits"], ["malleability", "agent-definition", "customizes"],
+  ["malleability", "surface", "tailors"],
+
+  ["amplification", "harness", "drives loop of"], ["amplification", "model", "scales inference"],
+  ["amplification", "tool", "amplifies action via"], ["amplification", "agent-definition", "specializes"],
+  ["amplification", "workflow", "multiplies throughput"],
+
+  ["legible-feedback", "surface", "rendered on"], ["legible-feedback", "steering-perception", "perception half of"],
+  ["legible-feedback", "workflow", "summarizes runs of"], ["legible-feedback", "tool", "needs inspectable diffs from"],
+
+  ["intellectual-control", "steering-perception", "protects agency via"],
+  ["intellectual-control", "def-vs-inst", "keeps layers inspectable across"],
+  ["intellectual-control", "harness", "stays in command of"], ["intellectual-control", "surface", "inspects through"],
+
+  ["workarounds", "harness", "tunes via knobs"], ["workarounds", "surface", "adjusts bindings in"],
+  ["workarounds", "tool", "provides fallback scripts for"],
+
+  ["self-contained", "harness", "scopes config locally in"], ["self-contained", "agent-definition", "bundles portability of"],
+  ["self-contained", "workflow", "keeps reproducible"],
+
+  ["context", "skill", "receives skills into"], ["context", "agent-definition", "pre-populated by"],
+  ["context", "agent-instance", "accumulates in"],
+
+  ["guardrails", "harness", "bounded by permissions in"], ["guardrails", "tool", "restricts effects of"],
+  ["guardrails", "workflow", "enforced as gates in"], ["guardrails", "agent-definition", "declared as tool bounds in"],
+
+  ["def-vs-inst", "agent-definition", "blueprint side:"], ["def-vs-inst", "agent-instance", "instance side:"],
+  ["def-vs-inst", "workflow", "process vs workflow run"],
+
+  ["steering-perception", "legible-feedback", "perception serves"],
+  ["steering-perception", "surface", "loop happens on"], ["steering-perception", "agent-instance", "steered & reported by"],
+
+  ["model", "agent-definition", "chosen in"], ["model", "harness", "driven by"],
+  ["skill", "agent-definition", "bundled in"], ["skill", "context", "loads into"],
+  ["tool", "agent-definition", "allowlisted in"], ["tool", "context", "returns results into"]
+];
+
+const byId = new Map(CONCEPTS.map(c => [c.id, c]));
+const adj = new Map(CONCEPTS.map(c => [c.id, new Map()]));
+function addAdj(a, b, label) {
+  if (!adj.get(a).has(b)) adj.get(a).set(b, label);
+  if (!adj.get(b).has(a)) adj.get(b).set(a, label);
+}
+// Curated edges provide baseline adjacency; LINKS fill in explicit relationship verbs
+STATIC_EDGES.forEach(e => addAdj(e.from, e.to, e.cross ? "shapes / constrains" : (e.label || "relates to")));
+LINKS.forEach(([a, b, label]) => {
+  adj.get(a).set(b, label);
+  if (!adj.get(b).has(a)) adj.get(b).set(a, label);
+});
+
+const svgNS = "http://www.w3.org/2000/svg";
+const edgesStatic = document.getElementById("edges-static");
+const edgesDynamic = document.getElementById("edges-dynamic");
+const nodesLayer = document.getElementById("nodes-layer");
+const detailPanel = document.getElementById("detail-panel");
+const edgeElements = [];
+const nodeElements = new Map();
+
+function svgEl(tag, attrs = {}, text) {
+  const el = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+// Build static edges
+STATIC_EDGES.forEach(e => {
+  const p = svgEl("path", {
+    d: e.d,
+    class: "edge" + (e.cross ? " cross" : ""),
+    "marker-end": e.cross ? "url(#arrow-cross)" : "url(#arrow)",
+    ...(e.both ? { "marker-start": e.cross ? "url(#arrow-cross)" : "url(#arrow)" } : {})
+  });
+  edgesStatic.appendChild(p);
+  let labelEl = null;
+  if (e.label) {
+    labelEl = svgEl("text", { x: e.lx, y: e.ly, "text-anchor": e.anchor || "middle", class: "edge-label" }, e.label);
+    edgesStatic.appendChild(labelEl);
+  }
+  edgeElements.push({ ...e, el: p, labelEl });
+});
+
+// Build nodes
+CONCEPTS.forEach(c => {
+  const { x, y, w, h } = c.box;
+  const g = svgEl("g", { class: `node ${c.cat[0]}`, tabindex: "0", role: "button", "data-id": c.id, "aria-label": c.title.join(" ") });
+  g.appendChild(svgEl("rect", { class: "box", x, y, width: w, height: h, rx: 12, "stroke-width": 1.5 }));
+  g.appendChild(svgEl("rect", { class: "accent-bar", x: x + 10, y: y + 12, width: 3.5, height: h - 24, rx: 1.75, opacity: 0.85 }));
+
+  const titleLines = c.title;
+  const tx = x + 22;
+  let ty;
+  if (titleLines.length === 2) {
+    ty = y + (c.small ? 23 : 26);
+    titleLines.forEach((line, i) => {
+      g.appendChild(svgEl("text", { x: tx, y: ty + i * (c.small ? 19 : 20), class: "title", "font-size": 16 }, line));
+    });
+    ty = y + (c.small ? 63 : 68);
+  } else {
+    ty = y + (c.small ? 29 : 31);
+    g.appendChild(svgEl("text", { x: tx, y: ty, class: "title", "font-size": 17 }, titleLines[0]));
+    ty += 21;
+  }
+
+  g.appendChild(svgEl("text", { x: tx, y: ty, class: "gloss", "font-size": 12 }, c.gloss));
+
+  // Instance line placed cleanly below gloss (hidden when toggled); principle pills stay title + gloss only
+  if (c.inst && !c["no-pill-inst"]) {
+    const instY = h >= 104 ? y + h - 16 : y + h - 13;
+    const instText = svgEl("text", { x: tx, y: instY, class: "inst instance-only", "font-size": 11.5 }, "Today: " + c.inst);
+    g.appendChild(instText);
+  }
+
+  g.addEventListener("click", () => selectConcept(state.selected === c.id ? null : c.id));
+  g.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); selectConcept(state.selected === c.id ? null : c.id); }
+  });
+  nodesLayer.appendChild(g);
+  nodeElements.set(c.id, { g, data: c });
+});
+
+// Build bottom cards
+for (const cat of ["principles", "structural", "cross"]) {
+  const container = document.getElementById("cards-" + cat);
+  CONCEPTS.filter(c => c.cat === cat).forEach(c => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `card ${c.cat[0]}`;
+    card.dataset.id = c.id;
+    card.innerHTML = `
+      <div class="card-top"><h3></h3><span class="tag ${c.cat[0]}">${c.cat === "principles" ? "Principle" : c.cat === "structural" ? "Component" : "Cross-cutting"}</span></div>
+      <div class="inst-line instance-only"></div>
+      <p></p>
+    `;
+    card.querySelector("h3").textContent = c.title.join(" ");
+    card.querySelector(".inst-line").textContent = "Workspace: " + c.inst;
+    card.querySelector("p").textContent = c.desc;
+    card.addEventListener("click", () => {
+      selectConcept(c.id);
+      document.getElementById("map-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    container.appendChild(card);
+  });
+}
+
+const state = { selected: null, filter: "all", zoom: 1 };
+
+function renderEmptyDetail() {
+  detailPanel.innerHTML = `
+    <div class="detail-empty">
+      <p><strong>How to read this map:</strong> <strong>Principles</strong> are the lens you judge designs through. <strong>Structural components</strong> are the parts and actors. <strong>Cross-cutting concerns</strong> (like context, bounds, and the definition/instance split) pass through every box. Select any node to trace its connections; turn off <em>workspace instances</em> to see the pure general model.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn" id="focus-structural">Trace core agent loop</button>
+        <button type="button" class="btn" id="focus-feedback">Trace feedback loop</button>
+      </div>
+    </div>`;
+  document.getElementById("focus-structural").addEventListener("click", () => selectConcept("agent-instance"));
+  document.getElementById("focus-feedback").addEventListener("click", () => selectConcept("steering-perception"));
+}
+
+function renderDetail(id) {
+  if (!id) { renderEmptyDetail(); return; }
+  const c = byId.get(id);
+  const neighbors = adj.get(id);
+  detailPanel.innerHTML = `
+    <div class="detail-head">
+      <span class="tag ${c.cat[0]}">${CATEGORIES[c.cat].label}</span>
+      <h2></h2>
+      <span class="detail-inst instance-only"></span>
+    </div>
+    <p class="detail-desc"></p>
+    <div class="rel-list"></div>
+  `;
+  detailPanel.querySelector("h2").textContent = c.title.join(" ");
+  detailPanel.querySelector(".detail-inst").textContent = "Instance: " + c.inst;
+  detailPanel.querySelector(".detail-desc").textContent = c.desc;
+  const list = detailPanel.querySelector(".rel-list");
+  for (const [otherId, verb] of neighbors) {
+    const other = byId.get(otherId);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "rel-chip";
+    const strong = document.createElement("strong");
+    strong.textContent = other.title.join(" ");
+    const sep = document.createElement("span");
+    sep.className = "verb";
+    sep.textContent = " · " + verb;
+    chip.append(strong, sep);
+    chip.addEventListener("click", () => selectConcept(otherId));
+    list.appendChild(chip);
+  }
+}
+
+function nodeCenter(c) {
+  return { x: c.box.x + c.box.w / 2, y: c.box.y + c.box.h / 2 };
+}
+
+function applyState() {
+  const { selected, filter } = state;
+  const neighbors = selected ? adj.get(selected) : null;
+
+  // Dim / highlight nodes
+  for (const [id, entry] of nodeElements) {
+    const c = entry.data;
+    let show = filter === "all" || c.cat === filter;
+    if (selected) {
+      const related = id === selected || neighbors.has(id);
+      entry.g.classList.toggle("dimmed", !related || !show);
+      entry.g.classList.toggle("selected", id === selected);
+    } else {
+      entry.g.classList.toggle("dimmed", !show);
+      entry.g.classList.remove("selected");
+    }
+  }
+
+  // Static edges
+  edgeElements.forEach(e => {
+    const touches = selected && (e.from === selected || e.to === selected);
+    const bothInFilter = (filter === "all" || byId.get(e.from).cat === filter) &&
+                         (filter === "all" || byId.get(e.to).cat === filter);
+    if (selected) {
+      const relevant = (e.from === selected || e.to === selected) &&
+                       (neighbors.has(e.from) && neighbors.has(e.to) || touches) &&
+                       (neighbors.has(e.from) || e.from === selected) &&
+                       (neighbors.has(e.to) || e.to === selected);
+      e.el.classList.toggle("dimmed", !relevant);
+      e.el.classList.toggle("hl", relevant);
+      if (e.labelEl) e.labelEl.classList.toggle("dimmed", !relevant);
+    } else {
+      e.el.classList.toggle("dimmed", !bothInFilter);
+      e.el.classList.remove("hl");
+      if (e.labelEl) e.labelEl.classList.toggle("dimmed", !bothInFilter);
+    }
+  });
+
+  edgesDynamic.innerHTML = "";
+
+  // Cards
+  document.querySelectorAll(".card").forEach(card => {
+    card.classList.toggle("active", card.dataset.id === selected);
+  });
+
+  const status = document.getElementById("filter-status");
+  if (selected) status.textContent = `Tracing: ${byId.get(selected).title.join(" ")} · Esc to clear`;
+  else if (filter !== "all") status.textContent = `Showing ${CATEGORIES[filter].label.toLowerCase()}s · Esc to reset`;
+  else status.textContent = "Click a node or card to trace relationships · Esc to clear";
+
+  renderDetail(selected);
+}
+
+function selectConcept(id) {
+  state.selected = id;
+  if (id && state.filter !== "all" && byId.get(id).cat !== state.filter) {
+    state.filter = "all";
+    syncFilterButtons();
+  }
+  applyState();
+}
+
+function syncFilterButtons() {
+  document.querySelectorAll("[data-filter]").forEach(btn => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.filter === state.filter));
+  });
+}
+
+document.querySelectorAll("[data-filter]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.filter = btn.dataset.filter;
+    if (state.selected && state.filter !== "all" && byId.get(state.selected).cat !== state.filter) {
+      state.selected = null;
+    }
+    syncFilterButtons();
+    applyState();
+  });
+});
+
+document.getElementById("toggle-instances").addEventListener("click", ev => {
+  const next = document.body.dataset.showInstances !== "true";
+  document.body.dataset.showInstances = String(next);
+  ev.currentTarget.setAttribute("aria-pressed", String(next));
+  ev.currentTarget.textContent = next ? "Workspace instances: On" : "Workspace instances: Off";
+});
+
+document.getElementById("toggle-theme").addEventListener("click", ev => {
+  const root = document.documentElement;
+  const next = root.dataset.theme === "light" ? "dark" : "light";
+  root.dataset.theme = next;
+  ev.currentTarget.textContent = next === "light" ? "Dark mode" : "Light mode";
+});
+
+function applyZoom() {
+  const canvas = document.getElementById("map-canvas");
+  canvas.style.width = Math.round(state.zoom * 100) + "%";
+}
+document.getElementById("zoom-in").addEventListener("click", () => { state.zoom = Math.min(1.8, state.zoom + 0.2); applyZoom(); });
+document.getElementById("zoom-out").addEventListener("click", () => { state.zoom = Math.max(1, state.zoom - 0.2); applyZoom(); });
+document.getElementById("zoom-reset").addEventListener("click", () => { state.zoom = 1; applyZoom(); });
+
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape") {
+    if (state.selected) { state.selected = null; applyState(); }
+    else if (state.filter !== "all") { state.filter = "all"; syncFilterButtons(); applyState(); }
+  }
+});
+
+applyState();
+</script>
+</body>
+</html>

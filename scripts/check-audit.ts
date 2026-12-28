@@ -16,6 +16,9 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Permission-system allowlist config; no leaf validates it, and its
 	// behavior is exercised live in sessions (see ADR-0018's live test).
 	"pi/extensions/pi-permission-system/config.json",
+	// Standalone POC HTML prototype (no external assets or build step);
+	// oxfmt ignores *.html and no leaf check validates HTML.
+	"docs/research/workspace-concept-map.html",
 ]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against

@@ -19,17 +19,14 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Generated self-contained HTML map snapshot; oxfmt ignores *.html
 	// and no leaf check renders HTML.
 	"docs/research/workspace-concept-map.html",
-	// Concept-map generator sources; exercised by regenerating the HTML
-	// above and checking it in a headless browser. No existing leaf check
-	// covers .mjs or asset inputs here.
+	// Concept-map generator sources with no Node-test coverage; exercised
+	// by regenerating the HTML above and checking it in a headless browser.
+	// The pure modules (extract/prompts/skills/hop2 .mjs) are claimed by
+	// check:extension instead.
 	"docs/research/concept-map/build.mjs",
-	"docs/research/concept-map/extract.mjs",
 	"docs/research/concept-map/style.css",
 	"docs/research/concept-map/concept-data.json",
 	"docs/research/concept-map/client.js",
-	"docs/research/concept-map/prompts.mjs",
-	"docs/research/concept-map/skills.mjs",
-	"docs/research/concept-map/hop2.mjs",
 	"docs/research/concept-map/verify.mjs",
 	"docs/research/concept-map/test-extract.mjs",
 	"docs/research/concept-map/README.md",

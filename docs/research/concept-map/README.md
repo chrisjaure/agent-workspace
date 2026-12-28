@@ -10,6 +10,8 @@ node docs/research/concept-map/test-extract.mjs          # Node-only extractor c
 mise run map:verify                                      # same as verify.mjs
 ```
 
+`verify.mjs` is a local manual check only: it drives a locally installed `agent-browser` binary that is not pinned in `mise.toml`, so it is not a CI gate and must not become one. Run it manually via `mise run map:verify` (the task name stays); the CI-safe coverage is the Node test suite (`tests/concept-map.test.ts` via `mise run check`).
+
 ## Agent iteration loop
 
 1. **Edit the right file** (table below). Browser behavior goes in `client.js` (plain script now, no template-literal escaping); prompt templates go in `prompts.mjs`, workspace-skill resolution in `skills.mjs`, two-hop paths in `hop2.mjs` (pure modules inlined by the build); page assembly, card dimensions/labels, and the `Today:` lines go in `build.mjs`.
@@ -31,7 +33,7 @@ mise run map:verify                                      # same as verify.mjs
 | `hop2.mjs` | Pure two-hop focus paths (`hop2Edges`, caller supplies the first-edge predicate); inlined by the build |
 | `style.css` | Page and SVG styling (inlined by the build) |
 | `concept-data.json` | Concepts (structural ones are filtered to the canvas, in JSON order) and `ownerConcept`; concept links are `STATIC_SPECS` in `build.mjs` |
-| `verify.mjs` / `test-extract.mjs` | Loop tools above; not CI gates |
+| `verify.mjs` / `test-extract.mjs` | Loop tools above; `verify.mjs` is local-manual-only (unpinned `agent-browser`, not a CI gate) |
 
 ## Framing notes
 

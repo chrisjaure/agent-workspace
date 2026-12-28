@@ -1,0 +1,122 @@
+{
+  "CONCEPTS": [
+    {
+      "id": "agent-definition",
+      "cat": "structural",
+      "title": [
+        "Agent definition"
+      ],
+      "gloss": "Portable blueprint / bundle",
+      "inst": "agents/<name>/",
+      "desc": "Specializes the harness for one job by bundling model, instructions, skills, tools, and tool bounds. Launches into live agent instances.",
+      "box": {
+        "x": 24,
+        "y": 155,
+        "w": 196,
+        "h": 106
+      }
+    },
+    {
+      "id": "skill",
+      "cat": "structural",
+      "title": [
+        "Skill"
+      ],
+      "gloss": "Knowledge & procedure",
+      "inst": "SKILL.md files",
+      "desc": "Reusable knowledge or procedure loaded into context on demand. Extends what an agent knows and how it approaches work, rather than adding a callable function.",
+      "box": {
+        "x": 330,
+        "y": 152,
+        "w": 200,
+        "h": 92
+      }
+    },
+    {
+      "id": "model",
+      "cat": "structural",
+      "title": [
+        "Model"
+      ],
+      "gloss": "Inference engine",
+      "inst": "OpenCode Go",
+      "desc": "The inference model providing intelligence, distinct from the harness driving its loop. Can be chosen or swapped per blueprint and role.",
+      "box": {
+        "x": 330,
+        "y": 628,
+        "w": 200,
+        "h": 80
+      }
+    },
+    {
+      "id": "tool",
+      "cat": "structural",
+      "title": [
+        "Tool / primitive"
+      ],
+      "gloss": "Executable capability",
+      "inst": "Pi tools · bench CLI",
+      "desc": "Deterministic capabilities that produce effects or fetch data. Model-facing tools run inside the agent loop; CLI primitives work for human, shell, or agent alike.",
+      "box": {
+        "x": 625,
+        "y": 305,
+        "w": 210,
+        "h": 110
+      }
+    },
+    {
+      "id": "harness",
+      "cat": "structural",
+      "title": [
+        "Harness"
+      ],
+      "gloss": "Agent loop & environment",
+      "inst": "Pi + pi/ config",
+      "desc": "The agent loop and execution environment that turn a model plus context into an acting agent. Its settings, permissions, and extensions are part of its configuration.",
+      "box": {
+        "x": 330,
+        "y": 482,
+        "w": 200,
+        "h": 94
+      }
+    },
+    {
+      "id": "surface",
+      "cat": "structural",
+      "title": [
+        "Surface"
+      ],
+      "gloss": "Medium for human ↔ work",
+      "inst": "Zellij (TUI)",
+      "desc": "Where the human perceives state and steers work. Zellij is today’s surface; GUI or knowledge surfaces are candidate complements, not replacements in principle.",
+      "box": {
+        "x": 24,
+        "y": 355,
+        "w": 196,
+        "h": 112
+      }
+    }
+  ],
+  "LINKS": [
+    [
+      "model",
+      "agent-definition",
+      "chosen in"
+    ],
+    [
+      "model",
+      "harness",
+      "driven by"
+    ],
+    [
+      "skill",
+      "agent-definition",
+      "bundled in"
+    ],
+    [
+      "tool",
+      "agent-definition",
+      "allowlisted in"
+    ]
+  ]
+}

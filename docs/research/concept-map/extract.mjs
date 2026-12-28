@@ -1,0 +1,556 @@
+// Extracts workspace launcher config graph via pi/extensions/subagents/definition.ts (compileDefinition is launcher truth).
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const WORKSPACE_ROOT = path.resolve(HERE, "../../..");
+const DEF_MODULE = path.join(WORKSPACE_ROOT, "pi/extensions/subagents/definition.ts");
+const { listAgentDefinitions, parseDefinition, compileDefinition } = await import(DEF_MODULE);
+
+const MCP_PREFIX_RE = /^mcp__([a-z0-9_]+)__(.+)$/;
+
+function normalizeServer(s) {
+  return s.replaceAll("-", "_");
+}
+
+function readJson(p) {
+  return JSON.parse(readFileSync(p, "utf8"));
+}
+
+function rel(root, abs) {
+  return path.relative(root, abs).split(path.sep).join("/");
+}
+
+function shortModelName(modelId) {
+  const idx = modelId.lastIndexOf("/");
+  return idx === -1 ? modelId : modelId.slice(idx + 1);
+}
+
+export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
+  const settings = readJson(path.join(workspaceRoot, "pi/settings.json"));
+  const mcpConfig = readJson(path.join(workspaceRoot, "pi/mcp.json"));
+  const mcpServers = Object.keys(mcpConfig.mcpServers ?? {}).sort();
+  const enabledModels = Array.isArray(settings.enabledModels) ? settings.enabledModels : [];
+  const packages = Array.isArray(settings.packages) ? settings.packages : [];
+
+  // Workspace skills from pi/skills/<dir>/SKILL.md
+  const skillsDir = path.join(workspaceRoot, "pi", "skills");
+  const workspaceSkills = [];
+  for (const entry of readdirSync(skillsDir).sort()) {
+    const skillFile = path.join(skillsDir, entry, "SKILL.md");
+    if (!existsSync(skillFile) || !statSync(path.join(skillsDir, entry)).isDirectory()) continue;
+    const parsed = parseDefinition(readFileSync(skillFile, "utf8"));
+    workspaceSkills.push({
+      dirName: entry,
+      name: parsed.name || entry,
+      description: parsed.description || "",
+      absDir: path.join(skillsDir, entry),
+      relDir: `pi/skills/${entry}`,
+    });
+  }
+
+  // Agent definitions
+  const summaries = listAgentDefinitions(workspaceRoot);
+  const defRecords = [];
+  for (const s of summaries) {
+    const absPath = path.isAbsolute(s.definitionPath) ? s.definitionPath : path.join(workspaceRoot, s.definitionPath);
+    const text = readFileSync(absPath, "utf8");
+    const def = parseDefinition(text);
+    const sub = compileDefinition({
+      agentName: def.name,
+      text,
+      workspaceRoot,
+      mode: "subagent",
+      sessionId: "ctx-graph-poc-extract",
+    });
+    const rootC = compileDefinition({
+      agentName: def.name,
+      text,
+      workspaceRoot,
+      mode: "root",
+    });
+    const privateSkills = sub.skillPaths
+      .filter((p) => rel(workspaceRoot, p).startsWith(`agents/${def.name}/skills/`))
+      .map((p) => path.basename(p));
+    const explicitSkillPaths = def.skillsPresent
+      ? def.skills.map((sk) =>
+          path.join(workspaceRoot, sk.includes("/") ? sk : path.join("pi/skills", sk)),
+        )
+      : [];
+    const privateTools = sub.argv
+      .map((a, i) => (a === "-e" ? sub.argv[i + 1] : null))
+      .filter(Boolean)
+      .map((p) => path.basename(p, ".ts"))
+      .sort();
+
+    defRecords.push({
+      def,
+      summary: s,
+      absPath,
+      relPath: rel(workspaceRoot, absPath),
+      sub,
+      rootC,
+      privateSkills,
+      explicitSkillPaths,
+      privateTools,
+      noSkills: sub.argv.includes("--no-skills"),
+      noMcp: sub.argv.includes("--no-mcp"),
+    });
+  }
+
+  const modelIds = new Set(enabledModels);
+  for (const r of defRecords) modelIds.add(r.def.model);
+
+  function resolveModelId(rawModel) {
+    if (modelIds.has(rawModel)) return rawModel;
+    const suffix = `/${rawModel}`;
+    const matches = [...modelIds].filter((m) => m.endsWith(suffix));
+    if (matches.length === 1) return matches[0];
+    modelIds.add(rawModel);
+    return rawModel;
+  }
+
+  const rootDefaultModelRaw = String(settings.defaultModel ?? "");
+  const rootDefaultModelResolved = resolveModelId(rootDefaultModelRaw);
+  modelIds.add(rootDefaultModelResolved);
+  const sortedModelIds = [...modelIds].sort();
+
+  const nodes = [];
+  const edges = [];
+
+  function pushNode(n) {
+    nodes.push(n);
+  }
+  function pushEdge(e) {
+    edges.push(e);
+  }
+
+  // Types metadata for layout containers (order matters for column layouts)
+  const types = [
+    { id: "root", label: "Root collaborator", scopeNote: "Root session configured by pi/settings.json; not an AGENT.md definition." },
+    { id: "definition", label: "Agent definitions", scopeNote: "model, thinking, skills apply in both launch modes; subagent.* applies only to talk_to_agent launches; subagent.max_turns is enforced only for subagents." },
+    { id: "model", label: "Models", scopeNote: "Enabled models from pi/settings.json plus any model referenced by a definition. Enabled means in model scope, not used." },
+    { id: "skill", label: "Skills", scopeNote: "Workspace skills in pi/skills/ load via discovery when skills is omitted. Private skills under agents/<name>/skills/ always load." },
+    { id: "tool", label: "Tools", scopeNote: "Plain tool names from subagent.tools, root defaultTools (+mod), and private scoped tools. MCP wildcards are modeled on MCP server nodes and in compiledToolTokens." },
+    { id: "mcp", label: "MCP servers", scopeNote: "Servers in pi/mcp.json. subagent.mcp scoping applies only to talk_to_agent launches; mcp: [] passes --no-mcp there." },
+    { id: "package", label: "Packages", scopeNote: "npm packages listed in pi/settings.json (loaded from agent dir)." },
+  ];
+
+  // Root collaborator node
+  const rootDefaultToolTokens = Array.isArray(settings.defaultTools) ? settings.defaultTools : [];
+  const rootPlainTools = rootDefaultToolTokens
+    .map((t) => (t.startsWith("+") || t.startsWith("-") ? t.slice(1) : t))
+    .filter((t) => !t.includes("*") && !t.startsWith("mcp__"));
+  pushNode({
+    id: "root:collaborator",
+    type: "root",
+    name: "root collaborator",
+    label: "Root collaborator",
+    subtitle: `${rootDefaultModelResolved} · workspace discovery`,
+    origin: "config",
+    filePath: rel(workspaceRoot, path.join(workspaceRoot, "pi/settings.json")),
+    badges: ["pi/settings.json", `inherits ${workspaceSkills.length} workspace skills`],
+    summary: {
+      defaultModel: rootDefaultModelRaw === rootDefaultModelResolved ? rootDefaultModelResolved : `${rootDefaultModelRaw} -> ${rootDefaultModelResolved}`,
+      defaultThinkingLevel: String(settings.defaultThinkingLevel ?? ""),
+      defaultTools: rootDefaultToolTokens.join(", ") || "(pi defaults)",
+      enabledModels: enabledModels.length,
+      packages: packages.length,
+      workspaceSkills: `${workspaceSkills.length} (via discovery)`,
+    },
+    detail: {
+      defaultModelRaw: rootDefaultModelRaw,
+      defaultModelResolved: rootDefaultModelResolved,
+      defaultModelMatchedBySuffix: rootDefaultModelRaw !== rootDefaultModelResolved,
+      defaultThinkingLevel: settings.defaultThinkingLevel ?? null,
+      defaultToolsRaw: rootDefaultToolTokens,
+      enabledModels,
+      packageSpecs: packages,
+      skillDiscovery: "workspace (pi/skills)",
+    },
+  });
+
+  for (const p of packages) {
+    const clean = String(p).replace(/^npm:/, "");
+    const lastAt = clean.lastIndexOf("@");
+    const nameOnly = lastAt > 0 ? clean.slice(0, lastAt) : clean;
+    const id = `package:${p}`;
+    pushNode({
+      id,
+      type: "package",
+      name: nameOnly,
+      label: nameOnly,
+      subtitle: p,
+      origin: "config",
+      filePath: "pi/settings.json",
+      badges: ["from settings"],
+      summary: { spec: clean, version: lastAt > 0 ? clean.slice(lastAt + 1) : "" },
+      detail: { spec: String(p), packageName: nameOnly },
+    });
+    pushEdge({ source: "root:collaborator", target: id, kind: "root-package", explicit: true, modes: ["root"], label: "package" });
+  }
+
+  // Models
+  for (const modelId of sortedModelIds) {
+    const id = `model:${modelId}`;
+    const usedBy = defRecords.filter((r) => resolveModelId(r.def.model) === modelId).map((r) => r.def.name);
+    const enabled = enabledModels.includes(modelId);
+    const isRootDefault = modelId === rootDefaultModelResolved;
+    const badges = [];
+    if (isRootDefault) badges.push("root default");
+    if (enabled) badges.push("enabled");
+    else badges.push("not in enabledModels");
+    badges.push(usedBy.length ? `used by ${usedBy.length}` : "unused by definitions");
+    pushNode({
+      id,
+      type: "model",
+      name: shortModelName(modelId),
+      label: shortModelName(modelId),
+      subtitle: modelId,
+      origin: "config",
+      filePath: "pi/settings.json",
+      badges,
+      summary: {
+        provider: modelId.includes("/") ? modelId.slice(0, modelId.indexOf("/")) : "unqualified",
+        enabledInSettings: enabled,
+        usedByDefinitions: usedBy.length,
+      },
+      detail: {
+        modelId,
+        shortName: shortModelName(modelId),
+        enabledInSettings: enabled,
+        isRootDefault,
+        referencedByDefinitions: usedBy,
+        referencedCount: usedBy.length,
+      },
+    });
+    if (modelId === rootDefaultModelResolved) {
+      pushEdge({ source: "root:collaborator", target: id, kind: "root-default-model", explicit: true, modes: ["root"], label: "defaultModel" });
+    }
+  }
+
+  // Skills: workspace first, then private skills grouped right after with origin marker
+  const skillNodesMeta = [];
+  for (const ws of workspaceSkills) {
+    const id = `skill:${ws.dirName}`;
+    const inheritedBy = defRecords.filter((r) => !r.def.skillsPresent).map((r) => r.def.name);
+    const explicitBy = defRecords
+      .filter((r) => r.def.skillsPresent && r.explicitSkillPaths.some((p) => rel(workspaceRoot, p) === ws.relDir))
+      .map((r) => r.def.name);
+    skillNodesMeta.push({
+      id,
+      node: {
+        id,
+        type: "skill",
+        name: ws.name,
+        label: ws.name,
+        subtitle: ws.description.length > 110 ? ws.description.slice(0, 107) + "..." : ws.description,
+        origin: "workspace",
+        filePath: `${ws.relDir}/SKILL.md`,
+        badges: [`inherited by ${inheritedBy.length} of ${defRecords.length}`],
+        summary: {
+          origin: "workspace",
+          inheritedBy: `${inheritedBy.length} of ${defRecords.length}`,
+          explicitlyLoadedBy: explicitBy.length,
+        },
+        detail: {
+          skillName: ws.name,
+          description: ws.description,
+          origin: "workspace",
+          directory: ws.relDir,
+          ownerDefinition: null,
+          inheritedByDefinitions: inheritedBy,
+          explicitlyLoadedBy: explicitBy,
+        },
+      },
+      absDir: ws.absDir,
+    });
+  }
+
+  for (const r of defRecords) {
+    for (const privName of r.privateSkills) {
+      const privDir = path.join(workspaceRoot, "agents", r.def.name, "skills", privName);
+      const skillFile = path.join(privDir, "SKILL.md");
+      let skillDisplayName = privName;
+      let description = "";
+      if (existsSync(skillFile)) {
+        const parsed = parseDefinition(readFileSync(skillFile, "utf8"));
+        skillDisplayName = parsed.name || privName;
+        description = parsed.description || "";
+      }
+      const id = `skill:private:${r.def.name}/${privName}`;
+      skillNodesMeta.push({
+        id,
+        node: {
+          id,
+          type: "skill",
+          name: skillDisplayName,
+          label: `${skillDisplayName} (private)`,
+          subtitle: description ? description.slice(0, 107) : `agents/${r.def.name}/skills/${privName}`,
+          origin: "private",
+          filePath: rel(workspaceRoot, skillFile),
+          badges: ["private skill", `always loads for ${r.def.name}`],
+          summary: { origin: "private", owner: r.def.name, inheritedBy: "n/a (private)" },
+          detail: {
+            skillName: skillDisplayName,
+            description,
+            origin: "private",
+            directory: `agents/${r.def.name}/skills/${privName}`,
+            ownerDefinition: r.def.name,
+            inheritedByDefinitions: [],
+            explicitlyLoadedBy: [],
+          },
+        },
+        absDir: privDir,
+      });
+      pushEdge({
+        source: `definition:${r.def.name}`,
+        target: id,
+        kind: "loads-skill-private",
+        explicit: true,
+        modes: ["subagent", "root"],
+        label: "private --skill",
+      });
+    }
+  }
+  for (const s of skillNodesMeta) pushNode(s.node);
+
+  // Tool nodes (builtins, extension tool codemode, private scoped tools)
+  const toolNames = new Set();
+  for (const r of defRecords) {
+    for (const t of r.def.tools) {
+      if (!t.startsWith("mcp__") && !t.includes("*")) toolNames.add(t);
+    }
+    for (const pt of r.privateTools) toolNames.add(pt);
+  }
+  for (const t of rootPlainTools) toolNames.add(t);
+  for (const toolName of [...toolNames].sort()) {
+    const isPrivate = defRecords.some((r) => r.privateTools.includes(toolName));
+    const declaredBy = defRecords.filter((r) => r.def.tools.includes(toolName)).map((r) => r.def.name);
+    const id = `tool:${toolName}`;
+    pushNode({
+      id,
+      type: "tool",
+      name: toolName,
+      label: toolName,
+      subtitle: isPrivate ? `private scoped tool (${defRecords.filter((r) => r.privateTools.includes(toolName)).map((r) => r.def.name).join(", ")})` : toolName === "codemode" ? "codemode tool" : "tool name in subagent.tools / defaults",
+      origin: isPrivate ? "private" : "builtin",
+      filePath: isPrivate ? `agents/${defRecords.find((r) => r.privateTools.includes(toolName)).def.name}/tools/${toolName}.ts` : null,
+      badges: isPrivate ? ["private tool file (-e)"] : declaredBy.length ? [`declared by ${declaredBy.length}`] : ["root default modifier"],
+      summary: {
+        declaredByCount: declaredBy.length,
+        origin: isPrivate ? "private scoped" : "builtin/known",
+      },
+      detail: {
+        toolName,
+        origin: isPrivate ? "private" : "builtin",
+        declaredByDefinitions: declaredBy,
+      },
+    });
+  }
+
+  // MCP server nodes
+  for (const server of mcpServers) {
+    const id = `mcp:${server}`;
+    const declaredBy = defRecords.filter((r) => r.def.mcpPresent && r.def.mcp.includes(server)).map((r) => r.def.name);
+    const disabledBy = defRecords.filter((r) => r.def.mcpPresent && r.def.mcp.length === 0).map((r) => r.def.name);
+    pushNode({
+      id,
+      type: "mcp",
+      name: server,
+      label: server,
+      subtitle: "pi/mcp.json mcpServers entry",
+      origin: "config",
+      filePath: "pi/mcp.json",
+      badges: [`declared by ${declaredBy.length}`, `--no-mcp for ${disabledBy.length}`],
+      summary: {
+        declaredBy: declaredBy.join(", ") || "none",
+        subagentNoMcpCount: disabledBy.length,
+      },
+      detail: {
+        serverName: server,
+        declaredByDefinitions: declaredBy,
+        disabledBySubagentNoMcpDefinitions: disabledBy,
+        toolPattern: `mcp__${normalizeServer(server)}__*`,
+      },
+    });
+  }
+
+  // Definition nodes and edges
+  for (const r of defRecords) {
+    const d = r.def;
+    const id = `definition:${d.name}`;
+    const skillDiscovery = !d.skillsPresent ? "inherited" : d.skills.length === 0 ? "none" : "explicit";
+    const badges = [];
+    badges.push(
+      skillDiscovery === "inherited"
+        ? `inherits ${workspaceSkills.length} skills`
+        : skillDiscovery === "none"
+          ? "skills: [] (--no-skills)"
+          : `skills: ${d.skills.join(", ")}`,
+    );
+    if (r.privateSkills.length) badges.push(`+ private: ${r.privateSkills.join(", ")}`);
+    if (r.noMcp) badges.push("subagent: --no-mcp");
+    else if (d.mcpPresent && d.mcp.length > 0) badges.push(`subagent mcp: ${d.mcp.join(", ")}`);
+    if (d.thinking === "") badges.push("thinking unset");
+    const modelSummary = `${d.model}`;
+    pushNode({
+      id,
+      type: "definition",
+      name: d.name,
+      label: d.name,
+      subtitle: d.description.length > 110 ? d.description.slice(0, 107) + "..." : d.description,
+      origin: "workspace",
+      filePath: r.relPath,
+      badges,
+      summary: {
+        model: modelSummary,
+        thinking: d.thinking || "(default)",
+        "subagent.max_turns": d.maxTurns ? `${d.maxTurns} (subagent only)` : "(unset)",
+        skills: skillDiscovery === "inherited" ? `all ${workspaceSkills.length} (discovery)` : d.skills.join(", ") || "none",
+        "subagent.tools": d.toolsPresent ? d.tools.join(", ") : "(default tools)",
+        compiledTools: r.sub.toolsCsv || "(none)",
+      },
+      detail: {
+        path: r.relPath,
+        absPath: r.absPath,
+        description: d.description,
+        model: d.model,
+        thinking: d.thinking,
+        maxTurns: d.maxTurns,
+        maxTurnsNumber: d.maxTurns ? Number(d.maxTurns) : null,
+        skillsPresent: d.skillsPresent,
+        skills: d.skills,
+        skillDiscovery,
+        noSkillsFlag: r.noSkills,
+        privateSkills: r.privateSkills,
+        skillPaths: r.sub.skillPaths.map((p) => rel(workspaceRoot, p)),
+        toolsPresent: d.toolsPresent,
+        declaredTools: d.tools,
+        compiledToolsCsv: r.sub.toolsCsv,
+        compiledToolTokens: r.sub.toolsCsv ? r.sub.toolsCsv.split(",") : [],
+        privateTools: r.privateTools,
+        mcpPresent: d.mcpPresent,
+        mcp: d.mcp,
+        mcpDisabledInSubagent: r.noMcp,
+        harnessOverride: d.harnessOverride,
+        rootModeIgnored: {
+          toolsAndMcp: ["subagent.tools", "subagent.mcp"],
+          maxTurnsEnforced: false,
+          privateToolsStillLoadedViaE: true,
+          rootHasToolsFlag: r.rootC.argv.includes("--tools"),
+          rootHasNoMcpFlag: r.rootC.argv.includes("--no-mcp"),
+        },
+      },
+    });
+
+    // Edges from definition
+    const modelNodeId = `model:${resolveModelId(d.model)}`;
+    pushEdge({ source: id, target: modelNodeId, kind: "uses-model", explicit: true, modes: ["subagent", "root"], label: "model" });
+
+    if (!d.skillsPresent) {
+      for (const ws of workspaceSkills) {
+        pushEdge({
+          source: id,
+          target: `skill:${ws.dirName}`,
+          kind: "inherits-skill-discovery",
+          explicit: false,
+          modes: ["subagent", "root"],
+          label: "workspace discovery (not a --skill flag)",
+        });
+      }
+    } else {
+      for (const sk of d.skills) {
+        const targetRel = sk.includes("/") ? sk.replace(/\/$/, "") : `pi/skills/${sk}`;
+        const hit = skillNodesMeta.find((s) => rel(workspaceRoot, s.absDir) === targetRel);
+        if (!hit) continue;
+        pushEdge({
+          source: id,
+          target: hit.node.id,
+          kind: "loads-skill-explicit",
+          explicit: true,
+          modes: ["subagent", "root"],
+          label: "--skill",
+        });
+      }
+    }
+
+    for (const t of d.tools) {
+      if (t.startsWith("mcp__")) {
+        const m = MCP_PREFIX_RE.exec(t);
+        if (m) {
+          const server = mcpServers.find((s) => normalizeServer(s) === m[1]);
+          if (server) {
+            pushEdge({ source: id, target: `mcp:${server}`, kind: "declares-mcp-tool-pattern", explicit: true, modes: ["subagent"], label: t });
+          }
+        }
+      } else if (!t.includes("*")) {
+        pushEdge({ source: id, target: `tool:${t}`, kind: "declares-tool", explicit: true, modes: ["subagent"], label: "subagent.tools" });
+      }
+    }
+
+    for (const privTool of r.privateTools) {
+      pushEdge({ source: id, target: `tool:${privTool}`, kind: "private-tool-file", explicit: true, modes: ["subagent", "root"], label: "private tool (-e)" });
+    }
+
+    if (d.mcpPresent) {
+      for (const server of d.mcp) {
+        if (mcpServers.includes(server)) {
+          pushEdge({ source: id, target: `mcp:${server}`, kind: "declares-mcp", explicit: true, modes: ["subagent"], label: "subagent.mcp" });
+        }
+      }
+    }
+  }
+
+  // Root edges to skills (implicit only; for inspector completeness, never canvas-drawn)
+  for (const ws of workspaceSkills) {
+    pushEdge({
+      source: "root:collaborator",
+      target: `skill:${ws.dirName}`,
+      kind: "inherits-skill-discovery",
+      explicit: false,
+      modes: ["root"],
+      label: "workspace discovery",
+    });
+  }
+  for (const t of rootPlainTools) {
+    pushEdge({ source: "root:collaborator", target: `tool:${t}`, kind: "root-default-tool", explicit: true, modes: ["root"], label: "defaultTools" });
+  }
+
+  // Sanity: no dangling edge endpoints, no duplicate node ids
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  if (nodeIds.size !== nodes.length) throw new Error("duplicate node ids");
+  for (const e of edges) {
+    if (!nodeIds.has(e.source) || !nodeIds.has(e.target)) {
+      throw new Error(`dangling edge ${e.source} -> ${e.target} (${e.kind})`);
+    }
+  }
+
+  return {
+    schemaVersion: 1,
+    workspaceRoot,
+    sourceNote: "Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.",
+    types,
+    counts: {
+      nodes: nodes.length,
+      edges: edges.length,
+      explicitEdges: edges.filter((e) => e.explicit).length,
+      byType: Object.fromEntries(types.map((t) => [t.id, nodes.filter((n) => n.type === t.id).length])),
+    },
+    nodes,
+    edges,
+  };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const outDir = process.argv[2] || "/tmp";
+  mkdirSync(outDir, { recursive: true });
+  const graph = buildGraph(WORKSPACE_ROOT);
+  writeFileSync(path.join(outDir, "graph.json"), JSON.stringify(graph, null, 2) + "\n");
+  console.log(JSON.stringify(graph.counts, null, 2));
+  for (const t of graph.types) {
+    const sample = graph.nodes.find((n) => n.type === t.id);
+    console.log(`\n[${t.id}] sample label:`, sample?.label, "| badges:", JSON.stringify(sample?.badges));
+  }
+}

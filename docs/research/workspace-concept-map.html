@@ -1,10 +1,11 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="light">
+<!doctype html>
+<html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent Workspace · Concept Map</title>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Workspace concept map - progressive stacks</title>
 <style>
+
   :root {
     --bg: #f6f5f1;
     --surface: #ffffff;
@@ -224,522 +225,975 @@
     .wrap { padding: 20px 14px 48px; }
     h1 { font-size: 24px; }
   }
+
+:root { --sim: #15803d; --mcp: #9333ea; }
+html[data-theme="dark"] { --sim: #4ade80; --mcp: #c084fc; }
+.wrap { max-width: 1840px; }
+.banner { margin-top: 10px; display: inline-block; font-size: 12.5px; font-weight: 600; color: var(--s-accent); background: var(--s-soft); border: 1px solid var(--s-border); border-radius: 999px; padding: 4px 12px; }
+.controls-line { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+.controls-line label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.controls-line select { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.controls-line button.sim { border-color: var(--sim); color: var(--sim); font-weight: 600; }
+.controls-line button.sim[aria-pressed="true"] { background: var(--sim); color: #fff; }
+.layout { display: flex; gap: 16px; align-items: flex-start; }
+.map-area { flex: 1; min-width: 0; }
+.map-canvas { min-width: 0; }
+.inspector { width: 384px; flex: 0 0 384px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; }
+.inspector h2 { font-size: 19px; margin: 0 0 6px; letter-spacing: -0.01em; }
+.inspector h3 { font-size: 13.5px; margin: 16px 0 8px; }
+.inspector p { font-size: 13.5px; }
+.inspector .today-line { color: var(--s-accent); font-weight: 600; font-size: 13px; }
+.kv { display: grid; grid-template-columns: 126px 1fr; gap: 5px 12px; font-size: 12.5px; margin: 10px 0; }
+.kv dt { color: var(--faint); } .kv dd { margin: 0; color: var(--ink); word-break: break-word; }
+.field-row { padding: 7px 0; border-bottom: 1px solid var(--border); }
+.field-name { font-size: 12.5px; font-weight: 600; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.field-val { font-size: 12.5px; color: var(--muted); margin-top: 3px; word-break: break-word; }
+.mtag { display: inline-block; font-size: 10.5px; font-weight: 700; color: #ffffff; border-radius: 4px; padding: 1.5px 7px; margin-left: 8px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
+.mtag.both { background: #059669; } .mtag.sub { background: #7c3aed; } .mtag.priv { background: #b91c1c; }
+.mode-badge-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 4px; font-size: 12px; color: var(--muted); align-items: center; }
+.mode-badge-row .mtag { margin-left: 0; }
+.root-note { border: 1.5px solid #7c3aed; background: rgba(124, 58, 237, 0.08); color: var(--ink); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.45; margin: 10px 0; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-word; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.sim-banner { border: 1.5px solid var(--sim); color: var(--sim); font-weight: 700; border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+textarea.prompt { width: 100%; height: 190px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45;
+  color: var(--ink); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: pointer; font-weight: 600; font-size: 13.5px; margin-bottom: 8px; }
+.copy-status { font-size: 12px; color: var(--c-accent); margin-left: 8px; }
+.note { font-size: 12.5px; color: var(--muted); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; line-height: 1.45; }
+.rel-chip { display: inline-flex; gap: 5px; align-items: center; margin: 3px 4px 3px 0; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink); font-size: 12px; cursor: pointer; }
+.rel-chip:hover { border-color: var(--s-accent); }
+.rel-list { display: flex; flex-wrap: wrap; }
+@media (max-width: 1200px) { .layout { flex-direction: column; } .inspector { width: auto; flex: none; position: static; max-height: none; } }
+
+/* Concept boxes & stack bars */
+.stack-bar { cursor: pointer; outline: none; }
+.stack-bar .bar-box { fill: var(--s-soft); stroke: var(--s-border); stroke-width: 1.1; }
+.stack-bar .deck-rect { fill: var(--surface); stroke: var(--s-border); stroke-width: 1; }
+.stack-bar[data-open="true"] .deck-rect { display: none; }
+.stack-bar .bar-label { fill: var(--s-accent); font-weight: 650; }
+.stack-bar .bar-chevron { fill: var(--s-accent); font-weight: 700; }
+.stack-bar:hover .bar-box { stroke-width: 2; }
+
+/* Instance cards */
+.inst-node { cursor: pointer; outline: none; }
+.inst-node .inst-box { fill: var(--surface); stroke: var(--border); stroke-width: 1.2; }
+.inst-node .inst-box.used { fill: var(--s-soft); stroke: var(--s-accent); stroke-width: 1.6; }
+.inst-node .inst-box.unused { fill: var(--surface-soft); }
+.inst-node .inst-box.private { stroke-dasharray: 5 3; stroke: var(--c-accent); }
+.inst-node.definition .inst-accent { fill: var(--s-accent); }
+.inst-node.skill .inst-accent { fill: var(--c-accent); }
+.inst-node.model .inst-accent { fill: var(--s-accent); }
+.inst-node.root .inst-accent { fill: var(--p-accent); }
+.inst-node.tool .inst-accent { fill: var(--p-accent); }
+.inst-node.package .inst-accent, .inst-node.mcp .inst-accent { fill: var(--mcp); }
+.inst-title { fill: var(--ink); font-weight: 650; }
+.inst-sub { fill: var(--muted); } .inst-sub.used-line { fill: var(--s-accent); font-weight: 700; }
+.inst-micro { fill: var(--faint); } .inst-tag { fill: var(--faint); font-weight: 600; }
+.inst-node:hover .inst-box { stroke: var(--s-accent); }
+.inst-node.selected .inst-box { stroke-width: 3; stroke: var(--edge-hi); }
+.inst-node.related .inst-box { stroke-width: 2; stroke: var(--s-accent); }
+.inst-node.dimmed-inst { opacity: 0.6; }
+.mode-root .sub-row { opacity: 0.26; }
+
+
+/* Edges */
+.inst-edge { fill: none; stroke: var(--edge); stroke-width: 1.8; }
+.inst-edge.layer { opacity: 0.38; }
+.inst-edge.focused { stroke-width: 2.6; opacity: 1; }
+.inst-edge.incoming { stroke-dasharray: 3 4; }
+.inst-edge.kind-uses-model, .inst-edge.kind-root-default-model { stroke: var(--s-accent); }
+.inst-edge.kind-declares-tool, .inst-edge.kind-private-tool-file, .inst-edge.kind-root-default-tool { stroke: #7c3aed; }
+.inst-edge.kind-loads-skill-private { stroke: var(--c-accent); }
+.inst-edge.kind-declares-mcp, .inst-edge.kind-root-package, .inst-edge.kind-mcp-exposes-tool { stroke: var(--mcp); }
+.inst-edge.kind-inherits-skill-discovery { stroke: var(--c-accent); stroke-dasharray: 5 4; opacity: 0.55; }
+.inst-edge.kind-inherits-skill-discovery.focused { opacity: 0.7; }
+.inst-node.sim-target .inst-box { stroke: var(--sim); stroke-width: 2.5; }
+.inst-edge.sim-edge { stroke: var(--sim); stroke-width: 3; stroke-dasharray: 8 4; opacity: 1; }
+.inst-edge-label { font-size: 11px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.arr-head { fill: var(--edge); } .arr-head-hi { fill: var(--edge-hi); } .arr-head-sim { fill: var(--sim); }
+.edge-label { font-weight: 600; fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
+.edge.dimmed, .node.dimmed { opacity: 0.2; }
+.edge-label.dimmed { opacity: 0.2; }
+.legend-title { fill: var(--ink); font-weight: 700; font-size: 13px; }
+.legend-line { fill: var(--muted); font-size: 11.5px; }
+#concept-svg { touch-action: none; cursor: grab; }
+#concept-svg.dragging { cursor: grabbing; }
 </style>
 </head>
-<body data-show-instances="true">
+<body>
 <div class="wrap">
   <header class="top">
     <div>
-      <div class="eyebrow">Concept model · Agent Workspace</div>
-      <h1>From general roles to this workspace</h1>
-      <p class="lede">An interactive map of the guiding principles, structural components, and cross-cutting concerns behind the workspace, with <strong>Zellij, Pi, and OpenCode Go</strong> as today&rsquo;s instances.</p>
+      <div class="eyebrow">Concept model · Agent workspace</div>
+      <h1>Workspace structure and live launcher config</h1>
+      <p class="lede">The 6 structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. No arrows at rest: click a concept or a card to see only its links; click a card to draw links to its dependency cards.</p>
+      <div><span class="banner">Declared launcher config · not live session state</span></div>
+      <div class="mode-badge-row" aria-label="Mode badge key">
+        <span><span class="mtag both">both modes</span> model · thinking · skills (both talk_to_agent and peer root)</span>
+        <span><span class="mtag sub">subagent only</span> subagent.tools · subagent.mcp · max_turns enforcement</span>
+        <span><span class="mtag priv">-e both</span> private tools loaded by file path</span>
+      </div>
     </div>
     <div class="controls">
-      <div class="pill-group" role="group" aria-label="Filter by concept category">
-        <button type="button" data-filter="all" aria-pressed="true">All</button>
-        <button type="button" data-filter="principles" aria-pressed="false"><span class="dot p"></span>Principles</button>
-        <button type="button" data-filter="structural" aria-pressed="false"><span class="dot s"></span>Structural</button>
-        <button type="button" data-filter="cross" aria-pressed="false"><span class="dot c"></span>Cross-cutting</button>
-      </div>
-      <button type="button" class="btn" id="toggle-instances" aria-pressed="true">Workspace instances: On</button>
-      <button type="button" class="btn" id="toggle-theme" aria-label="Switch color theme">Dark mode</button>
+      <button type="button" class="btn" id="collapse-all">Collapse all</button>
+      <button type="button" class="btn" id="expand-all">Expand all</button>
+      <button type="button" class="btn" id="theme-toggle" aria-pressed="false">Dark mode</button>
     </div>
   </header>
 
-  <div class="map-card" id="map-card">
-    <div class="map-toolbar">
-      <div class="legend">
-        <span class="legend-item"><span class="dot p"></span>Guiding principles (lens)</span>
-        <span class="legend-item"><span class="dot s"></span>Structural nouns (parts)</span>
-        <span class="legend-item"><span class="dot c"></span>Cross-cutting concerns</span>
-        <span class="legend-item"><span class="line-sample"></span>Composes / executes</span>
-        <span class="legend-item"><span class="line-sample cross"></span>Shapes / constrains</span>
-      </div>
-      <div style="display:flex;gap:6px;align-items:center;">
-        <span class="map-hint" id="filter-status" style="margin-right:8px;">Click a node or card to trace relationships · Esc to clear</span>
-        <button type="button" class="btn" id="zoom-out" aria-label="Zoom out">&minus;</button>
-        <button type="button" class="btn" id="zoom-reset">Fit</button>
-        <button type="button" class="btn" id="zoom-in" aria-label="Zoom in">+</button>
-      </div>
-    </div>
-    <div class="map-scroll">
-      <div class="map-canvas" id="map-canvas">
-        <svg id="concept-svg" viewBox="0 0 1130 726" role="group" aria-label="Interactive concept map">
-          <defs>
-            <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--edge)"></path>
-            </marker>
-            <marker id="arrow-cross" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--cross-edge)"></path>
-            </marker>
-          </defs>
-          <text x="24" y="22" class="band-label">GUIDING PRINCIPLES · THE LENS</text>
-          <text x="24" y="132" class="band-label">STRUCTURAL COMPONENTS · THE NOUNS</text>
-          <text x="880" y="132" class="band-label">CROSS-CUTTING</text>
-          <g id="edges-static"></g>
-          <g id="edges-dynamic"></g>
-          <g id="nodes-layer"></g>
-        </svg>
-      </div>
-    </div>
+  <div class="controls-line" aria-label="Map controls">
+    <label>Mode
+      <select id="mode-select">
+        <option value="all" selected>All modes</option>
+        <option value="subagent">talk_to_agent (subagent)</option>
+        <option value="root">Peer root (bench agent)</option>
+      </select>
+    </label>
+    <button type="button" class="btn sim" id="simulate-btn" aria-pressed="false">Simulate: scope architect to 2 skills</button>
   </div>
 
-  <div class="detail-panel" id="detail-panel" aria-live="polite"></div>
-
-  <section class="section" data-section="principles">
-    <div class="section-head">
-      <h2><span class="dot p"></span> Guiding principles</h2>
-      <span>Qualities the workspace optimizes for. They act as a lens over every part rather than a box in the diagram.</span>
+  <div class="layout">
+    <div class="map-area">
+      <div class="map-card">
+        <div class="map-toolbar">
+          <div class="legend">
+            <span class="legend-item"><span class="line-sample"></span>Concept relationship</span>
+            <span class="legend-item"><span class="line-sample" style="border-color:var(--s-accent)"></span>Declared model / skill link</span>
+            <span class="legend-item"><span class="line-sample cross" style="border-color:var(--sim)"></span>Simulation preview</span>
+          </div>
+          <span class="map-hint">Click ▸ bar to expand a stack · click card to draw links to its dependencies · drag / wheel to pan &amp; zoom</span>
+          <span style="display:inline-flex;gap:6px">
+            <button type="button" class="btn" id="zoom-out" aria-label="Zoom out">−</button>
+            <button type="button" class="btn" id="zoom-fit">Fit</button>
+            <button type="button" class="btn" id="zoom-in" aria-label="Zoom in">+</button>
+          </span>
+        </div>
+        <div class="map-scroll">
+          <div class="map-canvas">
+            <svg id="concept-svg" viewBox="0 0 1488 980" role="group" aria-label="Workspace concept and instance map">
+              <defs>
+                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head" d="M0 0L10 5L0 10z"/></marker>
+                <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head-hi" d="M0 0L10 5L0 10z"/></marker>
+                <marker id="arr-sim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head-sim" d="M0 0L10 5L0 10z"/></marker>
+              </defs>
+              <g id="viewport">
+                <rect id="svg-bg" x="-4000" y="-4000" width="12000" height="12000" fill="transparent"/>
+                <g id="edges-static"></g>
+                <g id="edges-dynamic"></g>
+                <g id="instance-edges"></g>
+                <g id="instance-nodes">
+<g class="inst-node root" data-id="root:collaborator" tabindex="0" role="button" aria-label="Root collaborator" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="86" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="72" rx="2"/><text class="inst-title" font-size="13.5" x="20" y="24">collab agent</text><text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">pi/settings.json</text><g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/><text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text><text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">muse-ember-1.1 · root default</text></g><g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/><text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text><text font-size="11.5" x="62" y="69.5" fill="var(--muted)">4 pkgs · +codemode</text></g></g>
+<g class="inst-node package" data-id="package:npm:@gotgenes/pi-permission-system@58.1.0" tabindex="0" role="button" aria-label="@gotgenes/pi-permission-system" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="11.5" x="16" y="20.5">pi-permission-system</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">pkg</text></g>
+<g class="inst-node package" data-id="package:npm:pi-context-view@0.10.0" tabindex="0" role="button" aria-label="pi-context-view" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="11.5" x="16" y="20.5">pi-context-view</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">pkg</text></g>
+<g class="inst-node package" data-id="package:npm:pi-zentui@0.36.0" tabindex="0" role="button" aria-label="pi-zentui" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="11.5" x="16" y="20.5">pi-zentui</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">pkg</text></g>
+<g class="inst-node package" data-id="package:npm:pi-blackhole@0.6.0" tabindex="0" role="button" aria-label="pi-blackhole" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="11.5" x="16" y="20.5">pi-blackhole</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">pkg</text></g>
+<g class="inst-node model" data-id="model:google/gemini-flash-lite-latest" tabindex="0" role="button" aria-label="gemini-flash-lite-latest" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">gemini-flash-lite-late…</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/deepseek-v4.1-flash" tabindex="0" role="button" aria-label="deepseek-v4.1-flash" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">deepseek-v4.1-flash</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/glm-5.4" tabindex="0" role="button" aria-label="glm-5.4" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">glm-5.4</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/gpt-6-luna" tabindex="0" role="button" aria-label="gpt-6-luna" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">gpt-6-luna</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/hy4" tabindex="0" role="button" aria-label="hy4" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">hy4</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/hy4-flash" tabindex="0" role="button" aria-label="hy4-flash" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">hy4-flash</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/kimi-k3.1-pro" tabindex="0" role="button" aria-label="kimi-k3.1-pro" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">kimi-k3.1-pro</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/kimi-k3.2-flash" tabindex="0" role="button" aria-label="kimi-k3.2-flash" style="display:none"><rect class="box inst-box used" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">kimi-k3.2-flash</text><text class="inst-sub used-line" font-size="10" x="12" y="32">used ×4</text></g>
+<g class="inst-node model" data-id="model:opencode-go/minimax-m3" tabindex="0" role="button" aria-label="minimax-m3" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">minimax-m3</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/muse-ember-1.1" tabindex="0" role="button" aria-label="muse-ember-1.1" style="display:none"><rect class="box inst-box used" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">★ muse-ember-1.1</text><text class="inst-sub used-line" font-size="10" x="12" y="32">used ×1 · root default</text></g>
+<g class="inst-node model" data-id="model:opencode-go/qwen4-max" tabindex="0" role="button" aria-label="qwen4-max" style="display:none"><rect class="box inst-box unused" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">qwen4-max</text><text class="inst-micro" font-size="10" x="12" y="32">unused</text></g>
+<g class="inst-node model" data-id="model:opencode-go/subq-savant-1.5" tabindex="0" role="button" aria-label="subq-savant-1.5" style="display:none"><rect class="box inst-box used" x="0" y="0" width="163" height="40" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="26" rx="2"/><text class="inst-title" font-size="10.5" x="12" y="16">subq-savant-1.5</text><text class="inst-sub used-line" font-size="10" x="12" y="32">used ×1</text></g>
+<g class="inst-node skill" data-id="skill:context-audit" tabindex="0" role="button" aria-label="context-audit" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">context-audit</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×6 inherit</text></g>
+<g class="inst-node skill" data-id="skill:decompose-problem" tabindex="0" role="button" aria-label="decompose-problem" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">decompose-problem</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×6 inherit</text></g>
+<g class="inst-node skill" data-id="skill:documentation" tabindex="0" role="button" aria-label="documentation" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">documentation</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×6 inherit</text></g>
+<g class="inst-node skill" data-id="skill:mode-challenge" tabindex="0" role="button" aria-label="mode-challenge" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">mode-challenge</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×6 inherit</text></g>
+<g class="inst-node skill" data-id="skill:mode-clarify" tabindex="0" role="button" aria-label="mode-clarify" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">mode-clarify</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×6 inherit</text></g>
+<g class="inst-node skill" data-id="skill:mode-trace" tabindex="0" role="button" aria-label="mode-trace" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">mode-trace</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×6 inherit</text></g>
+<g class="inst-node skill" data-id="skill:skill-writing" tabindex="0" role="button" aria-label="skill-writing" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">skill-writing</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×6 inherit</text></g>
+<g class="inst-node skill" data-id="skill:private:architect/refactoring" tabindex="0" role="button" aria-label="refactoring (private)" style="display:none"><rect class="box inst-box private" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="12" x="16" y="20.5">refactoring</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">private · architect</text></g>
+<g class="inst-node tool" data-id="tool:bash" tabindex="0" role="button" aria-label="bash" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">bash</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×1</text></g>
+<g class="inst-node tool" data-id="tool:codemode" tabindex="0" role="button" aria-label="codemode" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">codemode</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×3</text></g>
+<g class="inst-node tool" data-id="tool:edit" tabindex="0" role="button" aria-label="edit" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">edit</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×1</text></g>
+<g class="inst-node tool" data-id="tool:find" tabindex="0" role="button" aria-label="find" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">find</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×5</text></g>
+<g class="inst-node tool" data-id="tool:grep" tabindex="0" role="button" aria-label="grep" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">grep</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×5</text></g>
+<g class="inst-node tool" data-id="tool:ls" tabindex="0" role="button" aria-label="ls" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">ls</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×5</text></g>
+<g class="inst-node tool" data-id="tool:read" tabindex="0" role="button" aria-label="read" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">read</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×6</text></g>
+<g class="inst-node tool" data-id="tool:record_research" tabindex="0" role="button" aria-label="record_research" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">record_research</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">priv</text></g>
+<g class="inst-node tool" data-id="tool:write" tabindex="0" role="button" aria-label="write" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">write</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×1</text></g>
+<g class="inst-node mcp" data-id="mcp:parallel-mcp-custom" tabindex="0" role="button" aria-label="parallel-mcp-custom" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="32" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="18" rx="2"/><text class="inst-title" font-size="11.5" x="16" y="20.5">parallel-mcp-custom</text><text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">MCP · 1 user</text></g>
+<g class="inst-node definition" data-id="definition:advisor" tabindex="0" role="button" aria-label="advisor" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="86" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="72" rx="2"/><text class="inst-title" font-size="13.5" x="20" y="24">advisor</text><g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/><text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text><text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">kimi-k3.2-flash · 7 skills</text></g><g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/><text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text><text font-size="11.5" x="62" y="69.5" fill="var(--muted)">1 tools · mcp off</text></g></g>
+<g class="inst-node definition" data-id="definition:architect" tabindex="0" role="button" aria-label="architect" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="86" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="72" rx="2"/><text class="inst-title" font-size="13.5" x="20" y="24">architect</text><text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">+priv skill</text><g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/><text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text><text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">kimi-k3.2-flash · 7 skills</text></g><g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/><text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text><text font-size="11.5" x="62" y="69.5" fill="var(--muted)">5 tools · mcp off</text></g></g>
+<g class="inst-node definition" data-id="definition:comment-sicko" tabindex="0" role="button" aria-label="comment-sicko" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="86" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="72" rx="2"/><text class="inst-title" font-size="13.5" x="20" y="24">comment-sicko</text><g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/><text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text><text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">kimi-k3.2-flash · 7 skills</text></g><g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/><text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text><text font-size="11.5" x="62" y="69.5" fill="var(--muted)">5 tools · mcp off</text></g></g>
+<g class="inst-node definition" data-id="definition:researcher" tabindex="0" role="button" aria-label="researcher" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="86" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="72" rx="2"/><text class="inst-title" font-size="13.5" x="20" y="24">researcher</text><text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">+priv tool</text><g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/><text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text><text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">subq-savant-1.5 · 7 skills</text></g><g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/><text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text><text font-size="11.5" x="62" y="69.5" fill="var(--muted)">5 tools · mcp parallel-mcp-custom</text></g></g>
+<g class="inst-node definition" data-id="definition:reviewer" tabindex="0" role="button" aria-label="reviewer" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="86" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="72" rx="2"/><text class="inst-title" font-size="13.5" x="20" y="24">reviewer</text><g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/><text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text><text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">kimi-k3.2-flash · 7 skills</text></g><g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/><text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text><text font-size="11.5" x="62" y="69.5" fill="var(--muted)">4 tools · mcp off</text></g></g>
+<g class="inst-node definition" data-id="definition:worker" tabindex="0" role="button" aria-label="worker" style="display:none"><rect class="box inst-box" x="0" y="0" width="336" height="86" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="72" rx="2"/><text class="inst-title" font-size="13.5" x="20" y="24">worker</text><g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/><text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text><text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">muse-ember-1.1 · 7 skills</text></g><g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/><text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text><text font-size="11.5" x="62" y="69.5" fill="var(--muted)">7 tools · mcp off</text></g></g>
+<g class="inst-node tool" data-id="tool:mcp__parallel_mcp_custom__web_search" tabindex="0" role="button" aria-label="web_search" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">web_search</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">MCP</text></g>
+<g class="inst-node tool" data-id="tool:mcp__parallel_mcp_custom__web_fetch" tabindex="0" role="button" aria-label="web_fetch" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">web_fetch</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">MCP</text></g>
+<g class="inst-node tool" data-id="tool:mcp__parallel_mcp_custom__web_decisions" tabindex="0" role="button" aria-label="web_decisions" style="display:none"><rect class="box inst-box" x="0" y="0" width="163" height="34" rx="8"/><rect class="inst-accent" x="5" y="7" width="3.5" height="20" rx="2"/><text class="inst-title" font-size="12" x="14" y="21.5">web_decisions</text><text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">MCP</text></g>
+                </g>
+                <g id="concept-nodes">
+<g class="node s concept-box" data-id="agent-definition" data-cat="structural" tabindex="0" role="button" aria-label="Agent definition"><rect class="box" x="0" y="0" width="336" height="86" rx="10"/><rect class="accent-bar" x="12" y="12" width="4" height="62" rx="2"/><text class="title" font-size="15.5" x="26" y="29">Agent definition</text><text class="gloss" font-size="11.5" x="26" y="50">Portable blueprint / bundle</text><text class="inst" font-size="12" x="26" y="70">Today: 6 AGENT.md + 1 collab agent</text></g>
+<g class="node s concept-box" data-id="skill" data-cat="structural" tabindex="0" role="button" aria-label="Skill"><rect class="box" x="0" y="0" width="336" height="86" rx="10"/><rect class="accent-bar" x="12" y="12" width="4" height="62" rx="2"/><text class="title" font-size="15.5" x="26" y="29">Skill</text><text class="gloss" font-size="11.5" x="26" y="50">Knowledge &amp; procedure</text><text class="inst" font-size="12" x="26" y="70">Today: 7 workspace + 1 private</text></g>
+<g class="node s concept-box" data-id="model" data-cat="structural" tabindex="0" role="button" aria-label="Model"><rect class="box" x="0" y="0" width="336" height="86" rx="10"/><rect class="accent-bar" x="12" y="12" width="4" height="62" rx="2"/><text class="title" font-size="15.5" x="26" y="29">Model</text><text class="gloss" font-size="11.5" x="26" y="50">Inference engine</text><text class="inst" font-size="12" x="26" y="70">Today: 12 enabled · 3 in use</text></g>
+<g class="node s concept-box" data-id="tool" data-cat="structural" tabindex="0" role="button" aria-label="Tool / primitive"><rect class="box" x="0" y="0" width="336" height="86" rx="10"/><rect class="accent-bar" x="12" y="12" width="4" height="62" rx="2"/><text class="title" font-size="15.5" x="26" y="29">Tool / primitive</text><text class="gloss" font-size="11.5" x="26" y="50">Executable capability</text><text class="inst" font-size="12" x="26" y="70">Today: 12 tools (3 via MCP) + 1 MCP server</text></g>
+<g class="node s concept-box" data-id="harness" data-cat="structural" tabindex="0" role="button" aria-label="Harness"><rect class="box" x="0" y="0" width="336" height="86" rx="10"/><rect class="accent-bar" x="12" y="12" width="4" height="62" rx="2"/><text class="title" font-size="15.5" x="26" y="29">Harness</text><text class="gloss" font-size="11.5" x="26" y="50">Agent loop &amp; environment</text><text class="inst" font-size="12" x="26" y="70">Today: Pi · 4 packages</text></g>
+<g class="node s concept-box" data-id="surface" data-cat="structural" tabindex="0" role="button" aria-label="Surface"><rect class="box" x="0" y="0" width="336" height="86" rx="10"/><rect class="accent-bar" x="12" y="12" width="4" height="62" rx="2"/><text class="title" font-size="15.5" x="26" y="29">Surface</text><text class="gloss" font-size="11.5" x="26" y="50">Medium for human ↔ work</text><text class="inst" font-size="12" x="26" y="70">Today: Zellij (TUI)</text></g>
+                </g>
+                <g id="stack-bars">
+<g class="stack-bar" data-concept-bar="agent-definition" tabindex="0" role="button" aria-label="Toggle instances for agent-definition"><rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/><rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/><rect class="bar-box" x="0" y="0" width="336" height="28" rx="7"/><text class="bar-label" x="14" y="19" font-size="11.5">▸ Show instances</text></g>
+<g class="stack-bar" data-concept-bar="skill" tabindex="0" role="button" aria-label="Toggle instances for skill"><rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/><rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/><rect class="bar-box" x="0" y="0" width="336" height="28" rx="7"/><text class="bar-label" x="14" y="19" font-size="11.5">▸ Show instances</text></g>
+<g class="stack-bar" data-concept-bar="model" tabindex="0" role="button" aria-label="Toggle instances for model"><rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/><rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/><rect class="bar-box" x="0" y="0" width="336" height="28" rx="7"/><text class="bar-label" x="14" y="19" font-size="11.5">▸ Show instances</text></g>
+<g class="stack-bar" data-concept-bar="tool" tabindex="0" role="button" aria-label="Toggle instances for tool"><rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/><rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/><rect class="bar-box" x="0" y="0" width="336" height="28" rx="7"/><text class="bar-label" x="14" y="19" font-size="11.5">▸ Show instances</text></g>
+<g class="stack-bar" data-concept-bar="harness" tabindex="0" role="button" aria-label="Toggle instances for harness"><rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/><rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/><rect class="bar-box" x="0" y="0" width="336" height="28" rx="7"/><text class="bar-label" x="14" y="19" font-size="11.5">▸ Show instances</text></g>
+                </g>
+                <g id="legend-card">
+                  <rect x="1128" y="192" width="336" height="268" rx="12" fill="var(--surface)" stroke="var(--border)"/>
+                  <text class="legend-title" x="1146" y="222">Progressive disclosure</text>
+                  <text class="legend-line" x="1146" y="248">▸ Bars stack child cards under a concept.</text>
+                  <text class="legend-line" x="1146" y="268">Click a card to draw links to its model,</text>
+                  <text class="legend-line" x="1146" y="286">skills, tools, and other dependencies.</text>
+                  <text class="legend-line" x="1146" y="312" font-weight="700" fill="var(--ink)">Launch-mode badges on cards &amp; fields</text>
+                  <rect x="1146" y="325" width="38" height="17" rx="4" fill="#059669"/>
+                  <text x="1165" y="337" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">both</text>
+                  <text class="legend-line" x="1192" y="338">Both talk_to_agent and peer root</text>
+                  <rect x="1146" y="351" width="34" height="17" rx="4" fill="#7c3aed"/>
+                  <text x="1163" y="363" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">sub</text>
+                  <text class="legend-line" x="1192" y="364">subagent.*: peer root ignores these</text>
+                  <text class="legend-line" x="1146" y="390">Switch Mode to Peer root to dim purple</text>
+                  <text class="legend-line" x="1146" y="408">rows and filter links to root argv.</text>
+                  <text class="legend-line" x="1146" y="434" font-weight="700" fill="var(--ink)">★ = root default model · Declared config</text>
+                </g>
+                <g id="edges-static-labels"></g>
+              </g>
+            </svg>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="grid principles" id="cards-principles"></div>
-  </section>
+    <aside class="inspector" id="inspector" aria-live="polite"></aside>
+  </div>
 
-  <section class="section" data-section="structural">
-    <div class="section-head">
-      <h2><span class="dot s"></span> Structural components</h2>
-      <span>The nouns you can point to: media, runtimes, blueprints, and live actors.</span>
-    </div>
-    <div class="grid structural" id="cards-structural"></div>
-  </section>
-
-  <section class="section" data-section="cross">
-    <div class="section-head">
-      <h2><span class="dot c"></span> Cross-cutting concerns</h2>
-      <span>Concepts that touch multiple components at once instead of living inside a single box.</span>
-    </div>
-    <div class="grid cross" id="cards-cross"></div>
-  </section>
-
-  <footer>General concepts and current instances · Interactive single-file HTML, no external assets</footer>
+  <footer>Structural concepts and declared launcher config · Single-file offline HTML · Source: agents/, pi/</footer>
 </div>
 
+<script type="application/json" id="graph-data">{"schemaVersion":1,"workspaceRoot":"/home/chrisjaure/agent-workspace","sourceNote":"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.","types":[{"id":"root","label":"Root collaborator","scopeNote":"Root session configured by pi/settings.json; not an AGENT.md definition."},{"id":"definition","label":"Agent definitions","scopeNote":"model, thinking, skills apply in both launch modes; subagent.* applies only to talk_to_agent launches; subagent.max_turns is enforced only for subagents."},{"id":"model","label":"Models","scopeNote":"Enabled models from pi/settings.json plus any model referenced by a definition. Enabled means in model scope, not used."},{"id":"skill","label":"Skills","scopeNote":"Workspace skills in pi/skills/ load via discovery when skills is omitted. Private skills under agents/\u003cname>/skills/ always load."},{"id":"tool","label":"Tools","scopeNote":"Plain tool names from subagent.tools, root defaultTools (+mod), and private scoped tools. MCP wildcards are modeled on MCP server nodes and in compiledToolTokens."},{"id":"mcp","label":"MCP servers","scopeNote":"Servers in pi/mcp.json. subagent.mcp scoping applies only to talk_to_agent launches; mcp: [] passes --no-mcp there."},{"id":"package","label":"Packages","scopeNote":"npm packages listed in pi/settings.json (loaded from agent dir)."}],"counts":{"nodes":41,"edges":91,"explicitEdges":42,"byType":{"root":1,"definition":6,"model":12,"skill":8,"tool":9,"mcp":1,"package":4}},"nodes":[{"id":"root:collaborator","type":"root","name":"root collaborator","label":"Root collaborator","subtitle":"opencode-go/muse-ember-1.1 · workspace discovery","origin":"config","filePath":"pi/settings.json","badges":["pi/settings.json","inherits 7 workspace skills"],"summary":{"defaultModel":"muse-ember-1.1 -> opencode-go/muse-ember-1.1","defaultThinkingLevel":"medium","defaultTools":"+codemode","enabledModels":12,"packages":4,"workspaceSkills":"7 (via discovery)"},"detail":{"defaultModelRaw":"muse-ember-1.1","defaultModelResolved":"opencode-go/muse-ember-1.1","defaultModelMatchedBySuffix":true,"defaultThinkingLevel":"medium","defaultToolsRaw":["+codemode"],"enabledModels":["google/gemini-flash-lite-latest","opencode-go/gpt-6-luna","opencode-go/kimi-k3.1-pro","opencode-go/hy4","opencode-go/deepseek-v4.1-flash","opencode-go/minimax-m3","opencode-go/qwen4-max","opencode-go/hy4-flash","opencode-go/glm-5.4","opencode-go/muse-ember-1.1","opencode-go/subq-savant-1.5","opencode-go/kimi-k3.2-flash"],"packageSpecs":["npm:@gotgenes/pi-permission-system@58.1.0","npm:pi-context-view@0.10.0","npm:pi-zentui@0.36.0","npm:pi-blackhole@0.6.0"],"skillDiscovery":"workspace (pi/skills)"}},{"id":"package:npm:@gotgenes/pi-permission-system@58.1.0","type":"package","name":"@gotgenes/pi-permission-system","label":"@gotgenes/pi-permission-system","subtitle":"npm:@gotgenes/pi-permission-system@58.1.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"@gotgenes/pi-permission-system@58.1.0","version":"58.1.0"},"detail":{"spec":"npm:@gotgenes/pi-permission-system@58.1.0","packageName":"@gotgenes/pi-permission-system"}},{"id":"package:npm:pi-context-view@0.10.0","type":"package","name":"pi-context-view","label":"pi-context-view","subtitle":"npm:pi-context-view@0.10.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"pi-context-view@0.10.0","version":"0.10.0"},"detail":{"spec":"npm:pi-context-view@0.10.0","packageName":"pi-context-view"}},{"id":"package:npm:pi-zentui@0.36.0","type":"package","name":"pi-zentui","label":"pi-zentui","subtitle":"npm:pi-zentui@0.36.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"pi-zentui@0.36.0","version":"0.36.0"},"detail":{"spec":"npm:pi-zentui@0.36.0","packageName":"pi-zentui"}},{"id":"package:npm:pi-blackhole@0.6.0","type":"package","name":"pi-blackhole","label":"pi-blackhole","subtitle":"npm:pi-blackhole@0.6.0","origin":"config","filePath":"pi/settings.json","badges":["from settings"],"summary":{"spec":"pi-blackhole@0.6.0","version":"0.6.0"},"detail":{"spec":"npm:pi-blackhole@0.6.0","packageName":"pi-blackhole"}},{"id":"model:google/gemini-flash-lite-latest","type":"model","name":"gemini-flash-lite-latest","label":"gemini-flash-lite-latest","subtitle":"google/gemini-flash-lite-latest","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"google","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"google/gemini-flash-lite-latest","shortName":"gemini-flash-lite-latest","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/deepseek-v4.1-flash","type":"model","name":"deepseek-v4.1-flash","label":"deepseek-v4.1-flash","subtitle":"opencode-go/deepseek-v4.1-flash","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/deepseek-v4.1-flash","shortName":"deepseek-v4.1-flash","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/glm-5.4","type":"model","name":"glm-5.4","label":"glm-5.4","subtitle":"opencode-go/glm-5.4","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/glm-5.4","shortName":"glm-5.4","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/gpt-6-luna","type":"model","name":"gpt-6-luna","label":"gpt-6-luna","subtitle":"opencode-go/gpt-6-luna","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/gpt-6-luna","shortName":"gpt-6-luna","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/hy4","type":"model","name":"hy4","label":"hy4","subtitle":"opencode-go/hy4","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/hy4","shortName":"hy4","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/hy4-flash","type":"model","name":"hy4-flash","label":"hy4-flash","subtitle":"opencode-go/hy4-flash","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/hy4-flash","shortName":"hy4-flash","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/kimi-k3.1-pro","type":"model","name":"kimi-k3.1-pro","label":"kimi-k3.1-pro","subtitle":"opencode-go/kimi-k3.1-pro","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/kimi-k3.1-pro","shortName":"kimi-k3.1-pro","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/kimi-k3.2-flash","type":"model","name":"kimi-k3.2-flash","label":"kimi-k3.2-flash","subtitle":"opencode-go/kimi-k3.2-flash","origin":"config","filePath":"pi/settings.json","badges":["enabled","used by 4"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":4},"detail":{"modelId":"opencode-go/kimi-k3.2-flash","shortName":"kimi-k3.2-flash","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":["advisor","architect","comment-sicko","reviewer"],"referencedCount":4}},{"id":"model:opencode-go/minimax-m3","type":"model","name":"minimax-m3","label":"minimax-m3","subtitle":"opencode-go/minimax-m3","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/minimax-m3","shortName":"minimax-m3","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/muse-ember-1.1","type":"model","name":"muse-ember-1.1","label":"muse-ember-1.1","subtitle":"opencode-go/muse-ember-1.1","origin":"config","filePath":"pi/settings.json","badges":["root default","enabled","used by 1"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":1},"detail":{"modelId":"opencode-go/muse-ember-1.1","shortName":"muse-ember-1.1","enabledInSettings":true,"isRootDefault":true,"referencedByDefinitions":["worker"],"referencedCount":1}},{"id":"model:opencode-go/qwen4-max","type":"model","name":"qwen4-max","label":"qwen4-max","subtitle":"opencode-go/qwen4-max","origin":"config","filePath":"pi/settings.json","badges":["enabled","unused by definitions"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":0},"detail":{"modelId":"opencode-go/qwen4-max","shortName":"qwen4-max","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":[],"referencedCount":0}},{"id":"model:opencode-go/subq-savant-1.5","type":"model","name":"subq-savant-1.5","label":"subq-savant-1.5","subtitle":"opencode-go/subq-savant-1.5","origin":"config","filePath":"pi/settings.json","badges":["enabled","used by 1"],"summary":{"provider":"opencode-go","enabledInSettings":true,"usedByDefinitions":1},"detail":{"modelId":"opencode-go/subq-savant-1.5","shortName":"subq-savant-1.5","enabledInSettings":true,"isRootDefault":false,"referencedByDefinitions":["researcher"],"referencedCount":1}},{"id":"skill:context-audit","type":"skill","name":"context-audit","label":"context-audit","subtitle":"Use when auditing or refining always-loaded context (AGENTS.md layers, skill metadata, subagent roster), de...","origin":"workspace","filePath":"pi/skills/context-audit/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"context-audit","description":"Use when auditing or refining always-loaded context (AGENTS.md layers, skill metadata, subagent roster), deciding what earns its place every session, or repeating a context-usage audit.","origin":"workspace","directory":"pi/skills/context-audit","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:decompose-problem","type":"skill","name":"decompose-problem","label":"decompose-problem","subtitle":"Use before writing custom procedural code for a solved problem: decompose into S-type (stable CS primitives...","origin":"workspace","filePath":"pi/skills/decompose-problem/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"decompose-problem","description":"Use before writing custom procedural code for a solved problem: decompose into S-type (stable CS primitives) and E-type (volatile domain rules), then reuse stdlib or existing packages instead of hand-rolling (sorting, grouping, retry, parsing, search, top-N, and similar).","origin":"workspace","directory":"pi/skills/decompose-problem","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:documentation","type":"skill","name":"documentation","label":"documentation","subtitle":"Decides where each fact belongs in documentation, placing it in one canonical home and linking elsewhere. U...","origin":"workspace","filePath":"pi/skills/documentation/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"documentation","description":"Decides where each fact belongs in documentation, placing it in one canonical home and linking elsewhere. Use when writing, editing, or reviewing documentation (READMEs, guides, architecture, AGENTS.md, PR descriptions), or when a code change alters what docs describe.","origin":"workspace","directory":"pi/skills/documentation","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:mode-challenge","type":"skill","name":"mode-challenge","label":"mode-challenge","subtitle":"Use when the user proposes, validates, or challenges a technical or design decision. Triggers on: 'I'm thin...","origin":"workspace","filePath":"pi/skills/mode-challenge/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"mode-challenge","description":"Use when the user proposes, validates, or challenges a technical or design decision. Triggers on: 'I'm thinking of', 'what do you think about', 'I'm considering', 'should we [do X]', 'what if we [did X]'. Does not apply to casual phrasing.","origin":"workspace","directory":"pi/skills/mode-challenge","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:mode-clarify","type":"skill","name":"mode-clarify","label":"mode-clarify","subtitle":"Use when the request leaves real choices unpinned. Triggers on: task requests without approach/scope/file (...","origin":"workspace","filePath":"pi/skills/mode-clarify/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"mode-clarify","description":"Use when the request leaves real choices unpinned. Triggers on: task requests without approach/scope/file ('implement X', 'add Y', 'fix Z'); content generation from incomplete input ('create a Jira ticket for'); or repeated retry signals ('let's try again', third failed attempt).","origin":"workspace","directory":"pi/skills/mode-clarify","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:mode-trace","type":"skill","name":"mode-trace","label":"mode-trace","subtitle":"Use when a visible signal might not reflect the underlying truth. Triggers on: 'the test is failing', 'why ...","origin":"workspace","filePath":"pi/skills/mode-trace/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"mode-trace","description":"Use when a visible signal might not reflect the underlying truth. Triggers on: 'the test is failing', 'why is X returning Y', 'can you fix this error', 'something's off', suspicious metrics, CI failures, or when symptom may not equal cause. Skip trivial cases: typo, syntax error, missing import.","origin":"workspace","directory":"pi/skills/mode-trace","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:skill-writing","type":"skill","name":"skill-writing","label":"skill-writing","subtitle":"Use when writing or editing a skill (SKILL.md): its name, description, trigger behavior, and body. Also aud...","origin":"workspace","filePath":"pi/skills/skill-writing/SKILL.md","badges":["inherited by 6 of 6"],"summary":{"origin":"workspace","inheritedBy":"6 of 6","explicitlyLoadedBy":0},"detail":{"skillName":"skill-writing","description":"Use when writing or editing a skill (SKILL.md): its name, description, trigger behavior, and body. Also audits an existing skill on request.","origin":"workspace","directory":"pi/skills/skill-writing","ownerDefinition":null,"inheritedByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"],"explicitlyLoadedBy":[]}},{"id":"skill:private:architect/refactoring","type":"skill","name":"refactoring","label":"refactoring (private)","subtitle":"Use when asked to judge, survey, or plan a refactoring, cleanup, decomposition, deduplication, or extractio","origin":"private","filePath":"agents/architect/skills/refactoring/SKILL.md","badges":["private skill","always loads for architect"],"summary":{"origin":"private","owner":"architect","inheritedBy":"n/a (private)"},"detail":{"skillName":"refactoring","description":"Use when asked to judge, survey, or plan a refactoring, cleanup, decomposition, deduplication, or extraction that must not change behavior. Produces an evidence-ranked survey, the step-by-step refactoring process for an executor, and a slice plan; read-only, so it never edits files, runs tests, or creates commits.","origin":"private","directory":"agents/architect/skills/refactoring","ownerDefinition":"architect","inheritedByDefinitions":[],"explicitlyLoadedBy":[]}},{"id":"tool:bash","type":"tool","name":"bash","label":"bash","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 1"],"summary":{"declaredByCount":1,"origin":"builtin/known"},"detail":{"toolName":"bash","origin":"builtin","declaredByDefinitions":["worker"]}},{"id":"tool:codemode","type":"tool","name":"codemode","label":"codemode","subtitle":"codemode tool","origin":"builtin","filePath":null,"badges":["declared by 3"],"summary":{"declaredByCount":3,"origin":"builtin/known"},"detail":{"toolName":"codemode","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher"]}},{"id":"tool:edit","type":"tool","name":"edit","label":"edit","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 1"],"summary":{"declaredByCount":1,"origin":"builtin/known"},"detail":{"toolName":"edit","origin":"builtin","declaredByDefinitions":["worker"]}},{"id":"tool:find","type":"tool","name":"find","label":"find","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 5"],"summary":{"declaredByCount":5,"origin":"builtin/known"},"detail":{"toolName":"find","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:grep","type":"tool","name":"grep","label":"grep","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 5"],"summary":{"declaredByCount":5,"origin":"builtin/known"},"detail":{"toolName":"grep","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:ls","type":"tool","name":"ls","label":"ls","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 5"],"summary":{"declaredByCount":5,"origin":"builtin/known"},"detail":{"toolName":"ls","origin":"builtin","declaredByDefinitions":["architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:read","type":"tool","name":"read","label":"read","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 6"],"summary":{"declaredByCount":6,"origin":"builtin/known"},"detail":{"toolName":"read","origin":"builtin","declaredByDefinitions":["advisor","architect","comment-sicko","researcher","reviewer","worker"]}},{"id":"tool:record_research","type":"tool","name":"record_research","label":"record_research","subtitle":"private scoped tool (researcher)","origin":"private","filePath":"agents/researcher/tools/record_research.ts","badges":["private tool file (-e)"],"summary":{"declaredByCount":0,"origin":"private scoped"},"detail":{"toolName":"record_research","origin":"private","declaredByDefinitions":[]}},{"id":"tool:write","type":"tool","name":"write","label":"write","subtitle":"tool name in subagent.tools / defaults","origin":"builtin","filePath":null,"badges":["declared by 1"],"summary":{"declaredByCount":1,"origin":"builtin/known"},"detail":{"toolName":"write","origin":"builtin","declaredByDefinitions":["worker"]}},{"id":"mcp:parallel-mcp-custom","type":"mcp","name":"parallel-mcp-custom","label":"parallel-mcp-custom","subtitle":"pi/mcp.json mcpServers entry","origin":"config","filePath":"pi/mcp.json","badges":["declared by 1","--no-mcp for 5"],"summary":{"declaredBy":"researcher","subagentNoMcpCount":5},"detail":{"serverName":"parallel-mcp-custom","declaredByDefinitions":["researcher"],"disabledBySubagentNoMcpDefinitions":["advisor","architect","comment-sicko","reviewer","worker"],"toolPattern":"mcp__parallel_mcp_custom__*"}},{"id":"definition:advisor","type":"definition","name":"advisor","label":"advisor","subtitle":"Independent second opinion on a plan, draft, or question; read-only and cannot run commands, so attach cont...","origin":"workspace","filePath":"agents/advisor/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"medium","subagent.max_turns":"4 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read","compiledTools":"read"},"detail":{"path":"agents/advisor/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/advisor/AGENT.md","description":"Independent second opinion on a plan, draft, or question; read-only and cannot run commands, so attach context files (e.g. a git diff scratch file).","model":"opencode-go/kimi-k3.2-flash","thinking":"medium","maxTurns":"4","maxTurnsNumber":4,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read"],"compiledToolsCsv":"read","compiledToolTokens":["read"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:architect","type":"definition","name":"architect","label":"architect","subtitle":"Direction reviewer that judges plans and changes against the repository's canonical documents.","origin":"workspace","filePath":"agents/architect/AGENT.md","badges":["inherits 7 skills","+ private: refactoring","subagent: --no-mcp"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"high","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, codemode","compiledTools":"read,grep,find,ls,codemode"},"detail":{"path":"agents/architect/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/architect/AGENT.md","description":"Direction reviewer that judges plans and changes against the repository's canonical documents.","model":"opencode-go/kimi-k3.2-flash","thinking":"high","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":["refactoring"],"skillPaths":["agents/architect/skills/refactoring"],"toolsPresent":true,"declaredTools":["read","grep","find","ls","codemode"],"compiledToolsCsv":"read,grep,find,ls,codemode","compiledToolTokens":["read","grep","find","ls","codemode"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:comment-sicko","type":"definition","name":"comment-sicko","label":"comment-sicko","subtitle":"Read-only comment auditor; attach the git diff in a scratch file.","origin":"workspace","filePath":"agents/comment-sicko/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"high","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, codemode","compiledTools":"read,grep,find,ls,codemode"},"detail":{"path":"agents/comment-sicko/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/comment-sicko/AGENT.md","description":"Read-only comment auditor; attach the git diff in a scratch file.","model":"opencode-go/kimi-k3.2-flash","thinking":"high","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls","codemode"],"compiledToolsCsv":"read,grep,find,ls,codemode","compiledToolTokens":["read","grep","find","ls","codemode"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:researcher","type":"definition","name":"researcher","label":"researcher","subtitle":"Long-context research over local files and the web, with cited findings.","origin":"workspace","filePath":"agents/researcher/AGENT.md","badges":["inherits 7 skills","subagent mcp: parallel-mcp-custom"],"summary":{"model":"opencode-go/subq-savant-1.5","thinking":"high","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, codemode","compiledTools":"read,grep,find,ls,codemode,mcp__parallel_mcp_custom__*,record_research"},"detail":{"path":"agents/researcher/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/researcher/AGENT.md","description":"Long-context research over local files and the web, with cited findings.","model":"opencode-go/subq-savant-1.5","thinking":"high","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls","codemode"],"compiledToolsCsv":"read,grep,find,ls,codemode,mcp__parallel_mcp_custom__*,record_research","compiledToolTokens":["read","grep","find","ls","codemode","mcp__parallel_mcp_custom__*","record_research"],"privateTools":["record_research"],"mcpPresent":true,"mcp":["parallel-mcp-custom"],"mcpDisabledInSubagent":false,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:reviewer","type":"definition","name":"reviewer","label":"reviewer","subtitle":"Read-only reviewer for workspace code and documents.","origin":"workspace","filePath":"agents/reviewer/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp","thinking unset"],"summary":{"model":"opencode-go/kimi-k3.2-flash","thinking":"(default)","subagent.max_turns":"40 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls","compiledTools":"read,grep,find,ls"},"detail":{"path":"agents/reviewer/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/reviewer/AGENT.md","description":"Read-only reviewer for workspace code and documents.","model":"opencode-go/kimi-k3.2-flash","thinking":"","maxTurns":"40","maxTurnsNumber":40,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls"],"compiledToolsCsv":"read,grep,find,ls","compiledToolTokens":["read","grep","find","ls"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"definition:worker","type":"definition","name":"worker","label":"worker","subtitle":"General-purpose worker with full coding tools, for bounded tasks the caller can specify and verify.","origin":"workspace","filePath":"agents/worker/AGENT.md","badges":["inherits 7 skills","subagent: --no-mcp"],"summary":{"model":"opencode-go/muse-ember-1.1","thinking":"medium","subagent.max_turns":"25 (subagent only)","skills":"all 7 (discovery)","subagent.tools":"read, grep, find, ls, bash, edit, write","compiledTools":"read,grep,find,ls,bash,edit,write"},"detail":{"path":"agents/worker/AGENT.md","absPath":"/home/chrisjaure/agent-workspace/agents/worker/AGENT.md","description":"General-purpose worker with full coding tools, for bounded tasks the caller can specify and verify.","model":"opencode-go/muse-ember-1.1","thinking":"medium","maxTurns":"25","maxTurnsNumber":25,"skillsPresent":false,"skills":[],"skillDiscovery":"inherited","noSkillsFlag":false,"privateSkills":[],"skillPaths":[],"toolsPresent":true,"declaredTools":["read","grep","find","ls","bash","edit","write"],"compiledToolsCsv":"read,grep,find,ls,bash,edit,write","compiledToolTokens":["read","grep","find","ls","bash","edit","write"],"privateTools":[],"mcpPresent":true,"mcp":[],"mcpDisabledInSubagent":true,"harnessOverride":[],"rootModeIgnored":{"toolsAndMcp":["subagent.tools","subagent.mcp"],"maxTurnsEnforced":false,"privateToolsStillLoadedViaE":true,"rootHasToolsFlag":false,"rootHasNoMcpFlag":false}}},{"id":"tool:mcp__parallel_mcp_custom__web_search","type":"tool","name":"mcp__parallel_mcp_custom__web_search","label":"web_search","subtitle":"via parallel-mcp-custom (MCP)","origin":"mcp","filePath":"pi/mcp.json","badges":["MCP"],"summary":{},"detail":{"mcpServer":"parallel-mcp-custom","piToolName":"mcp__parallel_mcp_custom__web_search","declaredByDefinitions":[]}},{"id":"tool:mcp__parallel_mcp_custom__web_fetch","type":"tool","name":"mcp__parallel_mcp_custom__web_fetch","label":"web_fetch","subtitle":"via parallel-mcp-custom (MCP)","origin":"mcp","filePath":"pi/mcp.json","badges":["MCP"],"summary":{},"detail":{"mcpServer":"parallel-mcp-custom","piToolName":"mcp__parallel_mcp_custom__web_fetch","declaredByDefinitions":[]}},{"id":"tool:mcp__parallel_mcp_custom__web_decisions","type":"tool","name":"mcp__parallel_mcp_custom__web_decisions","label":"web_decisions","subtitle":"via parallel-mcp-custom (MCP)","origin":"mcp","filePath":"pi/mcp.json","badges":["MCP"],"summary":{},"detail":{"mcpServer":"parallel-mcp-custom","piToolName":"mcp__parallel_mcp_custom__web_decisions","declaredByDefinitions":[]}}],"edges":[{"source":"root:collaborator","target":"package:npm:@gotgenes/pi-permission-system@58.1.0","kind":"root-package","explicit":true,"modes":["root"],"label":"package"},{"source":"root:collaborator","target":"package:npm:pi-context-view@0.10.0","kind":"root-package","explicit":true,"modes":["root"],"label":"package"},{"source":"root:collaborator","target":"package:npm:pi-zentui@0.36.0","kind":"root-package","explicit":true,"modes":["root"],"label":"package"},{"source":"root:collaborator","target":"package:npm:pi-blackhole@0.6.0","kind":"root-package","explicit":true,"modes":["root"],"label":"package"},{"source":"root:collaborator","target":"model:opencode-go/muse-ember-1.1","kind":"root-default-model","explicit":true,"modes":["root"],"label":"defaultModel"},{"source":"definition:architect","target":"skill:private:architect/refactoring","kind":"loads-skill-private","explicit":true,"modes":["subagent","root"],"label":"private --skill"},{"source":"definition:advisor","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:advisor","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:advisor","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:architect","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:architect","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:architect","target":"tool:codemode","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:comment-sicko","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:comment-sicko","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:comment-sicko","target":"tool:codemode","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"model:opencode-go/subq-savant-1.5","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:researcher","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:researcher","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:codemode","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:researcher","target":"tool:record_research","kind":"private-tool-file","explicit":true,"modes":["subagent","root"],"label":"private tool (-e)"},{"source":"definition:researcher","target":"mcp:parallel-mcp-custom","kind":"declares-mcp","explicit":true,"modes":["subagent"],"label":"subagent.mcp"},{"source":"definition:reviewer","target":"model:opencode-go/kimi-k3.2-flash","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:reviewer","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:reviewer","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:reviewer","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:reviewer","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:reviewer","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"model:opencode-go/muse-ember-1.1","kind":"uses-model","explicit":true,"modes":["subagent","root"],"label":"model"},{"source":"definition:worker","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["subagent","root"],"label":"workspace discovery (not a --skill flag)"},{"source":"definition:worker","target":"tool:read","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:grep","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:find","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:ls","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:bash","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:edit","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"definition:worker","target":"tool:write","kind":"declares-tool","explicit":true,"modes":["subagent"],"label":"subagent.tools"},{"source":"root:collaborator","target":"skill:context-audit","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:collaborator","target":"skill:decompose-problem","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:collaborator","target":"skill:documentation","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:collaborator","target":"skill:mode-challenge","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:collaborator","target":"skill:mode-clarify","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:collaborator","target":"skill:mode-trace","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:collaborator","target":"skill:skill-writing","kind":"inherits-skill-discovery","explicit":false,"modes":["root"],"label":"workspace discovery"},{"source":"root:collaborator","target":"tool:codemode","kind":"root-default-tool","explicit":true,"modes":["root"],"label":"defaultTools"},{"source":"mcp:parallel-mcp-custom","target":"tool:mcp__parallel_mcp_custom__web_search","kind":"mcp-exposes-tool","explicit":true,"modes":["subagent","root"],"label":"exposes"},{"source":"mcp:parallel-mcp-custom","target":"tool:mcp__parallel_mcp_custom__web_fetch","kind":"mcp-exposes-tool","explicit":true,"modes":["subagent","root"],"label":"exposes"},{"source":"mcp:parallel-mcp-custom","target":"tool:mcp__parallel_mcp_custom__web_decisions","kind":"mcp-exposes-tool","explicit":true,"modes":["subagent","root"],"label":"exposes"}]}</script>
+<script type="application/json" id="concept-data">{"concepts":[{"id":"agent-definition","cat":"structural","title":"Agent definition","gloss":"Portable blueprint / bundle","inst":"agents/\u003cname>/","desc":"Specializes the harness for one job by bundling model, instructions, skills, tools, and tool bounds. Launches into live agent instances.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 6 AGENT.md + 1 collab agent"},{"id":"skill","cat":"structural","title":"Skill","gloss":"Knowledge & procedure","inst":"SKILL.md files","desc":"Reusable knowledge or procedure loaded into context on demand. Extends what an agent knows and how it approaches work, rather than adding a callable function.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 7 workspace + 1 private"},{"id":"model","cat":"structural","title":"Model","gloss":"Inference engine","inst":"OpenCode Go","desc":"The inference model providing intelligence, distinct from the harness driving its loop. Can be chosen or swapped per blueprint and role.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 12 enabled · 3 in use"},{"id":"tool","cat":"structural","title":"Tool / primitive","gloss":"Executable capability","inst":"Pi tools · bench CLI","desc":"Deterministic capabilities that produce effects or fetch data. Model-facing tools run inside the agent loop; CLI primitives work for human, shell, or agent alike.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: 12 tools (3 via MCP) + 1 MCP server"},{"id":"harness","cat":"structural","title":"Harness","gloss":"Agent loop & environment","inst":"Pi + pi/ config","desc":"The agent loop and execution environment that turn a model plus context into an acting agent. Its settings, permissions, and extensions are part of its configuration.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: Pi · 4 packages"},{"id":"surface","cat":"structural","title":"Surface","gloss":"Medium for human ↔ work","inst":"Zellij (TUI)","desc":"Where the human perceives state and steers work. Zellij is today’s surface; GUI or knowledge surfaces are candidate complements, not replacements in principle.","box":{"x":0,"y":0,"w":336,"h":86},"today":"Today: Zellij (TUI)"}],"links":[["model","agent-definition","chosen in"],["model","harness","driven by"],["skill","agent-definition","bundled in"],["tool","agent-definition","allowlisted in"]],"staticSpecs":[{"from":"agent-definition","to":"skill","label":"bundles"},{"from":"agent-definition","to":"model","label":"runs on"},{"from":"skill","to":"harness","label":"loads into context"},{"from":"harness","to":"model","label":"calls"},{"from":"harness","to":"tool","label":"invokes","both":true},{"from":"harness","to":"agent-definition","label":"drives loop"},{"from":"surface","to":"harness","label":"steers & inspects","both":true}],"ownerConcept":{"definition":"agent-definition","skill":"skill","model":"model","tool":"tool","root":"agent-definition","package":"harness","mcp":"tool"}}</script>
+<script type="application/json" id="instance-data">{"samplePrompts":{"definition:advisor":"I'd like to narrow down which workspace skills advisor loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/advisor/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is `medium`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave advisor loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent advisor` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (`medium`), subagent.max_turns: 4, subagent.tools (read), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/advisor/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:architect":"I'd like to narrow down which workspace skills architect loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/architect/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is `high`; Private skills for this definition (`refactoring`) are passed via --skill and always load regardless of the skills: setting; they are not part of the workspace skills list you write.\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so `refactoring` will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave architect loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent architect` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (`high`), subagent.max_turns: 40, subagent.tools (read, grep, find, ls, codemode), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/architect/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:comment-sicko":"I'd like to narrow down which workspace skills comment-sicko loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/comment-sicko/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is `high`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave comment-sicko loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent comment-sicko` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (`high`), subagent.max_turns: 40, subagent.tools (read, grep, find, ls, codemode), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/comment-sicko/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:researcher":"I'd like to narrow down which workspace skills researcher loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/researcher/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/subq-savant-1.5` and thinking is `high`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave researcher loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent researcher` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/subq-savant-1.5`), thinking (`high`), subagent.max_turns: 40, subagent.tools (read, grep, find, ls, codemode), and subagent.mcp (parallel-mcp-custom). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/researcher/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:reviewer":"I'd like to narrow down which workspace skills reviewer loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/reviewer/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/kimi-k3.2-flash` and thinking is unset (no thinking: line; do not add one)\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave reviewer loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent reviewer` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/kimi-k3.2-flash`), thinking (unset (no thinking: line; do not add one)), subagent.max_turns: 40, subagent.tools (read, grep, find, ls), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/reviewer/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.","definition:worker":"I'd like to narrow down which workspace skills worker loads. Please edit the frontmatter of /home/chrisjaure/agent-workspace/agents/worker/AGENT.md for me.\n\nRight now skills is currently omitted, so this definition inherits workspace skill discovery (all 7 workspace skills in pi/skills/). Its current model is `opencode-go/muse-ember-1.1` and thinking is `medium`\n\nHere is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so any private skills will still load.\n\nPlease write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\nskills:\n  - mode-clarify\n  - skill-writing\n\nThat should leave worker loading only `mode-clarify`, `skill-writing` from workspace skills, plus its private skills.\n\nScope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent worker` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.\n\nPlease preserve everything else exactly as it is: model (`opencode-go/muse-ember-1.1`), thinking (`medium`), subagent.max_turns: 25, subagent.tools (read, grep, find, ls, bash, edit, write), and subagent.mcp ([]). Edit ONLY the frontmatter in that one file (/home/chrisjaure/agent-workspace/agents/worker/AGENT.md): do not touch the body below the closing ---, and do not touch any other file.\n\nWhen you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged."},"cardDim":{"definition":{"w":336,"h":86},"model":{"w":163,"h":40},"skill":{"w":336,"h":32},"root":{"w":336,"h":86},"tool":{"w":163,"h":34},"package":{"w":336,"h":32},"mcp":{"w":336,"h":32}},"mcpExposed":[{"name":"web_search","piTool":"mcp__parallel_mcp_custom__web_search","id":"__mcptool:web_search"},{"name":"web_fetch","piTool":"mcp__parallel_mcp_custom__web_fetch","id":"__mcptool:web_fetch"},{"name":"web_decisions","piTool":"mcp__parallel_mcp_custom__web_decisions","id":"__mcptool:web_decisions"}]}</script>
+
 <script>
-const CATEGORIES = {
-  principles: { label: "Guiding principle" },
-  structural: { label: "Structural component" },
-  cross: { label: "Cross-cutting concern" }
-};
+(function () {
+  "use strict";
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var graph = JSON.parse(document.getElementById("graph-data").textContent);
+  var conceptData = JSON.parse(document.getElementById("concept-data").textContent);
+  var instanceData = JSON.parse(document.getElementById("instance-data").textContent);
+  var concepts = conceptData.concepts, LINKS = conceptData.links, STATIC_SPECS = conceptData.staticSpecs;
+  var OWNER_CONCEPT = conceptData.ownerConcept, PROMPTS = instanceData.samplePrompts, CARD_DIM = instanceData.cardDim;
+  var MCP_EXPOSED = instanceData.mcpExposed || [];
+  var MCP_TOOL_IDS = MCP_EXPOSED.map(function (t) { return "tool:" + t.piTool; });
+  var nodeById = {}, conceptById = {}, ownerConceptOf = {};
+  graph.nodes.forEach(function (n) { nodeById[n.id] = n; ownerConceptOf[n.id] = OWNER_CONCEPT[n.type]; });
+  concepts.forEach(function (c) { conceptById[c.id] = c; });
 
-const CONCEPTS = [
-  // Principles (top band)
-  { id: "malleability", cat: "principles", title: ["Malleability"], gloss: "Reshape in use",
-    inst: "Pi extensions, Zellij config, skills", "no-pill-inst": true,
-    desc: "The workspace can be reshaped in the context of use, by either the human or the collaborator agent.",
-    box: { x: 24, y: 34, w: 160, h: 76 }, small: true },
+  var COL_X = { 1: 24, 2: 392, 3: 760, 4: 1128 };
+  var COL_ORDER = {
+    1: ["agent-definition"],
+    2: ["skill", "model"],
+    3: ["tool", "harness"],
+    4: ["surface"]
+  };
+  var CHILDREN_OF = {
+    "agent-definition": ["root:collaborator"].concat(graph.nodes.filter(function (n) { return n.type === "definition"; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (n) { return n.id; })),
+    "skill": graph.nodes.filter(function (n) { return n.type === "skill" && n.detail.origin === "workspace"; }).sort(function (a, b) { return a.label.localeCompare(b.label); }).map(function (n) { return n.id; })
+      .concat(graph.nodes.filter(function (n) { return n.type === "skill" && n.detail.origin !== "workspace"; }).map(function (n) { return n.id; })),
+    "model": graph.nodes.filter(function (n) { return n.type === "model"; }).sort(function (a, b) {
+      return ((b.detail.referencedCount || 0) - (a.detail.referencedCount || 0)) || a.label.localeCompare(b.label);
+    }).map(function (n) { return n.id; }),
+    "tool": graph.nodes.filter(function (n) { return n.type === "tool" && MCP_TOOL_IDS.indexOf(n.id) < 0; }).sort(function (a, b) {
+      return ((b.summary.declaredByCount || 0) - (a.summary.declaredByCount || 0)) || a.name.localeCompare(b.name);
+    }).map(function (n) { return n.id; }).concat(["mcp:parallel-mcp-custom"]).concat(MCP_TOOL_IDS),
+    "harness": graph.nodes.filter(function (n) { return n.type === "package"; }).map(function (n) { return n.id; })
+  };
+  var BAR_LABELS = {
+    "agent-definition": ["6 definitions + collab agent", "6 definitions + collab agent"],
+    "skill": ["7 workspace + 1 private skills", "8 skill cards"],
+    "model": ["12 models (3 in use)", "12 model cards"],
+    "tool": ["12 tools (3 via MCP) + 1 MCP server", "12 tools (3 via MCP) + 1 MCP server"],
+    "harness": ["4 packages", "4 package cards"]
+  };
 
-  { id: "amplification", cat: "principles", title: ["Amplification", "& bounds"], gloss: "Multiplies intent",
-    inst: "Agent loop + guardrails", "no-pill-inst": true,
-    desc: "AI amplifies human action like a 3D animation rig: move a hand and the skeleton moves with it, bounded by constraints baked into the rig.",
-    box: { x: 196, y: 34, w: 176, h: 76 }, small: true },
+  var ARCH = "definition:architect";
+  var SIM_TARGETS = ["skill:mode-clarify", "skill:skill-writing"];
+  var WS_SKILL_IDS = CHILDREN_OF.skill.filter(function (id) { return nodeById[id].detail.origin === "workspace"; });
 
-  { id: "legible-feedback", cat: "principles", title: ["Legible", "feedback"], gloss: "Spot anomalies",
-    inst: "Overviews linked to raw artifacts", "no-pill-inst": true,
-    desc: "Amplification only pays off if a human can perceive results quickly without reading every line, then drill down to where judgment matters.",
-    box: { x: 384, y: 34, w: 166, h: 76 }, small: true },
+  // Default: only the Agent definition stack is open (collab agent + 6 definitions); no focus, no arrows.
+  var state = {
+    selType: null, selId: null, mode: "all",
+    expandedConcepts: { "agent-definition": true },
+    simulate: false,
+    tx: 0, ty: 0, k: 1
+  };
 
-  { id: "intellectual-control", cat: "principles", title: ["Intellectual", "control"], gloss: "Human keeps agency",
-    inst: "Layers of inspection", "no-pill-inst": true,
-    desc: "The human stays an actor in the system rather than a passive monitor. Teaching and inspecting happen in layers.",
-    box: { x: 562, y: 34, w: 174, h: 76 }, small: true },
+  var POS = {}, CONCEPT_POS = {}, BAR_POS = {};
+  var svg = document.getElementById("concept-svg");
+  var viewport = document.getElementById("viewport");
+  var staticG = document.getElementById("edges-static");
+  var staticLabelsG = document.getElementById("edges-static-labels");
+  var edgesDynamic = document.getElementById("edges-dynamic");
+  var instEdges = document.getElementById("instance-edges");
+  var inspector = document.getElementById("inspector");
 
-  { id: "workarounds", cat: "principles", title: ["Workarounds,", "not perfection"], gloss: "Friction needs a lever",
-    inst: "Knobs, flags, keybindings", "no-pill-inst": true,
-    desc: "Friction is acceptable when a knob or workaround exists. Remove blockers rather than polishing everything to perfection.",
-    box: { x: 748, y: 34, w: 172, h: 76 }, small: true },
-
-  { id: "self-contained", cat: "principles", title: ["Self-contained", "& disposable"], gloss: "Local, easy to copy",
-    inst: "Repo-local config & tools", "no-pill-inst": true,
-    desc: "The workspace is local and self-contained so it can be copied as a template, moved, or thrown away without global entanglement.",
-    box: { x: 932, y: 34, w: 174, h: 76 }, small: true },
-
-  // Structural components (center stage)
-  { id: "agent-definition", cat: "structural", title: ["Agent definition"], gloss: "Portable blueprint / bundle",
-    inst: "agents/<name>/",
-    desc: "Specializes the harness for one job by bundling model, instructions, skills, tools, and tool bounds. Launches into live agent instances.",
-    box: { x: 24, y: 155, w: 196, h: 106 } },
-
-  { id: "skill", cat: "structural", title: ["Skill"], gloss: "Knowledge & procedure",
-    inst: "SKILL.md files",
-    desc: "Reusable knowledge or procedure loaded into context on demand. Extends what an agent knows and how it approaches work, rather than adding a callable function.",
-    box: { x: 330, y: 152, w: 200, h: 92 } },
-
-  { id: "surface", cat: "structural", title: ["Surface"], gloss: "Medium for human ↔ work",
-    inst: "Zellij (TUI)",
-    desc: "Where the human perceives state and steers work. Zellij is today’s surface; GUI or knowledge surfaces are candidate complements, not replacements in principle.",
-    box: { x: 24, y: 355, w: 196, h: 112 } },
-
-  { id: "agent-instance", cat: "structural", title: ["Agent instance"], gloss: "Live loop + context window",
-    inst: "Root · subagent",
-    desc: "A running agent with its own accumulating context window. Collaborator, task agent, subagent, and peer are roles or positions of instances, not different blueprint types.",
-    box: { x: 330, y: 300, w: 200, h: 124 } },
-
-  { id: "tool", cat: "structural", title: ["Tool / primitive"], gloss: "Executable capability",
-    inst: "Pi tools · bench CLI",
-    desc: "Deterministic capabilities that produce effects or fetch data. Model-facing tools run inside the agent loop; CLI primitives work for human, shell, or agent alike.",
-    box: { x: 625, y: 305, w: 210, h: 110 } },
-
-  { id: "harness", cat: "structural", title: ["Harness"], gloss: "Agent loop & environment",
-    inst: "Pi + pi/ config",
-    desc: "The agent loop and execution environment that turn a model plus context into an acting agent. Its settings, permissions, and extensions are part of its configuration.",
-    box: { x: 330, y: 482, w: 200, h: 94 } },
-
-  { id: "model", cat: "structural", title: ["Model"], gloss: "Inference engine",
-    inst: "OpenCode Go",
-    desc: "The inference model providing intelligence, distinct from the harness driving its loop. Can be chosen or swapped per blueprint and role.",
-    box: { x: 330, y: 628, w: 200, h: 80 } },
-
-  { id: "workflow", cat: "structural", title: ["Workflow"], gloss: "Process over time",
-    inst: "PR review flows",
-    desc: "Coordinates steps, actors, and checks over time toward an outcome. A coordinator is one instantiation: an agent instance carrying out the workflow’s control flow.",
-    box: { x: 625, y: 518, w: 210, h: 120 } },
-
-  // Cross-cutting concerns (right column)
-  { id: "context", cat: "cross", title: ["Context"], gloss: "What the model sees now",
-    inst: "Skills & history",
-    desc: "The working context window. Skills load into it, definitions pre-specify parts of it, and running instances accumulate it over a session.",
-    box: { x: 880, y: 148, w: 226, h: 108 } },
-
-  { id: "guardrails", cat: "cross", title: ["Guardrails / bounds"], gloss: "Constraints on the rig",
-    inst: "Tests, permissions, CI",
-    desc: "The rig’s bounds made concrete. Live partly in the harness (permissions, tool allowlists) and partly in workflows (CI gates, review loops), but form one conceptual family.",
-    box: { x: 880, y: 280, w: 226, h: 112 } },
-
-  { id: "def-vs-inst", cat: "cross", title: ["Definition vs", "instance"], gloss: "Blueprint vs live run",
-    inst: "Definitions ↔ sessions",
-    desc: "A recurring distinction across the model: a reusable specification versus one live execution of it. Applies to agents (definition vs instance) and workflows (process vs run).",
-    box: { x: 880, y: 416, w: 226, h: 112 } },
-
-  { id: "steering-perception", cat: "cross", title: ["Steering vs", "perception"], gloss: "Two halves of the loop",
-    inst: "Controls ↔ overview",
-    desc: "Steering amplifies intent through higher-level controls; perception exposes shape and anomalies at a glance while keeping underlying artifacts inspectable in layers.",
-    box: { x: 880, y: 552, w: 226, h: 112 } }
-];
-
-// Curated static edges with hand-placed paths and labels (no spaghetti in default view)
-const STATIC_EDGES = [
-  { from: "agent-definition", to: "skill", d: "M 220 180 L 330 180", label: "bundles", lx: 275, ly: 171, anchor: "middle" },
-  { from: "agent-definition", to: "agent-instance", d: "M 220 212 L 330 332", label: "instantiates", lx: 275, ly: 264, anchor: "middle" },
-  { from: "skill", to: "agent-instance", d: "M 430 244 L 430 300", label: "loads into context", lx: 440, ly: 276, anchor: "start" },
-  { from: "surface", to: "agent-instance", d: "M 220 405 L 330 394", both: true, label: "steers & inspects", lx: 275, ly: 386, anchor: "middle" },
-  { from: "harness", to: "agent-instance", d: "M 430 482 L 430 424", label: "drives loop", lx: 440, ly: 458, anchor: "start" },
-  { from: "harness", to: "model", d: "M 430 576 L 430 628", label: "calls", lx: 440, ly: 606, anchor: "start" },
-  { from: "agent-instance", to: "tool", d: "M 530 350 L 625 350", both: true, label: "invokes", lx: 577, ly: 374, anchor: "middle" },
-  { from: "workflow", to: "tool", d: "M 700 518 L 700 415", label: "sequences steps", lx: 710, ly: 470, anchor: "start" },
-  { from: "workflow", to: "agent-instance", d: "M 625 548 L 530 408", label: "coordinates", lx: 570, ly: 439, anchor: "start" },
-  { from: "context", to: "agent-instance", cross: true, d: "M 880 200 L 576 200 L 576 312 L 530 312", label: "context window", lx: 725, ly: 190, anchor: "middle" },
-  { from: "guardrails", to: "tool", cross: true, d: "M 880 320 L 835 336" },
-  { from: "guardrails", to: "workflow", cross: true, d: "M 880 366 L 835 548" }
-];
-
-// Full semantic relationship graph (drives detail panel and selection highlighting)
-const LINKS = [
-  ["malleability", "harness", "reshapes"], ["malleability", "skill", "authors"],
-  ["malleability", "tool", "adds / edits"], ["malleability", "agent-definition", "customizes"],
-  ["malleability", "surface", "tailors"],
-
-  ["amplification", "harness", "drives loop of"], ["amplification", "model", "scales inference"],
-  ["amplification", "tool", "amplifies action via"], ["amplification", "agent-definition", "specializes"],
-  ["amplification", "workflow", "multiplies throughput"],
-
-  ["legible-feedback", "surface", "rendered on"], ["legible-feedback", "steering-perception", "perception half of"],
-  ["legible-feedback", "workflow", "summarizes runs of"], ["legible-feedback", "tool", "needs inspectable diffs from"],
-
-  ["intellectual-control", "steering-perception", "protects agency via"],
-  ["intellectual-control", "def-vs-inst", "keeps layers inspectable across"],
-  ["intellectual-control", "harness", "stays in command of"], ["intellectual-control", "surface", "inspects through"],
-
-  ["workarounds", "harness", "tunes via knobs"], ["workarounds", "surface", "adjusts bindings in"],
-  ["workarounds", "tool", "provides fallback scripts for"],
-
-  ["self-contained", "harness", "scopes config locally in"], ["self-contained", "agent-definition", "bundles portability of"],
-  ["self-contained", "workflow", "keeps reproducible"],
-
-  ["context", "skill", "receives skills into"], ["context", "agent-definition", "pre-populated by"],
-  ["context", "agent-instance", "accumulates in"],
-
-  ["guardrails", "harness", "bounded by permissions in"], ["guardrails", "tool", "restricts effects of"],
-  ["guardrails", "workflow", "enforced as gates in"], ["guardrails", "agent-definition", "declared as tool bounds in"],
-
-  ["def-vs-inst", "agent-definition", "blueprint side:"], ["def-vs-inst", "agent-instance", "instance side:"],
-  ["def-vs-inst", "workflow", "process vs workflow run"],
-
-  ["steering-perception", "legible-feedback", "perception serves"],
-  ["steering-perception", "surface", "loop happens on"], ["steering-perception", "agent-instance", "steered & reported by"],
-
-  ["model", "agent-definition", "chosen in"], ["model", "harness", "driven by"],
-  ["skill", "agent-definition", "bundled in"], ["skill", "context", "loads into"],
-  ["tool", "agent-definition", "allowlisted in"], ["tool", "context", "returns results into"]
-];
-
-const byId = new Map(CONCEPTS.map(c => [c.id, c]));
-const adj = new Map(CONCEPTS.map(c => [c.id, new Map()]));
-function addAdj(a, b, label) {
-  if (!adj.get(a).has(b)) adj.get(a).set(b, label);
-  if (!adj.get(b).has(a)) adj.get(b).set(a, label);
-}
-// Curated edges provide baseline adjacency; LINKS fill in explicit relationship verbs
-STATIC_EDGES.forEach(e => addAdj(e.from, e.to, e.cross ? "shapes / constrains" : (e.label || "relates to")));
-LINKS.forEach(([a, b, label]) => {
-  adj.get(a).set(b, label);
-  if (!adj.get(b).has(a)) adj.get(b).set(a, label);
-});
-
-const svgNS = "http://www.w3.org/2000/svg";
-const edgesStatic = document.getElementById("edges-static");
-const edgesDynamic = document.getElementById("edges-dynamic");
-const nodesLayer = document.getElementById("nodes-layer");
-const detailPanel = document.getElementById("detail-panel");
-const edgeElements = [];
-const nodeElements = new Map();
-
-function svgEl(tag, attrs = {}, text) {
-  const el = document.createElementNS(svgNS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
-// Build static edges
-STATIC_EDGES.forEach(e => {
-  const p = svgEl("path", {
-    d: e.d,
-    class: "edge" + (e.cross ? " cross" : ""),
-    "marker-end": e.cross ? "url(#arrow-cross)" : "url(#arrow)",
-    ...(e.both ? { "marker-start": e.cross ? "url(#arrow-cross)" : "url(#arrow)" } : {})
-  });
-  edgesStatic.appendChild(p);
-  let labelEl = null;
-  if (e.label) {
-    labelEl = svgEl("text", { x: e.lx, y: e.ly, "text-anchor": e.anchor || "middle", class: "edge-label" }, e.label);
-    edgesStatic.appendChild(labelEl);
+  var esc = function (s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); };
+  var el = function (tag, attrs, text) {
+    var e = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  function placeGroup(id, x, y, visible) {
+    var g = document.querySelector('#instance-nodes .inst-node[data-id="' + id + '"]');
+    if (!g) return;
+    g.setAttribute("transform", "translate(" + x + "," + y + ")");
+    g.style.display = visible ? "" : "none";
   }
-  edgeElements.push({ ...e, el: p, labelEl });
-});
 
-// Build nodes
-CONCEPTS.forEach(c => {
-  const { x, y, w, h } = c.box;
-  const g = svgEl("g", { class: `node ${c.cat[0]}`, tabindex: "0", role: "button", "data-id": c.id, "aria-label": c.title.join(" ") });
-  g.appendChild(svgEl("rect", { class: "box", x, y, width: w, height: h, rx: 12, "stroke-width": 1.5 }));
-  g.appendChild(svgEl("rect", { class: "accent-bar", x: x + 10, y: y + 12, width: 3.5, height: h - 24, rx: 1.75, opacity: 0.85 }));
+  function modePass(e) {
+    if (state.mode === "all") return true;
+    return (e.modes || []).indexOf(state.mode) >= 0;
+  }
+  function incidentEdges(id) {
+    return graph.edges.filter(function (e) { return e.source === id || e.target === id; });
+  }
+  function shortPkg(id) { var s = id.replace(/^package:/, "").replace(/^npm:/, ""); var vat = s.lastIndexOf("@"); if (vat > 0) s = s.slice(0, vat); if (s.charAt(0) === "@" && s.indexOf("/") >= 0) s = s.slice(s.indexOf("/") + 1); return s || id; }
 
-  const titleLines = c.title;
-  const tx = x + 22;
-  let ty;
-  if (titleLines.length === 2) {
-    ty = y + (c.small ? 23 : 26);
-    titleLines.forEach((line, i) => {
-      g.appendChild(svgEl("text", { x: tx, y: ty + i * (c.small ? 19 : 20), class: "title", "font-size": 16 }, line));
+
+  function computeLayout() {
+    Object.keys(POS).forEach(function (k) { delete POS[k]; });
+    Object.keys(BAR_POS).forEach(function (k) { delete BAR_POS[k]; });
+    graph.nodes.forEach(function (n) { placeGroup(n.id, 0, 0, false); });
+
+    var maxBottom = 800;
+    for (var col = 1; col <= 4; col++) {
+      var cursor = 80;
+      COL_ORDER[col].forEach(function (cid) {
+        var box = { x: COL_X[col], y: cursor, w: 336, h: 86 };
+        CONCEPT_POS[cid] = box;
+        conceptById[cid].box = box;
+        var cg = document.querySelector('#concept-nodes .concept-box[data-id="' + cid + '"]');
+        if (cg) cg.setAttribute("transform", "translate(" + box.x + "," + box.y + ")");
+        cursor += 86;
+
+        if (CHILDREN_OF[cid]) {
+          var open = !!state.expandedConcepts[cid];
+          var barRect = { x: box.x, y: cursor + 5, w: 336, h: 28 };
+          BAR_POS[cid] = barRect;
+          var bg = document.querySelector('.stack-bar[data-concept-bar="' + cid + '"]');
+          bg.setAttribute("transform", "translate(" + barRect.x + "," + barRect.y + ")");
+          bg.setAttribute("data-open", open ? "true" : "false");
+          bg.style.display = "";
+          var lbl = bg.querySelector(".bar-label");
+          if (cid === "tool" && state.mode === "root") {
+            lbl.textContent = (open ? "▾ " : "▸ ") + "12 subagent tools + MCP (ignored in peer root)";
+          } else if (open) {
+            lbl.textContent = "▾ " + BAR_LABELS[cid][0];
+          } else {
+            lbl.textContent = "▸ Show " + BAR_LABELS[cid][0];
+          }
+          cursor = barRect.y + 28;
+
+          if (open) {
+            cursor += 10;
+            var startY = cursor;
+            if (cid === "model" || cid === "tool") {
+              var dimW = 163, strideX = 173;
+              var h = cid === "model" ? 40 : 34, strideY = cid === "model" ? 46 : 40;
+              if (cid === "model") {
+                var gridIds = CHILDREN_OF[cid].filter(function (nid) { return nodeById[nid].type !== "mcp"; });
+                var mcpIds = CHILDREN_OF[cid].filter(function (nid) { return nodeById[nid].type === "mcp"; });
+                gridIds.forEach(function (nid, i) {
+                  var colIdx = i % 2, rowIdx = Math.floor(i / 2);
+                  var px = box.x + colIdx * strideX, py = startY + rowIdx * strideY;
+                  POS[nid] = { x: px, y: py, w: dimW, h: h };
+                  placeGroup(nid, px, py, true);
+                });
+                var rows = Math.ceil(gridIds.length / 2);
+                cursor = gridIds.length ? startY + (rows - 1) * strideY + h : startY;
+                mcpIds.forEach(function (nid) {
+                  var nn2 = nodeById[nid], md = CARD_DIM[nn2.type];
+                  cursor += 9;
+                  POS[nid] = { x: box.x, y: cursor, w: md.w, h: md.h };
+                  placeGroup(nid, box.x, cursor, true);
+                  cursor += md.h;
+                });
+              } else {
+                // Tool: pack consecutive non-mcp runs in the 2-col grid; each mcp node closes the run, sits full-width, and starts a fresh run.
+                var runStart = startY, runIdx = 0, curY = startY, bottomY = startY;
+                CHILDREN_OF[cid].forEach(function (nid) {
+                  var nn3 = nodeById[nid];
+                  if (nn3.type === "mcp") {
+                    if (runIdx > 0) curY = runStart + (Math.ceil(runIdx / 2) - 1) * strideY + h + 9;
+                    var md3 = CARD_DIM[nn3.type];
+                    POS[nid] = { x: box.x, y: curY, w: md3.w, h: md3.h };
+                    placeGroup(nid, box.x, curY, true);
+                    bottomY = curY + md3.h;
+                    curY = bottomY + 9;
+                    runStart = curY; runIdx = 0;
+                  } else {
+                    var tpx = box.x + (runIdx % 2) * strideX, tpy = runStart + Math.floor(runIdx / 2) * strideY;
+                    POS[nid] = { x: tpx, y: tpy, w: dimW, h: h };
+                    placeGroup(nid, tpx, tpy, true);
+                    bottomY = tpy + h;
+                    runIdx++;
+                  }
+                });
+                cursor = bottomY;
+              }
+            } else {
+              CHILDREN_OF[cid].forEach(function (nid, i) {
+                var nn = nodeById[nid], d = CARD_DIM[nn.type];
+                var py = cursor;
+                POS[nid] = { x: box.x, y: py, w: d.w, h: d.h };
+                placeGroup(nid, box.x, py, true);
+                cursor = py + d.h + 9;
+              });
+              cursor -= 9;
+            }
+            maxBottom = Math.max(maxBottom, cursor);
+          }
+          maxBottom = Math.max(maxBottom, BAR_POS[cid].y + 28);
+          cursor += 26;
+        } else {
+          cursor += 22;
+        }
+        maxBottom = Math.max(maxBottom, box.y + box.h);
+      });
+    }
+
+    // Legend card sits directly below the surface concept box in col 4.
+    var legY = CONCEPT_POS.surface.y + 112;
+    document.getElementById("legend-card").setAttribute("transform", "translate(0," + (legY - 192) + ")");
+    maxBottom = Math.max(maxBottom, legY + 268);
+
+    var totalH = Math.max(860, Math.ceil((maxBottom + 24) / 20) * 20);
+    svg.setAttribute("viewBox", "0 0 1488 " + totalH);
+  }
+
+
+  function rectOf(id) {
+    if (POS[id]) return POS[id];
+    if (CONCEPT_POS[id]) return CONCEPT_POS[id];
+    return null;
+  }
+  function endpointRect(id) {
+    if (POS[id]) return POS[id];
+    var oc = ownerConceptOf[id];
+    if (oc && BAR_POS[oc]) return BAR_POS[oc];
+    if (oc && CONCEPT_POS[oc]) return CONCEPT_POS[oc];
+    return null;
+  }
+  function ports(a, b) {
+    var acx = a.x + a.w / 2, acy = a.y + a.h / 2, bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+    if (a.x + a.w <= b.x + 4) return { x1: a.x + a.w, y1: acy, x2: b.x, y2: bcy, horiz: true };
+    if (b.x + b.w <= a.x + 4) return { x1: a.x, y1: acy, x2: b.x + b.w, y2: bcy, horiz: true };
+    if (bcy >= acy) return { x1: acx, y1: a.y + a.h, x2: bcx, y2: b.y, horiz: false };
+    return { x1: acx, y1: a.y, x2: bcx, y2: b.y + b.h, horiz: false };
+  }
+  function curveD(p) {
+    var dist = Math.hypot(p.x2 - p.x1, p.y2 - p.y1);
+    var off = Math.max(30, Math.min(120, dist * 0.35));
+    if (p.horiz) return "M" + p.x1 + " " + p.y1 + " C " + (p.x1 + (p.x2 >= p.x1 ? off : -off)) + " " + p.y1 + ", " + (p.x2 + (p.x2 >= p.x1 ? -off : off)) + " " + p.y2 + ", " + p.x2 + " " + p.y2;
+    return "M" + p.x1 + " " + p.y1 + " C " + p.x1 + " " + (p.y1 + (p.y2 >= p.y1 ? off : -off)) + ", " + p.x2 + " " + (p.y2 + (p.y2 >= p.y1 ? -off : off)) + ", " + p.x2 + " " + p.y2;
+  }
+  function bezierAt(p, c1, c2, t) {
+    var u = 1 - t;
+    return { x: u*u*u*p.x1 + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*p.x2, y: u*u*u*p.y1 + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*p.y2 };
+  }
+  function pathPoints(p) {
+    var dist = Math.hypot(p.x2 - p.x1, p.y2 - p.y1);
+    var off = Math.max(30, Math.min(120, dist * 0.35));
+    var c1 = p.horiz ? { x: p.x1 + (p.x2 >= p.x1 ? off : -off), y: p.y1 } : { x: p.x1, y: p.y1 + (p.y2 >= p.y1 ? off : -off) };
+    var c2 = p.horiz ? { x: p.x2 + (p.x2 >= p.x1 ? -off : off), y: p.y2 } : { x: p.x2, y: p.y2 + (p.y2 >= p.y1 ? -off : off) };
+    return { c1: c1, c2: c2 };
+  }
+  function drawEdge(parent, aRect, bRect, opts) {
+    var d = curveD(ports(aRect, bRect));
+    var attrs = { d: d, "class": opts.cls, "data-kind": opts.kind || "", "marker-end": "url(#" + (opts.marker || "arr") + ")" };
+    if (opts.source) attrs["data-source"] = opts.source;
+    if (opts.target) attrs["data-target"] = opts.target;
+    if (opts.sim) attrs["data-sim"] = "true";
+    var path = el("path", attrs);
+    parent.appendChild(path);
+    if (opts.label) path.appendChild(el("title", {}, opts.label));
+    return path;
+  }
+
+  var PLACED_LABELS = [];
+  function labelBoxHits(x, y, label) {
+    var w = label.length * 6.4 + 10, h = 16;
+    var lr = { x: x - w / 2, y: y - 12, w: w, h: h };
+    var hit = function (r) { return lr.x < r.x + r.w + 4 && lr.x + lr.w > r.x - 4 && lr.y < r.y + r.h + 3 && lr.y + lr.h > r.y - 3; };
+    for (var p = 0; p < PLACED_LABELS.length; p++) if (hit(PLACED_LABELS[p])) return true;
+    for (var k in CONCEPT_POS) if (hit(CONCEPT_POS[k])) return true;
+    for (var j in POS) if (hit(POS[j])) return true;
+    for (var b in BAR_POS) if (hit(BAR_POS[b])) return true;
+    var legY = CONCEPT_POS.surface.y + 112;
+    if (hit({ x: 1128, y: legY, w: 336, h: 268 })) return true;
+    return false;
+  }
+  function bestLabelSpot(candidates, label) {
+    for (var i = 0; i < candidates.length; i++) {
+      if (!labelBoxHits(candidates[i].x, candidates[i].y, label)) return candidates[i];
+    }
+    return candidates[0];
+  }
+
+  function renderStaticEdges() {
+    while (staticG.firstChild) staticG.removeChild(staticG.firstChild);
+    while (staticLabelsG.firstChild) staticLabelsG.removeChild(staticLabelsG.firstChild);
+    PLACED_LABELS = [];
+    if (state.selType !== "concept" || !state.selId) return;
+    STATIC_SPECS.filter(function (spec) { return spec.from === state.selId || spec.to === state.selId; }).forEach(function (spec) {
+      var a = CONCEPT_POS[spec.from], b = CONCEPT_POS[spec.to];
+      if (!a || !b) return;
+      var d, labelPt;
+      if (spec.topArc) {
+        var x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2;
+        var peakY = Math.min(a.y, b.y) - 40;
+        d = "M" + x1 + " " + y1 + " C " + (x1 + 130) + " " + peakY + ", " + (x2 - 130) + " " + peakY + ", " + x2 + " " + y2;
+        labelPt = bestLabelSpot([{ x: (x1 + x2) / 2, y: peakY + 6 }], spec.label);
+      } else {
+        var p = ports(a, b), cc = pathPoints(p);
+        d = curveD(p);
+        var cands = [];
+        if (Math.abs(a.y - b.y) < 10) {
+          var gx = a.x < b.x ? (a.x + a.w + b.x) / 2 : (b.x + b.w + a.x) / 2;
+          cands.push({ x: gx, y: Math.min(a.y, b.y) - 10 });
+        }
+        var ts = [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8, 0.14, 0.86];
+        ts.forEach(function (t) {
+          var q = bezierAt(p, cc.c1, cc.c2, t);
+          [-10, -22, -38, 12, 26, -56, 42, -76, 62].forEach(function (dy) {
+            [-48, 0, 48].forEach(function (dx) { cands.push({ x: q.x + dx, y: q.y + dy }); });
+          });
+        });
+        labelPt = bestLabelSpot(cands, spec.label);
+      }
+      var pathEl = el("path", { "class": "edge", "data-from": spec.from, "data-to": spec.to, d: d, "marker-end": "url(#arr)" });
+      if (spec.both) pathEl.setAttribute("marker-start", "url(#arr)");
+      pathEl.appendChild(el("title", {}, spec.label));
+      staticG.appendChild(pathEl);
+      var lw = spec.label.length * 6.4 + 10;
+      PLACED_LABELS.push({ x: labelPt.x - lw / 2, y: labelPt.y - 12, w: lw, h: 16 });
+      var lb = el("text", { "class": "edge-label", "data-from": spec.from, "data-to": spec.to, "font-size": 11.5, x: Math.round(labelPt.x), y: Math.round(labelPt.y), "text-anchor": "middle" }, spec.label);
+      staticLabelsG.appendChild(lb);
     });
-    ty = y + (c.small ? 63 : 68);
-  } else {
-    ty = y + (c.small ? 29 : 31);
-    g.appendChild(svgEl("text", { x: tx, y: ty, class: "title", "font-size": 17 }, titleLines[0]));
-    ty += 21;
   }
 
-  g.appendChild(svgEl("text", { x: tx, y: ty, class: "gloss", "font-size": 12 }, c.gloss));
-
-  // Instance line placed cleanly below gloss (hidden when toggled); principle pills stay title + gloss only
-  if (c.inst && !c["no-pill-inst"]) {
-    const instY = h >= 104 ? y + h - 16 : y + h - 13;
-    const instText = svgEl("text", { x: tx, y: instY, class: "inst instance-only", "font-size": 11.5 }, "Today: " + c.inst);
-    g.appendChild(instText);
+  function focusEdgePasses(e, sel) {
+    if (!modePass(e)) return false;
+    if (e.explicit) {
+      var other = e.source === sel ? e.target : e.source;
+      if (other && nodeById[other] && nodeById[other].type === "package" && e.kind !== "root-package") return false;
+      return true;
+    }
+    if (e.kind === "inherits-skill-discovery" && e.source === sel) {
+      if (state.simulate && sel === ARCH) return false;
+      return true;
+    }
+    return false;
   }
 
-  g.addEventListener("click", () => selectConcept(state.selected === c.id ? null : c.id));
-  g.addEventListener("keydown", ev => {
-    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); selectConcept(state.selected === c.id ? null : c.id); }
-  });
-  nodesLayer.appendChild(g);
-  nodeElements.set(c.id, { g, data: c });
-});
+  function renderInstanceEdges() {
+    while (instEdges.firstChild) instEdges.removeChild(instEdges.firstChild);
+    var drawn = {};
+    var draw = function (e) {
+      var key = e.source + "|" + e.target + "|" + e.kind;
+      if (drawn[key]) return;
+      var cls = "inst-edge kind-" + e.kind + " focused";
+      if (e.target === state.selId) cls += " incoming";
+      var a = endpointRect(e.source), b = endpointRect(e.target);
+      if (!a || !b) return;
+      drawn[key] = drawEdge(instEdges, a, b, { cls: cls, kind: e.kind, source: e.source, target: e.target,
+        marker: e.kind === "inherits-skill-discovery" ? "arr" : "arr-hi",
+        label: e.kind + " · " + (e.label || "") + " · modes: " + (e.modes || []).join(",") });
+    };
+    if (state.selType === "instance" && state.selId) {
+      var sel = state.selId;
+      var inc = incidentEdges(sel).filter(function (e) { return focusEdgePasses(e, sel); });
+      // Dashed discovery bundle first so solid links sit on top.
+      inc.filter(function (e) { return e.kind === "inherits-skill-discovery"; }).forEach(draw);
+      inc.filter(function (e) { return e.kind !== "inherits-skill-discovery"; }).forEach(draw);
+    }
+    if (state.simulate && state.selType === "instance" && state.selId === ARCH) {
+      SIM_TARGETS.forEach(function (tid) {
+        var a = POS[ARCH], b = POS[tid];
+        if (a && b) drawEdge(instEdges, a, b, { cls: "inst-edge sim-edge", kind: "simulated-skill", sim: true, source: ARCH, target: tid, marker: "arr-sim", label: "Simulated: skills -> " + nodeById[tid].label });
+      });
+    }
+  }
 
-// Build bottom cards
-for (const cat of ["principles", "structural", "cross"]) {
-  const container = document.getElementById("cards-" + cat);
-  CONCEPTS.filter(c => c.cat === cat).forEach(c => {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = `card ${c.cat[0]}`;
-    card.dataset.id = c.id;
-    card.innerHTML = `
-      <div class="card-top"><h3></h3><span class="tag ${c.cat[0]}">${c.cat === "principles" ? "Principle" : c.cat === "structural" ? "Component" : "Cross-cutting"}</span></div>
-      <div class="inst-line instance-only"></div>
-      <p></p>
-    `;
-    card.querySelector("h3").textContent = c.title.join(" ");
-    card.querySelector(".inst-line").textContent = "Workspace: " + c.inst;
-    card.querySelector("p").textContent = c.desc;
-    card.addEventListener("click", () => {
-      selectConcept(c.id);
-      document.getElementById("map-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  function relatedConceptIds(id) {
+    var out = [];
+    LINKS.forEach(function (l) { if (l[0] === id) out.push(l[1]); if (l[1] === id) out.push(l[0]); });
+    return out;
+  }
+  function renderDynamicEdges() {
+    // Concept focus draws only STATIC_SPECS via renderStaticEdges; no dynamic layer.
+    while (edgesDynamic.firstChild) edgesDynamic.removeChild(edgesDynamic.firstChild);
+  }
+
+  function updateClasses() {
+    document.body.classList.toggle("mode-root", state.mode === "root");
+    var selConceptLinks = state.selType === "concept" ? relatedConceptIds(state.selId) : null;
+    document.querySelectorAll("#concept-nodes .node").forEach(function (g) {
+      var id = g.getAttribute("data-id");
+      g.classList.toggle("dimmed", !!selConceptLinks && id !== state.selId && selConceptLinks.indexOf(id) < 0);
+      g.classList.toggle("selected", state.selType === "concept" && id === state.selId);
     });
-    container.appendChild(card);
-  });
-}
+    document.querySelectorAll("#edges-static .edge").forEach(function (p) {
+      var inc = selConceptLinks && (p.getAttribute("data-from") === state.selId || p.getAttribute("data-to") === state.selId);
+      p.classList.toggle("dimmed", !!selConceptLinks && !inc);
+      p.classList.toggle("hl", !!inc);
+    });
+    document.querySelectorAll("#edges-static-labels .edge-label").forEach(function (lb) {
+      var inc = selConceptLinks && (lb.getAttribute("data-from") === state.selId || lb.getAttribute("data-to") === state.selId);
+      lb.classList.toggle("dimmed", !!selConceptLinks && !inc);
+    });
 
-const state = { selected: null, filter: "all", zoom: 1 };
-
-function renderEmptyDetail() {
-  detailPanel.innerHTML = `
-    <div class="detail-empty">
-      <p><strong>How to read this map:</strong> <strong>Principles</strong> are the lens you judge designs through. <strong>Structural components</strong> are the parts and actors. <strong>Cross-cutting concerns</strong> (like context, bounds, and the definition/instance split) pass through every box. Select any node to trace its connections; turn off <em>workspace instances</em> to see the pure general model.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn" id="focus-structural">Trace core agent loop</button>
-        <button type="button" class="btn" id="focus-feedback">Trace feedback loop</button>
-      </div>
-    </div>`;
-  document.getElementById("focus-structural").addEventListener("click", () => selectConcept("agent-instance"));
-  document.getElementById("focus-feedback").addEventListener("click", () => selectConcept("steering-perception"));
-}
-
-function renderDetail(id) {
-  if (!id) { renderEmptyDetail(); return; }
-  const c = byId.get(id);
-  const neighbors = adj.get(id);
-  detailPanel.innerHTML = `
-    <div class="detail-head">
-      <span class="tag ${c.cat[0]}">${CATEGORIES[c.cat].label}</span>
-      <h2></h2>
-      <span class="detail-inst instance-only"></span>
-    </div>
-    <p class="detail-desc"></p>
-    <div class="rel-list"></div>
-  `;
-  detailPanel.querySelector("h2").textContent = c.title.join(" ");
-  detailPanel.querySelector(".detail-inst").textContent = "Instance: " + c.inst;
-  detailPanel.querySelector(".detail-desc").textContent = c.desc;
-  const list = detailPanel.querySelector(".rel-list");
-  for (const [otherId, verb] of neighbors) {
-    const other = byId.get(otherId);
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "rel-chip";
-    const strong = document.createElement("strong");
-    strong.textContent = other.title.join(" ");
-    const sep = document.createElement("span");
-    sep.className = "verb";
-    sep.textContent = " · " + verb;
-    chip.append(strong, sep);
-    chip.addEventListener("click", () => selectConcept(otherId));
-    list.appendChild(chip);
-  }
-}
-
-function nodeCenter(c) {
-  return { x: c.box.x + c.box.w / 2, y: c.box.y + c.box.h / 2 };
-}
-
-function applyState() {
-  const { selected, filter } = state;
-  const neighbors = selected ? adj.get(selected) : null;
-
-  // Dim / highlight nodes
-  for (const [id, entry] of nodeElements) {
-    const c = entry.data;
-    let show = filter === "all" || c.cat === filter;
-    if (selected) {
-      const related = id === selected || neighbors.has(id);
-      entry.g.classList.toggle("dimmed", !related || !show);
-      entry.g.classList.toggle("selected", id === selected);
-    } else {
-      entry.g.classList.toggle("dimmed", !show);
-      entry.g.classList.remove("selected");
+    var related = null;
+    if (state.selType === "instance" && state.selId) {
+      related = {};
+      incidentEdges(state.selId).forEach(function (e) {
+        related[e.source] = true; related[e.target] = true;
+      });
+      related[state.selId] = true;
+      if (state.simulate && state.selId === ARCH) {
+        WS_SKILL_IDS.forEach(function (id) { if (SIM_TARGETS.indexOf(id) < 0) delete related[id]; });
+        SIM_TARGETS.forEach(function (id) { related[id] = true; });
+      }
     }
+    document.querySelectorAll("#instance-nodes .inst-node").forEach(function (g) {
+      var id = g.getAttribute("data-id");
+      g.classList.toggle("selected", state.selType === "instance" && id === state.selId);
+      g.classList.toggle("related", !!related && related[id] && id !== state.selId);
+      g.classList.toggle("dimmed-inst", !!related && !related[id]);
+      g.classList.toggle("sim-target", state.simulate && (id === SIM_TARGETS[0] || id === SIM_TARGETS[1]));
+    });
+
   }
 
-  // Static edges
-  edgeElements.forEach(e => {
-    const touches = selected && (e.from === selected || e.to === selected);
-    const bothInFilter = (filter === "all" || byId.get(e.from).cat === filter) &&
-                         (filter === "all" || byId.get(e.to).cat === filter);
-    if (selected) {
-      const relevant = (e.from === selected || e.to === selected) &&
-                       (neighbors.has(e.from) && neighbors.has(e.to) || touches) &&
-                       (neighbors.has(e.from) || e.from === selected) &&
-                       (neighbors.has(e.to) || e.to === selected);
-      e.el.classList.toggle("dimmed", !relevant);
-      e.el.classList.toggle("hl", relevant);
-      if (e.labelEl) e.labelEl.classList.toggle("dimmed", !relevant);
-    } else {
-      e.el.classList.toggle("dimmed", !bothInFilter);
-      e.el.classList.remove("hl");
-      if (e.labelEl) e.labelEl.classList.toggle("dimmed", !bothInFilter);
+  function refresh() {
+    computeLayout();
+    renderStaticEdges();
+    renderInstanceEdges();
+    renderDynamicEdges();
+    updateClasses();
+  }
+
+  // ---------- inspector ----------
+  function chipsFor(ids) {
+    return ids.map(function (id) {
+      var n = nodeById[id];
+      var label = n ? (n.type === "definition" ? n.name : n.label) : id;
+      return '<button type="button" class="rel-chip" data-inst="' + esc(id) + '">' + esc(label) + "</button>";
+    }).join("");
+  }
+  function kv(rows) {
+    return '<dl class="kv">' + rows.map(function (r) {
+      return "<dt>" + esc(r[0]) + "</dt><dd>" + esc(r[1] == null ? "" : r[1]) + "</dd>";
+    }).join("") + "</dl>";
+  }
+  function simBanner() {
+    if (!state.simulate) return "";
+    return '<div class="sim-banner" id="sim-banner"><span>Simulation preview · no files changed</span>'
+      + '<button type="button" class="btn" id="reset-sim">Reset simulation</button></div>';
+  }
+  function launchFieldsByMode(d, defId) {
+    var mcpVal = (d.mcp && d.mcp.length) ? d.mcp.join(", ") : "[] (--no-mcp in subagent; ignored in peer root)";
+    var skillVal = (state.simulate && defId === ARCH)
+      ? "SIMULATION PREVIEW: skills: [mode-clarify, skill-writing] (--no-skills on, discovery off)"
+      : d.skillsPresent
+      ? "Explicit skills: " + ((d.skills || []).join(", ") || "[] (none)") + " — workspace discovery off (--no-skills)."
+      : "Inherits all 7 workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
+    var rows = [
+      ["model", '<span class="mtag both">both modes</span>', d.model || ""],
+      ["thinking", '<span class="mtag both">both modes</span>', d.thinking || "(default)"],
+      ["skills", '<span class="mtag both">both modes</span>', skillVal],
+      ["subagent.tools", '<span class="mtag sub">subagent only</span>', (d.declaredTools || []).join(", ") || "unset"],
+      ["subagent.mcp", '<span class="mtag sub">subagent only</span>', mcpVal],
+      ["subagent.max_turns", '<span class="mtag sub">subagent only</span>', (d.maxTurns || "") + " (enforced only in talk_to_agent; validated in both modes)"],
+      ["private tools", '<span class="mtag priv">loaded via -e (both)</span>', (d.privateTools || []).join(", ") || "none"],
+      ["private skills", '<span class="mtag both">both modes</span>', (d.privateSkills || []).join(", ") || "none"]
+    ];
+    return rows.map(function (r) {
+      return '<div class="field-row"><div class="field-name">' + esc(r[0]) + r[1] + '</div><div class="field-val">' + esc(r[2]) + "</div></div>";
+    }).join("");
+  }
+  function definitionInspector(n) {
+    var d = n.detail;
+    var rootNote = state.mode === "root"
+      ? '<div class="root-note" id="root-mode-note"><b>Peer root mode:</b> subagent.tools and subagent.mcp are ignored by root argv; subagent.max_turns is validated but not enforced. Root argv carries no --tools / --no-mcp flags. Private tools still load via -e, and model / thinking / skills still apply.</div>'
+      : "";
+    var html = simBanner()
+      + '<div class="detail-head"><span class="tag s">definition</span><h2>' + esc(n.name) + "</h2></div>"
+      + '<p class="detail-inst">' + esc(n.filePath || "") + "</p>"
+      + '<p class="detail-desc">' + esc(d.description || "") + "</p>"
+      + rootNote
+      + "<h3>Launch fields by mode</h3>" + launchFieldsByMode(d, n.id)
+      + "<h3>Compiled subagent tool allowlist</h3><div class='mono'>" + esc(d.compiledToolsCsv || "") + "</div>"
+
+    html += '<details class="prompt-box" open><summary>Generated prompt preview (skills scoping sample)</summary>'
+      + '<textarea class="prompt" id="prompt-preview" readonly>' + esc(PROMPTS[n.id] || "") + "</textarea>"
+      + '<div style="margin-top:8px"><button type="button" class="btn" id="copy-prompt">Copy prompt</button><span class="copy-status" id="copy-status"></span></div></details>';
+    return html;
+  }
+  function genericInspector(n) {
+    var d = n.detail || {}, s = n.summary || {};
+    var rows = Object.keys(s).map(function (k) { return [k, Array.isArray(s[k]) ? s[k].join(", ") : s[k]]; });
+    var html = simBanner()
+      + '<div class="detail-head"><span class="tag s">' + esc(n.type) + "</span><h2>" + esc(n.label) + "</h2></div>"
+      + (n.filePath ? '<p class="detail-inst">' + esc(n.filePath) + "</p>" : "")
+      + (n.subtitle ? '<p class="detail-desc">' + esc(n.subtitle) + "</p>" : "")
+      + (n.type === "mcp" ? "" : kv(rows));
+    var chips = [], lines = [];
+    if (n.type === "model") {
+      var usedBy = (d.referencedByDefinitions || []).map(function (x) { return x.indexOf(":") >= 0 ? x : "definition:" + x; });
+      lines.push("<p>Used by " + usedBy.length + " definition" + (usedBy.length === 1 ? "" : "s") + (d.isRootDefault ? " · ★ root default" : "") + "</p>");
+      chips = chips.concat(usedBy);
+    } else if (n.type === "skill") {
+      if (d.description) lines.push('<p class="detail-desc">' + esc(d.description) + "</p>");
+      var inh = (d.inheritedByDefinitions || []).map(function (x) { return x.indexOf(":") >= 0 ? x : "definition:" + x; });
+      if (inh.length) lines.push("<p>Inherited by:</p>");
+      chips = chips.concat(inh);
+      if (d.ownerDefinition) chips.push("definition:" + d.ownerDefinition);
+    } else if (n.type === "tool") {
+      if (n.origin === "mcp") lines.push("<p>Exposed by MCP server <code>parallel-mcp-custom</code> as <code>" + esc(d.piToolName || n.name) + "</code> (via <code>pi/mcp.json</code>).</p>");
+      var decl = (d.declaredByDefinitions || []).map(function (x) { return x.indexOf(":") >= 0 ? x : "definition:" + x; });
+      lines.push(decl.length ? "<p>Declared in <code>subagent.tools</code> (subagent launches only) by:</p>" : "<p>Private tool loaded via <code>-e</code> file path.</p>");
+      chips = chips.concat(decl);
+    } else if (n.type === "mcp") {
+      chips = (d.declaredByDefinitions || []).map(function (x) { return "definition:" + x; });
+      var toolLines = MCP_EXPOSED.map(function (t) { return "<code>" + esc(t.piTool) + "</code>"; }).join("<br>");
+      lines.push("<h3>Exposed tools (3)</h3>" + toolLines);
+      lines.push("<p>Wildcard allowlist pattern: <code>" + esc(d.toolPattern || "mcp__parallel_mcp_custom__*") + "</code>. Exposed via <code>pi/mcp.json</code> URL <code>tools=</code> param (web_search, web_fetch, web_decisions).</p>");
+      lines.push("<p>Declared by <code>researcher</code> via <code>subagent.mcp</code> " + '<span class="mtag sub">subagent only</span>' + " (ignored by peer root). The other 5 definitions pass <code>--no-mcp</code> in subagent mode.</p>");
+    } else if (n.type === "root") {
+      chips = [];
+      lines.push("<p>Provenance: <code>pi/settings.json</code></p>");
+      lines.push(kv([
+        ["default model", (d.defaultModelRaw || "muse-ember-1.1") + " (resolved " + (d.defaultModelResolved || "opencode-go/muse-ember-1.1") + ")"],
+        ["thinking", d.defaultThinkingLevel || "medium"],
+        ["defaultTools", JSON.stringify(d.defaultToolsRaw || ["+codemode"])],
+        ["packages", (d.packageSpecs || []).map(shortPkg).join(", ")],
+        ["skill discovery", "7 workspace skills (default, via pi/skills)"]
+      ]));
+      lines.push('<p class="note">Prompt-scoping prompts apply to AGENT.md definitions, not to the root collaborator, so there is no generated skills prompt here.</p>');
+    }
+    var incident = incidentEdges(n.id).filter(function (e) { return e.explicit; });
+    incident.forEach(function (e) { var o = e.source === n.id ? e.target : e.source; if (chips.indexOf(o) < 0) chips.push(o); });
+    html += lines.join("") + (chips.length ? '<h3>Related</h3><div class="rel-list">' + chipsFor(chips) + "</div>" : "");
+    return html;
+  }
+  function conceptInspector(c) {
+    var rel = [];
+    LINKS.forEach(function (l) {
+      if (l[0] === c.id) rel.push({ id: l[1], verb: l[2] });
+      if (l[1] === c.id) rel.push({ id: l[0], verb: l[2] });
+    });
+    var childIds = CHILDREN_OF[c.id] || [];
+    var open = !!state.expandedConcepts[c.id];
+    return simBanner()
+      + '<div class="detail-head"><span class="tag s">structural concept</span><h2>' + esc(c.title) + "</h2></div>"
+      + '<p class="today-line">' + esc(c.today) + "</p>"
+      + '<p class="detail-desc">' + esc(c.desc) + "</p>"
+      + (childIds.length
+          ? '<h3>Stacked instances</h3><p>' + (open ? "Expanded on canvas below this concept." : "Collapsed under this concept (" + childIds.length + " cards).") + '</p>'
+            + '<p><button type="button" class="btn" id="toggle-concept-stack" data-cid="' + esc(c.id) + '">' + (open ? "Collapse stack" : "Expand stack (" + childIds.length + ")") + "</button></p>"
+            + (open ? '<div class="rel-list">' + chipsFor(childIds) + "</div>" : "")
+          : "")
+      + '<h3>Related concepts</h3><div class="rel-list">'
+      + rel.map(function (r) {
+          var t = conceptById[r.id];
+          return '<button type="button" class="rel-chip" data-concept="' + esc(r.id) + '"><span class="verb">' + esc(r.verb) + '</span><span class="dir">→</span>' + esc(t ? t.title : r.id) + "</button>";
+        }).join("")
+      + '</div><p style="margin-top:14px"><button type="button" class="btn" id="trace-reset">Clear trace</button></p>';
+  }
+  function renderInspector() {
+    if (state.selType === "concept" && conceptById[state.selId]) {
+      inspector.innerHTML = conceptInspector(conceptById[state.selId]); return;
+    }
+    if (state.selType === "instance" && nodeById[state.selId]) {
+      var n = nodeById[state.selId];
+      inspector.innerHTML = n.type === "definition" ? definitionInspector(n) : genericInspector(n); return;
+    }
+    inspector.innerHTML = simBanner()
+      + "<h2>Inspector</h2>"
+      + "<p>Click any card to draw links to its dependency cards (models, skills, tools, MCP servers, packages). Stack bars open a concept's full card stack.</p>"
+      + kv([["definitions", "6 AGENT.md + 1 collab agent"], ["skills", "7 workspace + 1 private"], ["models", "12 enabled · 3 in use"],
+          ["tools", "12 tools (3 via MCP) + 1 MCP server"], ["packages", 4], ["mcp servers", 1]])
+      + '<p class="note">Stacks stay closed unless needed. Use <b>Collapse all</b> for the pure 6-concept map.</p>';
+  }
+
+  function ensureDepStacksOpen(id) {
+    var oc = ownerConceptOf[id];
+    if (oc) state.expandedConcepts[oc] = true;
+    incidentEdges(id).forEach(function (e) {
+      if (!focusEdgePasses(e, id)) return;
+      if (ownerConceptOf[e.source]) state.expandedConcepts[ownerConceptOf[e.source]] = true;
+      if (ownerConceptOf[e.target]) state.expandedConcepts[ownerConceptOf[e.target]] = true;
+    });
+  }
+  function selectConcept(id) {
+    state.selType = "concept"; state.selId = id;
+    refresh(); renderInspector();
+  }
+  function selectInstance(id) {
+    var n = nodeById[id]; if (!n) return;
+    state.selType = "instance"; state.selId = id;
+    ensureDepStacksOpen(id);
+    refresh(); renderInspector();
+  }
+  function clearAll() {
+    state.selType = null; state.selId = null;
+    if (state.simulate) setSimulate(false);
+    refresh(); renderInspector();
+  }
+  function setSimulate(on) {
+    state.simulate = on;
+    var btn = document.getElementById("simulate-btn");
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.textContent = on ? "Reset simulation" : "Simulate: scope architect to 2 skills";
+    if (on) {
+      state.selType = "instance"; state.selId = ARCH;
+      ["agent-definition", "skill", "model", "tool"].forEach(function (cid) { state.expandedConcepts[cid] = true; });
+      ensureDepStacksOpen(ARCH);
+    }
+    refresh(); renderInspector();
+  }
+
+  // ---------- wiring (event delegation handles re-rendered nodes) ----------
+  svg.addEventListener("click", function (ev) {
+    var bar = ev.target.closest ? ev.target.closest(".stack-bar") : null;
+    if (bar) {
+      ev.stopPropagation();
+      var cid = bar.getAttribute("data-concept-bar");
+      state.expandedConcepts[cid] = !state.expandedConcepts[cid];
+      refresh(); renderInspector(); return;
+    }
+    var inst = ev.target.closest ? ev.target.closest(".inst-node") : null;
+    if (inst) {
+      ev.stopPropagation();
+      var iid = inst.getAttribute("data-id");
+      if (state.selType === "instance" && state.selId === iid) { clearAll(); return; }
+      selectInstance(iid);
+      return;
+    }
+    var conc = ev.target.closest ? ev.target.closest(".concept-box") : null;
+    if (conc) {
+      ev.stopPropagation();
+      var cid2 = conc.getAttribute("data-id");
+      if (state.selType === "concept" && state.selId === cid2) clearAll();
+      else selectConcept(cid2);
+      return;
+    }
+    // Empty canvas background clears focus back to zero arrows.
+    state.selType = null; state.selId = null;
+    refresh(); renderInspector();
+  });
+
+  document.querySelectorAll("#collapse-all").forEach(function (b) {
+    b.addEventListener("click", function () {
+      state.expandedConcepts = {}; state.selType = null; state.selId = null;
+      refresh(); renderInspector();
+    });
+  });
+  document.getElementById("expand-all").addEventListener("click", function () {
+    Object.keys(CHILDREN_OF).forEach(function (cid) { state.expandedConcepts[cid] = true; });
+    refresh(); renderInspector();
+  });
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var root = document.documentElement;
+    var dark = root.getAttribute("data-theme") !== "dark";
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    this.setAttribute("aria-pressed", dark ? "true" : "false");
+  });
+  document.getElementById("mode-select").addEventListener("change", function (ev) {
+    state.mode = ev.target.value; refresh(); renderInspector();
+  });
+  document.getElementById("simulate-btn").addEventListener("click", function () { setSimulate(!state.simulate); });
+  inspector.addEventListener("click", function (ev) {
+    var t = ev.target;
+    var inst = t.closest ? t.closest("[data-inst]") : null;
+    var conc = t.closest ? t.closest("[data-concept]") : null;
+    if (t.closest && t.closest("#reset-sim")) { setSimulate(false); return; }
+    if (t.closest && t.closest("#trace-reset")) { clearAll(); return; }
+    if (t.closest && t.closest("#toggle-concept-stack")) {
+      var bc = t.closest("#toggle-concept-stack");
+      var cid = bc.getAttribute("data-cid");
+      state.expandedConcepts[cid] = !state.expandedConcepts[cid];
+      refresh(); renderInspector(); return;
+    }
+    if (inst) { selectInstance(inst.getAttribute("data-inst")); return; }
+    if (conc) { selectConcept(conc.getAttribute("data-concept")); return; }
+    if (t.closest && t.closest("#copy-prompt")) {
+      var ta = document.getElementById("prompt-preview");
+      var status = document.getElementById("copy-status");
+      var done = function (msg) { if (status) status.textContent = msg; };
+      function fallback() {
+        try { ta.focus(); ta.select(); document.execCommand("copy"); done("Selected - press Ctrl+C"); }
+        catch (e2) { done("Select the text and press Ctrl+C"); }
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(ta.value).then(function () { done("Copied"); }, function () { fallback(); });
+        } else fallback();
+      } catch (e) { fallback(); }
     }
   });
-
-  edgesDynamic.innerHTML = "";
-
-  // Cards
-  document.querySelectorAll(".card").forEach(card => {
-    card.classList.toggle("active", card.dataset.id === selected);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") clearAll();
   });
 
-  const status = document.getElementById("filter-status");
-  if (selected) status.textContent = `Tracing: ${byId.get(selected).title.join(" ")} · Esc to clear`;
-  else if (filter !== "all") status.textContent = `Showing ${CATEGORIES[filter].label.toLowerCase()}s · Esc to reset`;
-  else status.textContent = "Click a node or card to trace relationships · Esc to clear";
-
-  renderDetail(selected);
-}
-
-function selectConcept(id) {
-  state.selected = id;
-  if (id && state.filter !== "all" && byId.get(id).cat !== state.filter) {
-    state.filter = "all";
-    syncFilterButtons();
+  // ---------- pan / zoom ----------
+  function applyTransform() { viewport.setAttribute("transform", "translate(" + state.tx + "," + state.ty + ") scale(" + state.k + ")"); }
+  function fit() { state.k = 1; state.tx = 0; state.ty = 0; applyTransform(); }
+  function zoomAt(cx, cy, factor) {
+    var nk = Math.max(0.3, Math.min(3.2, state.k * factor));
+    var f = nk / state.k;
+    state.tx = cx - (cx - state.tx) * f; state.ty = cy - (cy - state.ty) * f; state.k = nk;
+    applyTransform();
   }
-  applyState();
-}
-
-function syncFilterButtons() {
-  document.querySelectorAll("[data-filter]").forEach(btn => {
-    btn.setAttribute("aria-pressed", String(btn.dataset.filter === state.filter));
+  document.getElementById("zoom-fit").addEventListener("click", fit);
+  document.getElementById("zoom-in").addEventListener("click", function () { zoomAt(744, 420, 1.25); });
+  document.getElementById("zoom-out").addEventListener("click", function () { zoomAt(744, 420, 0.8); });
+  function svgPoint(clientX, clientY) {
+    var pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY;
+    var ctm = svg.getScreenCTM(); if (!ctm) return { x: 0, y: 0 };
+    return pt.matrixTransform(ctm.inverse());
+  }
+  svg.addEventListener("wheel", function (ev) {
+    ev.preventDefault();
+    var p = svgPoint(ev.clientX, ev.clientY);
+    zoomAt(p.x, p.y, Math.exp(-ev.deltaY * 0.0012));
+  }, { passive: false });
+  var drag = null;
+  svg.addEventListener("pointerdown", function (ev) {
+    drag = { x: ev.clientX, y: ev.clientY, tx: state.tx, ty: state.ty, moved: false,
+      onNode: !!(ev.target.closest && ev.target.closest(".node, .inst-node, .stack-bar")) };
   });
-}
-
-document.querySelectorAll("[data-filter]").forEach(btn => {
-  btn.addEventListener("click", () => {
-    state.filter = btn.dataset.filter;
-    if (state.selected && state.filter !== "all" && byId.get(state.selected).cat !== state.filter) {
-      state.selected = null;
+  svg.addEventListener("pointermove", function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; svg.classList.add("dragging"); }
+    if (drag.moved) {
+      if (!drag.captured) { drag.captured = true; try { svg.setPointerCapture(ev.pointerId); } catch (e) {} }
+      var scale = (svg.clientWidth || 1488) / 1488;
+      state.tx = drag.tx + dx / scale; state.ty = drag.ty + dy / scale; applyTransform();
     }
-    syncFilterButtons();
-    applyState();
   });
-});
+  svg.addEventListener("pointerup", function () { drag = null; svg.classList.remove("dragging"); });
 
-document.getElementById("toggle-instances").addEventListener("click", ev => {
-  const next = document.body.dataset.showInstances !== "true";
-  document.body.dataset.showInstances = String(next);
-  ev.currentTarget.setAttribute("aria-pressed", String(next));
-  ev.currentTarget.textContent = next ? "Workspace instances: On" : "Workspace instances: Off";
-});
-
-document.getElementById("toggle-theme").addEventListener("click", ev => {
-  const root = document.documentElement;
-  const next = root.dataset.theme === "light" ? "dark" : "light";
-  root.dataset.theme = next;
-  ev.currentTarget.textContent = next === "light" ? "Dark mode" : "Light mode";
-});
-
-function applyZoom() {
-  const canvas = document.getElementById("map-canvas");
-  canvas.style.width = Math.round(state.zoom * 100) + "%";
-}
-document.getElementById("zoom-in").addEventListener("click", () => { state.zoom = Math.min(1.8, state.zoom + 0.2); applyZoom(); });
-document.getElementById("zoom-out").addEventListener("click", () => { state.zoom = Math.max(1, state.zoom - 0.2); applyZoom(); });
-document.getElementById("zoom-reset").addEventListener("click", () => { state.zoom = 1; applyZoom(); });
-
-document.addEventListener("keydown", ev => {
-  if (ev.key === "Escape") {
-    if (state.selected) { state.selected = null; applyState(); }
-    else if (state.filter !== "all") { state.filter = "all"; syncFilterButtons(); applyState(); }
-  }
-});
-
-applyState();
+  refresh();
+  fit();
+  renderInspector();
+})();
 </script>
 </body>
 </html>

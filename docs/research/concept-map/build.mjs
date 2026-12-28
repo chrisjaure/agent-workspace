@@ -55,6 +55,7 @@ concepts.forEach((c) => { c.today = TODAY[c.id] || `Today: ${c.inst}`; });
 const STATIC_SPECS = [
   { from: "agent-definition", to: "skill", label: "bundles" },
   { from: "agent-definition", to: "model", label: "runs on" },
+  { from: "agent-definition", to: "tool", label: "declares tools" },
   { from: "skill", to: "harness", label: "loads into context" },
   { from: "harness", to: "model", label: "calls" },
   { from: "harness", to: "tool", label: "invokes", both: true },
@@ -357,7 +358,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
             <span class="legend-item"><span class="line-sample" style="border-color:var(--s-accent)"></span>Declared model / skill link</span>
             <span class="legend-item"><span class="line-sample cross" style="border-color:var(--sim)"></span>Simulation preview</span>
           </div>
-          <span class="map-hint">Click ▸ bar to expand a stack · click card to draw links to its dependencies · drag / wheel to pan &amp; zoom</span>
+          <span class="map-hint">Click ▸ bar to expand a stack · click card to draw links to its dependencies · drag to pan</span>
           <span style="display:inline-flex;gap:6px">
             <button type="button" class="btn" id="zoom-out" aria-label="Zoom out">−</button>
             <button type="button" class="btn" id="zoom-fit">Fit</button>

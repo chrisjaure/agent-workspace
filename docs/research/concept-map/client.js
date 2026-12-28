@@ -712,16 +712,6 @@
   document.getElementById("zoom-fit").addEventListener("click", fit);
   document.getElementById("zoom-in").addEventListener("click", function () { zoomAt(744, 420, 1.25); });
   document.getElementById("zoom-out").addEventListener("click", function () { zoomAt(744, 420, 0.8); });
-  function svgPoint(clientX, clientY) {
-    var pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY;
-    var ctm = svg.getScreenCTM(); if (!ctm) return { x: 0, y: 0 };
-    return pt.matrixTransform(ctm.inverse());
-  }
-  svg.addEventListener("wheel", function (ev) {
-    ev.preventDefault();
-    var p = svgPoint(ev.clientX, ev.clientY);
-    zoomAt(p.x, p.y, Math.exp(-ev.deltaY * 0.0012));
-  }, { passive: false });
   var drag = null;
   var lastDragMoved = false;
   svg.addEventListener("pointerdown", function (ev) {

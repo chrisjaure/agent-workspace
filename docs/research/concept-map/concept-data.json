@@ -52,7 +52,7 @@
       "id": "tool",
       "cat": "structural",
       "title": [
-        "Tool / primitive"
+        "Tool"
       ],
       "gloss": "Executable capability",
       "inst": "Pi tools · bench CLI",

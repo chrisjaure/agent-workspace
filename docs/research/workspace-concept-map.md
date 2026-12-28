@@ -75,7 +75,7 @@ Concrete live sources already in the repo support this without a database:
 | --- | --- | --- |
 | Agent definition | `agents/<name>/AGENT.md` frontmatter | `worker` uses model `opencode-go/muse-ember-1.1` and declares 7 `subagent.tools` entries including `bash`/`edit`/`write`, `max_turns: 25`. `researcher` uses model `opencode-go/subq-savant-1.5` and declares `mcp: [parallel-mcp-custom]`. Declared `subagent.tools` counts are labeled as declared entries, not effective tool counts |
 | Skill | `pi/skills/<name>/SKILL.md` and private `agents/<name>/skills/` | Workspace skills vs private skills (for example, `architect` bundles a private `refactoring` skill) |
-| Tool / primitive | `subagent.tools` lists, private `agents/<name>/tools/*.ts`, harness defaults | Declared subagent tool allowlists vs private scoped tools loaded alongside them |
+| Tool | `subagent.tools` lists, private `agents/<name>/tools/*.ts`, harness defaults | Declared subagent tool allowlists vs private scoped tools loaded alongside them |
 | MCP server | `pi/mcp.json` (`mcpServers`) and `subagent.mcp` lists | Configured servers (currently `parallel-mcp-custom` in `pi/mcp.json`) vs definitions referencing them |
 | Model | `pi/settings.json` (`defaultModel`, `enabledModels`) plus agent frontmatter | Default model, enabled model choices, and which models are actually referenced by definitions. "Enabled" and "in use" are distinct facts worth separating visually |
 | Harness packages and extensions | `pi/settings.json` `packages`, `pi/extensions/` | Pinned npm extension packages and local extensions |

@@ -94,6 +94,19 @@ try {
   assert.deepEqual(afterDrag.selected, ["definition:architect"], "drag pan keeps the active node selected");
   console.log("PASS drag keeps selection");
 
+  // Scroll must scroll the page, not zoom the canvas: a wheel event over the
+  // SVG leaves the viewport transform untouched and is not default-prevented.
+  const wheel = evalJson(`(() => {
+    const svg = document.getElementById('concept-svg');
+    const before = document.getElementById('viewport').getAttribute('transform');
+    const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -240, clientX: 400, clientY: 300 });
+    svg.dispatchEvent(ev);
+    return JSON.stringify({ before, after: document.getElementById('viewport').getAttribute('transform'), prevented: ev.defaultPrevented });
+  })()`);
+  assert.equal(wheel.after, wheel.before, "wheel over canvas does not zoom");
+  assert.equal(wheel.prevented, false, "wheel over canvas is not default-prevented (page scrolls)");
+  console.log("PASS wheel scrolls page, no zoom");
+
   click(`document.querySelector('.inst-node[data-id="root:agent"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
   const rootFocus = evalJson(`JSON.stringify({
     byKind: ${edgePaths}.reduce((a,p) => { const k = p.getAttribute('data-kind'); a[k] = (a[k]||0)+1; return a; }, {}),
@@ -173,6 +186,17 @@ try {
   assert.equal(harnessFocus.chips, harnessFocus.edges, "harness focus: inspector Related chips match drawn arrows");
   console.log("PASS harness concept dimming matches arrows");
   shot("shot-focus-harness.png");
+
+  // Agent definition declares tools (subagent.tools), so its concept box must
+  // arrow to Tool alongside Skill and Model, and leave Tool undimmed.
+  click(`document.querySelector('.concept-box[data-id="agent-definition"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const defFocus = evalJson(`JSON.stringify({
+    targets: [...new Set(Array.from(document.querySelectorAll('#edges-static .edge')).filter(p => p.getAttribute('data-from') === 'agent-definition').map(p => p.getAttribute('data-to')))].sort(),
+    toolDimmed: document.querySelector('.concept-box[data-id="tool"]').classList.contains('dimmed'),
+  })`);
+  assert.deepEqual(defFocus.targets, ["model", "skill", "tool"], "agent-definition focus: arrows to model, skill, tool");
+  assert.equal(defFocus.toolDimmed, false, "agent-definition focus: Tool undimmed");
+  console.log("PASS agent-definition arrows to Tool");
 
   const errors = run("errors").trim();
   assert.ok(!errors || /no errors/i.test(errors), "no browser errors, got: " + errors.slice(0, 400));

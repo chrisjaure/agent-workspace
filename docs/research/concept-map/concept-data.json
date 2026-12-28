@@ -79,22 +79,6 @@
         "w": 200,
         "h": 94
       }
-    },
-    {
-      "id": "surface",
-      "cat": "structural",
-      "title": [
-        "Surface"
-      ],
-      "gloss": "Medium for human ↔ work",
-      "inst": "Zellij (TUI)",
-      "desc": "Where the human perceives state and steers work. Zellij is today’s surface; GUI or knowledge surfaces are candidate complements, not replacements in principle.",
-      "box": {
-        "x": 24,
-        "y": 355,
-        "w": 196,
-        "h": 112
-      }
     }
   ],
   "LINKS": [

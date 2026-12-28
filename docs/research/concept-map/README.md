@@ -33,6 +33,6 @@ mise run map:verify                                      # same as verify.mjs
 
 ## Framing notes
 
-- Agent-designer view: Harness and Surface are hidden on load (4 concepts visible) and appear via the **Harness + Surface** checkbox, Expand all, or automatically when a focus link lands in them (`contextVisible` in `client.js`). Canvas width follows the visible concepts.
+- Agent-designer view: all 6 concepts are visible on load with stacks collapsed; a focus link auto-expands the stacks it lands in. Canvas width is fixed (3 columns).
 - Every structural concept with children needs a stack bar: `build.mjs` generates bars from `STRUCT_IDS`, and `computeLayout` dereferences the bar for open stacks. A missing bar throws mid-refresh and silently drops links.
 - Output (`../workspace-concept-map.html`) is committed so the PR shows the current state; rebuild after config or generator edits and commit the result together.

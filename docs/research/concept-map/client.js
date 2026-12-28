@@ -20,7 +20,7 @@
     1: ["agent-definition"],
     2: ["skill", "model"],
     3: ["tool", "command", "harness"],
-    4: ["surface"]
+    4: []
   };
   var CHILDREN_OF = {
     "agent-definition": ["root:agent"].concat(graph.nodes.filter(function (n) { return n.type === "definition"; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (n) { return n.id; })),
@@ -35,7 +35,6 @@
     "command": graph.nodes.filter(function (n) { return n.type === "command"; }).sort(function (a, b) { return a.label.localeCompare(b.label); }).map(function (n) { return n.id; }),
     "harness": graph.nodes.filter(function (n) { return n.type === "extension"; }).map(function (n) { return n.id; })
       .concat(graph.nodes.filter(function (n) { return n.type === "package"; }).map(function (n) { return n.id; })),
-    "surface": graph.nodes.filter(function (n) { return n.type === "surface"; }).sort(function (a, b) { return a.label.localeCompare(b.label); }).map(function (n) { return n.id; })
   };
   var BAR_LABELS = {
     "agent-definition": ["6 definitions + root agent", "6 definitions + root agent"],
@@ -44,7 +43,6 @@
     "tool": ["12 tools (3 via MCP) + 1 MCP server", "12 tools (3 via MCP) + 1 MCP server"],
     "command": [graph.nodes.filter(function (n) { return n.type === "command"; }).length + " commands", "command cards"],
     "harness": [graph.nodes.filter(function (n) { return n.type === "extension"; }).length + " extensions + " + graph.nodes.filter(function (n) { return n.type === "package"; }).length + " packages", "harness cards"],
-    "surface": [graph.nodes.filter(function (n) { return n.type === "surface"; }).length + " Zellij artifacts", "surface cards"]
   };
 
   var ARCH = "definition:architect";
@@ -56,16 +54,11 @@
     selType: null, selId: null,
     expandedConcepts: { "agent-definition": true },
     simulate: false,
-    contextVisible: false,
     tx: 0, ty: 0, k: 1
   };
 
   var POS = {}, CONCEPT_POS = {}, BAR_POS = {};
-  // Agent-designer framing: Harness and Surface stay off-screen until asked for
-  // (toolbar toggle, Expand all, or a focused link that lands there).
-  var CONTEXT_CONCEPTS = ["harness", "surface"];
   var MAP_W = 1120;
-  function isContextHidden(cid) { return CONTEXT_CONCEPTS.indexOf(cid) >= 0 && !state.contextVisible; }
   var svg = document.getElementById("concept-svg");
   var viewport = document.getElementById("viewport");
   var staticG = document.getElementById("edges-static");
@@ -91,6 +84,32 @@
   function incidentEdges(id) {
     return graph.edges.filter(function (e) { return e.source === id || e.target === id; });
   }
+  // Two-hop focus paths, tools only: continue one edge past an extension or
+  // MCP intermediate in the same direction of travel (root -> extension ->
+  // tool, researcher -> MCP server -> exposed tool, and the reverses).
+  // provides-command second hops are excluded; commands stay one hop away
+  // from their registering extension.
+  function hop2Edges(id) {
+    var out = [];
+    incidentEdges(id).forEach(function (e1) {
+      if (!focusEdgePasses(e1, id)) return;
+      var fwd = e1.source === id;
+      var mid = fwd ? e1.target : e1.source;
+      var midNode = nodeById[mid];
+      if (!midNode || (midNode.type !== "extension" && midNode.type !== "mcp")) return;
+      incidentEdges(mid).forEach(function (e2) {
+        if (e2 === e1 || !e2.explicit || e2.kind === "provides-command") return;
+        var far;
+        if (fwd) { if (e2.source !== mid) return; far = e2.target; }
+        else { if (e2.target !== mid) return; far = e2.source; }
+        if (far === id) return;
+        var farNode = nodeById[far];
+        if (!farNode || farNode.type === "package") return;
+        out.push({ edge: e2, via: mid, far: far });
+      });
+    });
+    return out;
+  }
   function shortPkg(id) { var s = id.replace(/^package:/, "").replace(/^npm:/, ""); var vat = s.lastIndexOf("@"); if (vat > 0) s = s.slice(0, vat); if (s.charAt(0) === "@" && s.indexOf("/") >= 0) s = s.slice(s.indexOf("/") + 1); return s || id; }
 
 
@@ -105,13 +124,6 @@
       var cursor = 80;
       COL_ORDER[col].forEach(function (cid) {
         var cg0 = document.querySelector('#concept-nodes .concept-box[data-id="' + cid + '"]');
-        if (isContextHidden(cid)) {
-          if (cg0) cg0.style.display = "none";
-          delete CONCEPT_POS[cid]; delete BAR_POS[cid];
-          var bg0 = document.querySelector('.stack-bar[data-concept-bar="' + cid + '"]');
-          if (bg0) bg0.style.display = "none";
-          return;
-        }
         if (cg0) cg0.style.display = "";
         var box = { x: COL_X[col], y: cursor, w: 336, h: 86 };
         CONCEPT_POS[cid] = box;
@@ -206,7 +218,6 @@
     }
 
     var totalH = Math.max(860, Math.ceil((maxBottom + 24) / 20) * 20);
-    MAP_W = state.contextVisible ? 1488 : 1120;
     svg.setAttribute("viewBox", "0 0 " + MAP_W + " " + totalH);
   }
 
@@ -335,23 +346,24 @@
   function renderInstanceEdges() {
     while (instEdges.firstChild) instEdges.removeChild(instEdges.firstChild);
     var drawn = {};
-    var draw = function (e) {
+    var draw = function (e, via) {
       var key = e.source + "|" + e.target + "|" + e.kind;
       if (drawn[key]) return;
-      var cls = "inst-edge kind-" + e.kind + " focused";
+      var cls = "inst-edge kind-" + e.kind + " focused" + (via ? " hop2" : "");
       if (e.target === state.selId) cls += " incoming";
       var a = endpointRect(e.source), b = endpointRect(e.target);
       if (!a || !b) return;
       drawn[key] = drawEdge(instEdges, a, b, { cls: cls, kind: e.kind, source: e.source, target: e.target,
-        marker: e.kind === "inherits-skill-discovery" ? "arr" : "arr-hi",
-        label: e.kind + " \u00b7 " + (e.label || "") + " \u00b7 modes: " + (e.modes || []).join(",") });
+        marker: via ? "arr" : e.kind === "inherits-skill-discovery" ? "arr" : "arr-hi",
+        label: (via ? "2-hop via " + via + " \u00b7 " : "") + e.kind + " \u00b7 " + (e.label || "") + " \u00b7 modes: " + (e.modes || []).join(",") });
     };
     if (state.selType === "instance" && state.selId) {
       var sel = state.selId;
       var inc = incidentEdges(sel).filter(function (e) { return focusEdgePasses(e, sel); });
       // Dashed discovery bundle first so solid links sit on top.
-      inc.filter(function (e) { return e.kind === "inherits-skill-discovery"; }).forEach(draw);
-      inc.filter(function (e) { return e.kind !== "inherits-skill-discovery"; }).forEach(draw);
+      inc.filter(function (e) { return e.kind === "inherits-skill-discovery"; }).forEach(function (e) { draw(e); });
+      inc.filter(function (e) { return e.kind !== "inherits-skill-discovery"; }).forEach(function (e) { draw(e); });
+      hop2Edges(sel).forEach(function (h) { draw(h.edge, h.via); });
     }
     if (state.simulate && state.selType === "instance" && state.selId === ARCH) {
       SIM_TARGETS.forEach(function (tid) {
@@ -395,6 +407,9 @@
       related = {};
       incidentEdges(state.selId).forEach(function (e) {
         related[e.source] = true; related[e.target] = true;
+      });
+      hop2Edges(state.selId).forEach(function (h) {
+        related[h.via] = true; related[h.far] = true;
       });
       related[state.selId] = true;
       if (state.simulate && state.selId === ARCH) {
@@ -519,6 +534,7 @@
     }
     var incident = incidentEdges(n.id).filter(function (e) { return e.explicit; });
     incident.forEach(function (e) { var o = e.source === n.id ? e.target : e.source; if (chips.indexOf(o) < 0) chips.push(o); });
+    hop2Edges(n.id).forEach(function (h) { if (chips.indexOf(h.far) < 0) chips.push(h.far); });
     html += lines.join("") + (chips.length ? '<h3>Related</h3><div class="rel-list">' + chipsFor(chips) + "</div>" : "");
     return html;
   }
@@ -558,25 +574,21 @@
       + "<h2>Inspector</h2>"
       + "<p>Click any card to draw links to its dependency cards (models, skills, tools, MCP servers, packages). Stack bars open a concept's full card stack.</p>"
       + kv([["definitions", "6 AGENT.md + 1 root agent"], ["skills", "7 workspace + 1 private"], ["models", "12 scoped · 6 in use"],
-          ["tools", "12 tools (3 via MCP) + 1 MCP server"], ["local extensions", graph.nodes.filter(function (n) { return n.type === "extension"; }).length], ["packages", graph.nodes.filter(function (n) { return n.type === "package"; }).length], ["mcp servers", 1], ["surface artifacts", graph.nodes.filter(function (n) { return n.type === "surface"; }).length]])
-      + '<p class="note">Agent-designer view: <b>Harness</b> and <b>Surface</b> are off-screen until you tick <b>Harness + Surface</b>, expand all, or follow a link into them. Use <b>Collapse all</b> for the pure concept map.</p>';
+          ["tools", "12 tools (3 via MCP) + 1 MCP server"], ["local extensions", graph.nodes.filter(function (n) { return n.type === "extension"; }).length], ["packages", graph.nodes.filter(function (n) { return n.type === "package"; }).length], ["mcp servers", 1]])
+      + '<p class="note">All 6 structural concepts are on the canvas; stacks stay collapsed until you expand them or follow a focus link into them. Use <b>Collapse all</b> for the pure concept map.</p>';
   }
 
-  function revealContext() {
-    state.contextVisible = true;
-    var t = document.getElementById("context-toggle");
-    if (t) t.checked = true;
-  }
   function ensureDepStacksOpen(id) {
-    [id].concat(incidentEdges(id).reduce(function (a, e) { a.push(e.source, e.target); return a; }, [])).forEach(function (nid) {
-      if (CONTEXT_CONCEPTS.indexOf(ownerConceptOf[nid]) >= 0) revealContext();
-    });
     var oc = ownerConceptOf[id];
     if (oc) state.expandedConcepts[oc] = true;
     incidentEdges(id).forEach(function (e) {
       if (!focusEdgePasses(e, id)) return;
       if (ownerConceptOf[e.source]) state.expandedConcepts[ownerConceptOf[e.source]] = true;
       if (ownerConceptOf[e.target]) state.expandedConcepts[ownerConceptOf[e.target]] = true;
+    });
+    hop2Edges(id).forEach(function (h) {
+      if (ownerConceptOf[h.via]) state.expandedConcepts[ownerConceptOf[h.via]] = true;
+      if (ownerConceptOf[h.far]) state.expandedConcepts[ownerConceptOf[h.far]] = true;
     });
   }
   function selectConcept(id) {
@@ -645,12 +657,7 @@
     });
   });
   document.getElementById("expand-all").addEventListener("click", function () {
-    revealContext();
     Object.keys(CHILDREN_OF).forEach(function (cid) { state.expandedConcepts[cid] = true; });
-    refresh(); renderInspector();
-  });
-  document.getElementById("context-toggle").addEventListener("change", function (ev) {
-    state.contextVisible = ev.target.checked;
     refresh(); renderInspector();
   });
   document.getElementById("theme-toggle").addEventListener("click", function () {

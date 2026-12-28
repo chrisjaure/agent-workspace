@@ -40,11 +40,12 @@ try {
     instEdges: document.querySelectorAll('#instance-edges path').length,
     childChips: document.querySelectorAll('.child-chip').length,
   })`);
-  assert.equal(rest.concepts, 7, "rest: 7 concept boxes");
+  assert.equal(rest.concepts, 6, "rest: 6 concept boxes");
   assert.equal(rest.visibleCards, 7, "rest: 7 cards visible (root agent + 6 definitions)");
   assert.equal(rest.instEdges, 0, "rest: no arrows at rest");
   assert.equal(rest.childChips, 0, "rest: no child chips");
-  assert.equal(rest.visibleConcepts, 5, "rest: Harness + Surface hidden (agent-designer framing)");
+  assert.equal(rest.visibleConcepts, 6, "rest: all 6 concepts visible (Harness always on, Surface removed)");
+  assert.equal(evalJson(`!!document.getElementById('context-toggle')`), false, "rest: no Harness + Surface toggle");
   assert.equal(rest.modeSelect, false, "rest: no mode dropdown");
   console.log("PASS rest");
   shot("shot-rest.png");
@@ -98,6 +99,7 @@ try {
     byKind: ${edgePaths}.reduce((a,p) => { const k = p.getAttribute('data-kind'); a[k] = (a[k]||0)+1; return a; }, {}),
     badTargets: ${edgePaths}.filter(p => { const el = document.querySelector('.inst-node[data-id="' + p.getAttribute('data-target') + '"]'); return !el || el.style.display === 'none'; }).length,
     harnessVisible: document.querySelector('#concept-nodes .concept-box[data-id="harness"]').style.display !== 'none',
+    hop2: ${edgePaths}.filter(p => (p.getAttribute('class') || '').includes('hop2')).length,
   })`);
   assert.equal(rootFocus.byKind["loads-extension"], 4, "root focus: 4 extension links");
   assert.equal(rootFocus.byKind["root-package"] || 0, 0, "root focus: no harness package links");
@@ -105,6 +107,9 @@ try {
   assert.equal(rootFocus.byKind["root-default-model"], 1, "root focus: 1 default-model link");
   assert.equal(rootFocus.badTargets, 0, "root focus: every link lands on a visible card");
   assert.ok(rootFocus.harnessVisible, "root focus: Harness auto-revealed");
+  assert.equal(rootFocus.byKind["provides-tool"], 4, "root focus: 4 hop-2 extension tools (session_search, peer_send, 2 subagents tools)");
+  assert.equal(rootFocus.byKind["provides-command"] || 0, 0, "root focus: no hop-2 commands (tools first)");
+  assert.equal(rootFocus.hop2, 4, "root focus: exactly 4 dashed hop-2 edges");
   console.log("PASS root focus reveals harness");
   shot("shot-focus-root.png");
 
@@ -131,6 +136,26 @@ try {
   })`);
   assert.equal(talkFocus.target, "tool:stop_agent", "talk_to_agent activates stop_agent");
   console.log("PASS talk_to_agent activates stop_agent");
+
+  // Two-hop (tools only), forward: researcher -> MCP server -> exposed tools.
+  click(`document.querySelector('.inst-node[data-id="definition:researcher"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const researcherFocus = evalJson(`JSON.stringify({
+    exposed: ${edgePaths}.filter(p => p.getAttribute('data-kind') === 'mcp-exposes-tool').length,
+    exposedHop2: ${edgePaths}.filter(p => p.getAttribute('data-kind') === 'mcp-exposes-tool' && (p.getAttribute('class') || '').includes('hop2')).length,
+    declaresMcp: ${edgePaths}.filter(p => p.getAttribute('data-kind') === 'declares-mcp').length,
+  })`);
+  assert.equal(researcherFocus.declaresMcp, 1, "researcher focus: 1 hop-1 declares-mcp link");
+  assert.equal(researcherFocus.exposed, 3, "researcher focus: 3 hop-2 MCP-exposed tools");
+  assert.equal(researcherFocus.exposedHop2, 3, "researcher focus: exposed-tool links are hop-2 (dashed)");
+  console.log("PASS researcher two-hop MCP tools");
+
+  // Two-hop, backward: session_search <- session-search extension <- root agent.
+  click(`document.querySelector('.inst-node[data-id="tool:session_search"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const sessionFocus = evalJson(`JSON.stringify({
+    hop2Loads: ${edgePaths}.filter(p => p.getAttribute('data-kind') === 'loads-extension' && (p.getAttribute('class') || '').includes('hop2')).map(p => p.getAttribute('data-source')),
+  })`);
+  assert.deepEqual(sessionFocus.hop2Loads, ["root:agent"], "session_search focus: dashed hop-2 loads-extension from root agent");
+  console.log("PASS session_search two-hop to root agent");
 
   // Regression: concept dimming must follow the drawn arrows (STATIC_SPECS),
   // not the old prototype LINKS. Focusing Harness draws arrows to every other

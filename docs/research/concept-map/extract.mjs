@@ -156,7 +156,6 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
     { id: "package", label: "Packages", scopeNote: "npm packages listed in pi/settings.json (loaded from agent dir)." },
     { id: "extension", label: "Local extensions", scopeNote: "Custom extensions under pi/extensions/, auto-discovered by Pi in every session. Registered tools link extension -> tool." },
     { id: "command", label: "Commands", scopeNote: "Human-run slash commands registered by workspace extensions via registerCommand. Pi built-in commands are not enumerated." },
-    { id: "surface", label: "Surface artifacts", scopeNote: "Zellij config, layouts, plugin aliases, and helper scripts in zellij/ at the repo root." },
   ];
 
   // Root agent node. Pi's default tool selection is read,bash,edit,write:
@@ -637,36 +636,6 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
           });
         }
         pushEdge({ source: extId, target: toolId, kind: "provides-tool", explicit: true, modes: ["subagent", "root"], label: "registerTool" });
-      }
-    }
-  }
-
-  // Surface artifacts: Zellij config, layouts, and scripts in zellij/ at the
-  // repo root. Best-effort: absent dir means no surface nodes.
-  const zellijDir = path.join(workspaceRoot, "zellij");
-  if (existsSync(zellijDir)) {
-    const surfNode = (id, name, label, subtitle, relPath, detail) => pushNode({
-      id, type: "surface", name, label, subtitle, origin: "surface", filePath: relPath, badges: [], summary: {}, detail,
-    });
-    const cfgAbs = path.join(zellijDir, "config.kdl");
-    let aliases = [];
-    if (existsSync(cfgAbs)) {
-      aliases = [...readFileSync(cfgAbs, "utf8").matchAll(/^\s+([a-z][a-z0-9-]*)\s+location="zellij:/gm)].map((m) => m[1]);
-      surfNode("surface:zellij-config", "config.kdl", "Zellij config", `${aliases.length} plugin aliases`, rel(workspaceRoot, cfgAbs), { aliases, bytes: statSync(cfgAbs).size });
-      surfNode("surface:zellij-plugins", "plugins", "Built-in plugins", aliases.join(", "), rel(workspaceRoot, cfgAbs), { aliases });
-      pushEdge({ source: "surface:zellij-config", target: "surface:zellij-plugins", kind: "defines-plugins", explicit: true, modes: ["subagent", "root"], label: "plugins {}" });
-    }
-    const layoutsDir = path.join(zellijDir, "layouts");
-    if (existsSync(layoutsDir)) {
-      for (const f of readdirSync(layoutsDir).filter((f) => f.endsWith(".kdl")).sort()) {
-        const base = f.replace(/\.kdl$/, "");
-        surfNode(`surface:layout:${base}`, f, `Layout ${base}`, "Zellij layout", rel(workspaceRoot, path.join(layoutsDir, f)), { bytes: statSync(path.join(layoutsDir, f)).size });
-      }
-    }
-    const scriptsDir = path.join(zellijDir, "scripts");
-    if (existsSync(scriptsDir)) {
-      for (const f of readdirSync(scriptsDir).filter((f) => statSync(path.join(scriptsDir, f)).isFile()).sort()) {
-        surfNode(`surface:script:${f}`, f, f, "Zellij helper script", rel(workspaceRoot, path.join(scriptsDir, f)), { bytes: statSync(path.join(scriptsDir, f)).size });
       }
     }
   }

@@ -115,21 +115,21 @@ function conceptSVG(c) {
     + `<text class="inst" font-size="12" x="26" y="70">${esc(c.today)}</text></g>`;
 }
 
+const privPill = (text, endX, baseline) => {
+  const w = text.length * 6 + 14;
+  return `<rect x="${endX - w}" y="${baseline - 12}" width="${w}" height="17" rx="4" fill="#059669"/>`
+    + `<text x="${endX - w / 2}" y="${baseline}" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">${esc(text)}</text>`;
+};
+
 function instCardContent(n) {
   const d = n.detail || {}, s = n.summary || {};
   if (n.type === "definition") {
-    const privTag = (d.privateSkills && d.privateSkills.length) ? "+priv skill"
-      : (d.privateTools && d.privateTools.length) ? "+priv tool" : "";
-    const skillsShort = d.skillsPresent ? `skills: ${(d.skills || []).length}` : "7 skills";
-    const subText = `${(d.declaredTools || []).length} tools · mcp ${(d.mcp || []).length ? d.mcp.join(",") : "off"}`;
+    const privTag = (d.privateTools && d.privateTools.length) ? "+priv tool"
+      : (d.privateSkills && d.privateSkills.length) ? "+priv skill" : "";
     return `<text class="inst-title" font-size="13.5" x="20" y="24">${esc(n.name)}</text>`
-      + (privTag ? `<text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">${esc(privTag)}</text>` : "")
-      + `<g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/>`
-      + `<text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text>`
-      + `<text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">${esc(trunc(shortModel(d.model) + " · " + skillsShort, 36))}</text></g>`
-      + `<g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/>`
-      + `<text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text>`
-      + `<text font-size="11.5" x="62" y="69.5" fill="var(--muted)">${esc(trunc(subText, 38))}</text></g>`;
+      + (privTag === "+priv tool" ? privPill(privTag, 324, 24)
+        : privTag ? `<text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">${esc(privTag)}</text>` : "")
+      + `<text font-size="11.5" x="20" y="47" fill="var(--ink)">${esc(trunc(shortModel(d.model), 36))}</text>`;
   }
   if (n.type === "model") {
     const used = (d.referencedCount || 0) > 0;
@@ -148,12 +148,7 @@ function instCardContent(n) {
   if (n.type === "root") {
     return `<text class="inst-title" font-size="13.5" x="20" y="24">collab agent</text>`
       + `<text class="inst-tag" font-size="10" x="324" y="23" text-anchor="end">pi/settings.json</text>`
-      + `<g class="both-row"><rect x="20" y="34" width="40" height="17" rx="4" fill="#059669"/>`
-      + `<text x="40" y="46" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">both</text>`
-      + `<text class="sub-line-text" font-size="11.5" x="68" y="46.5" fill="var(--ink)">muse-ember-1.1 · root default</text></g>`
-      + `<g class="sub-row"><rect x="20" y="57" width="34" height="17" rx="4" fill="#7c3aed"/>`
-      + `<text x="37" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">sub</text>`
-      + `<text font-size="11.5" x="62" y="69.5" fill="var(--muted)">4 pkgs · +codemode</text></g>`;
+      + `<text font-size="11.5" x="20" y="47" fill="var(--ink)">muse-ember-1.1 · root default</text>`;
   }
   if (n.type === "tool") {
     if (n.origin === "mcp") {
@@ -162,7 +157,8 @@ function instCardContent(n) {
     }
     const count = s.declaredByCount ?? (d.declaredByDefinitions || []).length;
     return `<text class="inst-title" font-size="12" x="14" y="21.5">${esc(trunc(n.name, 19))}</text>`
-      + `<text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">${count === 0 ? "priv" : "×" + count}</text>`;
+      + (count === 0 ? privPill("priv", 153, 22)
+        : `<text class="inst-tag" font-size="10" x="153" y="21" text-anchor="end">×${count}</text>`);
   }
   if (n.type === "package") {
     let pl = n.label.replace(/^npm:/, "");
@@ -190,10 +186,10 @@ function instCardContent(n) {
 }
 
 const CARD_DIM = {
-  definition: { w: 336, h: 86 },
+  definition: { w: 336, h: 58 },
   model: { w: 163, h: 40 },
   skill: { w: 336, h: 32 },
-  root: { w: 336, h: 86 },
+  root: { w: 336, h: 58 },
   tool: { w: 163, h: 34 },
   package: { w: 336, h: 32 },
   extension: { w: 336, h: 40 },
@@ -258,9 +254,7 @@ html[data-theme="dark"] { --sim: #4ade80; --mcp: #c084fc; }
 .field-name { font-size: 12.5px; font-weight: 600; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .field-val { font-size: 12.5px; color: var(--muted); margin-top: 3px; word-break: break-word; }
 .mtag { display: inline-block; font-size: 10.5px; font-weight: 700; color: #ffffff; border-radius: 4px; padding: 1.5px 7px; margin-left: 8px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
-.mtag.both { background: #059669; } .mtag.sub { background: #7c3aed; } .mtag.priv { background: #b91c1c; }
-.mode-badge-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 4px; font-size: 12px; color: var(--muted); align-items: center; }
-.mode-badge-row .mtag { margin-left: 0; }
+.mtag.both { background: #059669; } .mtag.sub { background: #7c3aed; } .mtag.priv { background: #059669; }
 .root-note { border: 1.5px solid #7c3aed; background: rgba(124, 58, 237, 0.08); color: var(--ink); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.45; margin: 10px 0; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-word; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
 .sim-banner { border: 1.5px solid var(--sim); color: var(--sim); font-weight: 700; border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
@@ -337,11 +331,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
       <h1>Workspace structure and live launcher config</h1>
       <p class="lede">The 6 structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. No arrows at rest: click a concept or a card to see only its links; click a card to draw links to its dependency cards.</p>
       <div><span class="banner">Declared launcher config · not live session state</span></div>
-      <div class="mode-badge-row" aria-label="Mode badge key">
-        <span><span class="mtag both">both modes</span> model · thinking · skills (both talk_to_agent and peer root)</span>
-        <span><span class="mtag sub">subagent only</span> subagent.tools · subagent.mcp · max_turns enforcement</span>
-        <span><span class="mtag priv">-e both</span> private tools loaded by file path</span>
-      </div>
     </div>
     <div class="controls">
       <button type="button" class="btn" id="collapse-all">Collapse all</button>
@@ -399,23 +388,6 @@ ${concepts.map(conceptSVG).join("\n")}
                 </g>
                 <g id="stack-bars">
 ${stackBarHTML}
-                </g>
-                <g id="legend-card">
-                  <rect x="24" y="192" width="336" height="268" rx="12" fill="var(--surface)" stroke="var(--border)"/>
-                  <text class="legend-title" x="42" y="222">Progressive disclosure</text>
-                  <text class="legend-line" x="42" y="248">▸ Bars stack child cards under a concept.</text>
-                  <text class="legend-line" x="42" y="268">Click a card to draw links to its model,</text>
-                  <text class="legend-line" x="42" y="286">skills, tools, and other dependencies.</text>
-                  <text class="legend-line" x="42" y="312" font-weight="700" fill="var(--ink)">Launch-mode badges on cards &amp; fields</text>
-                  <rect x="42" y="325" width="38" height="17" rx="4" fill="#059669"/>
-                  <text x="1165" y="337" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">both</text>
-                  <text class="legend-line" x="1192" y="338">Both talk_to_agent and peer root</text>
-                  <rect x="42" y="351" width="34" height="17" rx="4" fill="#7c3aed"/>
-                  <text x="1163" y="363" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">sub</text>
-                  <text class="legend-line" x="1192" y="364">subagent.*: peer root ignores these</text>
-                  <text class="legend-line" x="42" y="390">Switch Mode to Peer root to dim purple</text>
-                  <text class="legend-line" x="42" y="408">rows and filter links to root argv.</text>
-                  <text class="legend-line" x="42" y="434" font-weight="700" fill="var(--ink)">★ = root default model · Declared config</text>
                 </g>
                 <g id="edges-static-labels"></g>
               </g>

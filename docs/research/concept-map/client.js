@@ -62,7 +62,6 @@
   // Agent-designer framing: Harness and Surface stay off-screen until asked for
   // (toolbar toggle, Expand all, or a focused link that lands there).
   var CONTEXT_CONCEPTS = ["harness", "surface"];
-  var LEGEND_RECT = { x: 24, y: 0, w: 336, h: 268 };
   var MAP_W = 1120;
   function isContextHidden(cid) { return CONTEXT_CONCEPTS.indexOf(cid) >= 0 && !state.contextVisible; }
   var svg = document.getElementById("concept-svg");
@@ -210,12 +209,6 @@
       colBottoms[col] = cursor;
     }
 
-    // Legend card sits below the Agent definition column (always visible).
-    var legY = (colBottoms[1] || 800) + 26;
-    LEGEND_RECT.y = legY;
-    document.getElementById("legend-card").setAttribute("transform", "translate(0," + (legY - 192) + ")");
-    maxBottom = Math.max(maxBottom, legY + 268);
-
     var totalH = Math.max(860, Math.ceil((maxBottom + 24) / 20) * 20);
     MAP_W = state.contextVisible ? 1488 : 1120;
     svg.setAttribute("viewBox", "0 0 " + MAP_W + " " + totalH);
@@ -279,7 +272,6 @@
     for (var k in CONCEPT_POS) if (hit(CONCEPT_POS[k])) return true;
     for (var j in POS) if (hit(POS[j])) return true;
     for (var b in BAR_POS) if (hit(BAR_POS[b])) return true;
-    if (hit(LEGEND_RECT)) return true;
     return false;
   }
   function bestLabelSpot(candidates, label) {

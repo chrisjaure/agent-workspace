@@ -30,6 +30,10 @@ const NON_COMPONENT_INPUTS = new Set([
 	"docs/research/concept-map/verify.mjs",
 	"docs/research/concept-map/test-extract.mjs",
 	"docs/research/concept-map/README.md",
+	// Concept-map promotion plan; the surface home under surfaces/ does not
+	// exist yet, so no check component claims this path.
+	"surfaces/concept-map/PLAN.md",
+	"surfaces/concept-map/WORKFLOW.md",
 ]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against

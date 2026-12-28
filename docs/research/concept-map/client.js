@@ -14,7 +14,6 @@
 	var concepts = conceptData.concepts,
 		STATIC_SPECS = conceptData.staticSpecs;
 	var OWNER_CONCEPT = conceptData.ownerConcept,
-		PROMPTS = instanceData.samplePrompts,
 		CARD_DIM = instanceData.cardDim;
 	var MCP_EXPOSED = instanceData.mcpExposed || [];
 	var MCP_TOOL_IDS = MCP_EXPOSED.map(function (t) {
@@ -155,18 +154,79 @@
 		],
 	};
 
-	var ARCH = "definition:architect";
-	var SIM_TARGETS = ["skill:mode-clarify", "skill:skill-writing"];
 	var WS_SKILL_IDS = CHILDREN_OF.skill.filter(function (id) {
 		return nodeById[id].detail.origin === "workspace";
 	});
+	function wsSkillName(n) {
+		return (n.detail && n.detail.skillName) || n.name;
+	}
+	var WS_SKILLS = WS_SKILL_IDS.map(function (id) {
+		return { id: id, name: wsSkillName(nodeById[id]) };
+	});
+	var MODEL_IDS = graph.nodes
+		.filter(function (n) {
+			return n.type === "model";
+		})
+		.map(function (n) {
+			return n.detail.modelId;
+		});
+	var MCP_SERVERS = graph.nodes
+		.filter(function (n) {
+			return n.type === "mcp";
+		})
+		.map(function (n) {
+			return n.detail.serverName;
+		});
+	function resolveWsSkillName(raw) {
+		for (var i = 0; i < WS_SKILLS.length; i++) {
+			var nm = WS_SKILLS[i].name;
+			if (raw === nm || raw.endsWith("/" + nm)) return nm;
+		}
+		return null;
+	}
+	function effectiveSkillNames(d) {
+		if (!d.skillsPresent)
+			return WS_SKILLS.map(function (s) {
+				return s.name;
+			});
+		return (d.skills || []).map(resolveWsSkillName).filter(Boolean);
+	}
+	var promptByDef = {};
+	function promptStateFor(node) {
+		var ps = promptByDef[node.id];
+		if (!ps) {
+			var d = node.detail;
+			ps = promptByDef[node.id] = {
+				action: "skills",
+				skills: effectiveSkillNames(d),
+				model: d.model,
+				mcp: (d.mcp || []).slice(),
+			};
+		}
+		return ps;
+	}
+	function isSimulating(defId) {
+		if (state.selType !== "instance" || state.selId !== defId) return false;
+		var node = nodeById[defId];
+		if (!node || node.type !== "definition") return false;
+		var a = promptStateFor(node).skills.slice().sort().join("\n");
+		var b = effectiveSkillNames(node.detail).slice().sort().join("\n");
+		return a !== b;
+	}
+	function simSkillIds(defId) {
+		var ps = promptStateFor(nodeById[defId]);
+		return WS_SKILLS.filter(function (s) {
+			return ps.skills.indexOf(s.name) >= 0;
+		}).map(function (s) {
+			return s.id;
+		});
+	}
 
 	// Default: only the Agent definition stack is open (root agent + 6 definitions); no focus, no arrows.
 	var state = {
 		selType: null,
 		selId: null,
 		expandedConcepts: { "agent-definition": true },
-		simulate: false,
 		tx: 0,
 		ty: 0,
 		k: 1,
@@ -645,7 +705,7 @@
 			return true;
 		}
 		if (e.kind === "inherits-skill-discovery" && e.source === sel) {
-			if (state.simulate && sel === ARCH) return false;
+			if (isSimulating(sel)) return false;
 			return true;
 		}
 		return false;
@@ -705,20 +765,17 @@
 				draw(h.edge, h.via);
 			});
 		}
-		if (
-			state.simulate &&
-			state.selType === "instance" &&
-			state.selId === ARCH
-		) {
-			SIM_TARGETS.forEach(function (tid) {
-				var a = POS[ARCH],
+		if (state.selType === "instance" && isSimulating(state.selId)) {
+			var simSrc = state.selId;
+			simSkillIds(simSrc).forEach(function (tid) {
+				var a = POS[simSrc],
 					b = POS[tid];
 				if (a && b)
 					drawEdge(instEdges, a, b, {
 						cls: "inst-edge sim-edge",
 						kind: "simulated-skill",
 						sim: true,
-						source: ARCH,
+						source: simSrc,
 						target: tid,
 						marker: "arr-sim",
 						label: "Simulated: skills -> " + nodeById[tid].label,
@@ -789,11 +846,12 @@
 				related[h.far] = true;
 			});
 			related[state.selId] = true;
-			if (state.simulate && state.selId === ARCH) {
+			if (isSimulating(state.selId)) {
+				var simIds = simSkillIds(state.selId);
 				WS_SKILL_IDS.forEach(function (id) {
-					if (SIM_TARGETS.indexOf(id) < 0) delete related[id];
+					if (simIds.indexOf(id) < 0) delete related[id];
 				});
-				SIM_TARGETS.forEach(function (id) {
+				simIds.forEach(function (id) {
 					related[id] = true;
 				});
 			}
@@ -813,7 +871,8 @@
 				g.classList.toggle("dimmed-inst", !!related && !related[id]);
 				g.classList.toggle(
 					"sim-target",
-					state.simulate && (id === SIM_TARGETS[0] || id === SIM_TARGETS[1]),
+					isSimulating(state.selId) &&
+						simSkillIds(state.selId).indexOf(id) >= 0,
 				);
 			});
 	}
@@ -824,6 +883,232 @@
 		renderInstanceEdges();
 		renderDynamicEdges();
 		updateClasses();
+	}
+
+	// ---------- prompt templates (browser-only generation from embedded graph) ----------
+	function thinkingNote(d) {
+		return d.thinking
+			? "`" + d.thinking + "`"
+			: "unset (no thinking: line; do not add one)";
+	}
+	function currentSkillsState(d) {
+		if (!d.skillsPresent)
+			return (
+				"skills is currently omitted, so this definition inherits workspace skill discovery (all " +
+				WS_SKILLS.length +
+				" workspace skills in pi/skills/)"
+			);
+		if (!d.skills || d.skills.length === 0)
+			return "skills is currently explicitly set to [] (no workspace skills; discovery is off)";
+		return "skills is currently explicitly set to: " + d.skills.join(", ");
+	}
+	function privateNote(d) {
+		var priv = d.privateSkills || [];
+		if (priv.length)
+			return (
+				"Private skills for this definition (" +
+				priv
+					.map(function (s) {
+						return "`" + s + "`";
+					})
+					.join(", ") +
+				") are passed via --skill and always load regardless of the skills: setting; they are not part of the workspace skills list you write."
+			);
+		return "This definition has no private skills; private skills, when present, always load via --skill regardless of the skills: setting.";
+	}
+	function scopeSkillsPrompt(node, targets) {
+		var d = node.detail,
+			defName = node.name,
+			filePath = d.absPath || node.filePath || "";
+		var yaml = targets.length
+			? "skills:\n" +
+				targets
+					.map(function (s) {
+						return "  - " + s;
+					})
+					.join("\n")
+			: "skills: []";
+		return [
+			"I'd like to narrow down which workspace skills " +
+				defName +
+				" loads. Please edit the frontmatter of " +
+				filePath +
+				" for me.",
+			"Right now " +
+				currentSkillsState(d) +
+				". Its current model is `" +
+				d.model +
+				"` and thinking is " +
+				thinkingNote(d) +
+				(d.privateSkills && d.privateSkills.length
+					? "; " + privateNote(d)
+					: ""),
+			"Here is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so " +
+				(d.privateSkills && d.privateSkills.length
+					? d.privateSkills
+							.map(function (s) {
+								return "`" + s + "`";
+							})
+							.join(", ") + " will still load"
+					: "any private skills will still load") +
+				".",
+			targets.length
+				? "Please write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\n" +
+					yaml +
+					"\n\nThat should leave " +
+					defName +
+					" loading only " +
+					targets
+						.map(function (s) {
+							return "`" + s + "`";
+						})
+						.join(", ") +
+					" from workspace skills, plus its private skills."
+				: "Please write exactly `skills: []` in the frontmatter. That should leave " +
+					defName +
+					" loading no workspace skills at all, plus any private skills.",
+			"Scope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent " +
+				defName +
+				"` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.",
+			"Please preserve everything else exactly as it is: model (`" +
+				d.model +
+				"`), thinking (" +
+				thinkingNote(d) +
+				"), " +
+				(d.maxTurns ? "subagent.max_turns: " + d.maxTurns + ", " : "") +
+				"subagent.tools (" +
+				((d.declaredTools || []).join(", ") || "unset") +
+				"), and subagent.mcp (" +
+				((d.mcp || []).join(", ") || "[]") +
+				"). Edit ONLY the frontmatter in that one file (" +
+				filePath +
+				"): do not touch the body below the closing ---, and do not touch any other file.",
+			"When you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.",
+		].join("\n\n");
+	}
+	function changeModelPrompt(node, targetModel) {
+		var d = node.detail,
+			defName = node.name,
+			filePath = d.absPath || node.filePath || "";
+		return [
+			"Could you switch " +
+				defName +
+				" to a different model? Please edit the frontmatter of " +
+				filePath +
+				".",
+			"It currently uses `" +
+				d.model +
+				"`; I'd like it to use `" +
+				targetModel +
+				"` (full provider-qualified id). The top-level `model:` field applies to both launch modes (talk_to_agent and peer `bench agent " +
+				defName +
+				"`), so this one change covers both.",
+			"Please change only the model line to:\n\nmodel: " +
+				targetModel +
+				"\n\nPreserve everything else exactly: thinking (" +
+				thinkingNote(d) +
+				"), skills (" +
+				(d.skillsPresent
+					? d.skills.length
+						? d.skills.join(", ")
+						: "[]"
+					: "omitted, inheriting workspace discovery") +
+				"), subagent.max_turns (" +
+				(d.maxTurns || "unset") +
+				"), subagent.tools (" +
+				((d.declaredTools || []).join(", ") || "unset") +
+				"), subagent.mcp (" +
+				((d.mcp || []).join(", ") || "[]") +
+				"), and the body below the closing ---. Edit ONLY the frontmatter in that one file and do not touch any other file.",
+			"Briefly report the old and new model when you are done.",
+		].join("\n\n");
+	}
+	function restrictMcpPrompt(node, targets) {
+		var d = node.detail,
+			defName = node.name,
+			filePath = d.absPath || node.filePath || "";
+		var yaml = targets.length
+			? "subagent:\n  mcp:\n" +
+				targets
+					.map(function (s) {
+						return "    - " + s;
+					})
+					.join("\n")
+			: "subagent:\n  mcp: []";
+		var normWild = targets.map(function (s) {
+			return "mcp__" + s.replace(/-/g, "_") + "__*";
+		});
+		var privTools = d.privateTools || [];
+		return [
+			"I'd like to adjust which MCP servers " +
+				defName +
+				" can use in subagent launches. Please edit the frontmatter of " +
+				filePath +
+				".",
+			"It currently declares subagent.mcp as " +
+				(d.mcpPresent ? (d.mcp.length ? d.mcp.join(", ") : "[]") : "unset") +
+				" and subagent.tools as " +
+				((d.declaredTools || []).join(", ") || "unset") +
+				(privTools.length
+					? "; it also has private tool" +
+						(privTools.length > 1 ? "s" : "") +
+						" (" +
+						privTools.join(", ") +
+						") which still load via -e (private tool files) regardless of this change"
+					: "") +
+				". Its model is `" +
+				d.model +
+				"` and thinking is " +
+				thinkingNote(d) +
+				".",
+			"Please write exactly this under subagent: in the frontmatter:\n\n" +
+				yaml +
+				"\n\n" +
+				(targets.length
+					? "With a non-empty list, MCP is scoped to " +
+						targets.join(", ") +
+						" for talk_to_agent launches, and when subagent.tools is non-empty the launcher auto-adds " +
+						normWild
+							.map(function (s) {
+								return "`" + s + "`";
+							})
+							.join(", ") +
+						" wildcard(s) to the compiled tool allowlist unless an exact mcp__" +
+						targets
+							.map(function (s) {
+								return s.replace(/-/g, "_");
+							})
+							.join(", mcp__") +
+						"__... entry is already present in subagent.tools."
+					: "Writing mcp: [] disables MCP for talk_to_agent launches (--no-mcp in subagent mode); there will be no mcp__ tools in the compiled allowlist."),
+			"Two rules worth noting: subagent.mcp (and subagent.tools) apply ONLY to talk_to_agent launches; peer root launches (`bench agent " +
+				defName +
+				'`) ignore them entirely (root argv omits --tools and --no-mcp). And a non-empty mcp together with subagent.tools: [] fails launch compile ("no tools can load them"), so do NOT set subagent.tools: [] as part of this change.',
+			"Preserve everything else exactly: model (`" +
+				d.model +
+				"`), thinking (" +
+				thinkingNote(d) +
+				"), skills (" +
+				(d.skillsPresent
+					? d.skills.length
+						? d.skills.join(", ")
+						: "[]"
+					: "omitted, inheriting workspace discovery") +
+				"), subagent.max_turns (" +
+				(d.maxTurns || "unset") +
+				"), subagent.tools (" +
+				((d.declaredTools || []).join(", ") || "unset") +
+				") unchanged (note the wildcard behaviour above in your reply instead of editing tools), and the body below the closing ---. Edit ONLY the frontmatter in that one file (" +
+				filePath +
+				") and do not touch any other file.",
+			"Briefly report the new subagent.mcp list, whether a wildcard was/is expected to be auto-added, and confirm the preserved fields were left unchanged.",
+		].join("\n\n");
+	}
+	function generatePrompt(node) {
+		var ps = promptStateFor(node);
+		if (ps.action === "model") return changeModelPrompt(node, ps.model);
+		if (ps.action === "mcp") return restrictMcpPrompt(node, ps.mcp);
+		return scopeSkillsPrompt(node, ps.skills);
 	}
 
 	// ---------- inspector ----------
@@ -860,7 +1145,7 @@
 		);
 	}
 	function simBanner() {
-		if (!state.simulate) return "";
+		if (!isSimulating(state.selId)) return "";
 		return (
 			'<div class="sim-banner" id="sim-banner"><span>Simulation preview · no files changed</span>' +
 			'<button type="button" class="btn" id="reset-sim">Reset simulation</button></div>'
@@ -871,14 +1156,15 @@
 			d.mcp && d.mcp.length
 				? d.mcp.join(", ")
 				: "[] (--no-mcp in subagent; ignored in peer root)";
-		var skillVal =
-			state.simulate && defId === ARCH
-				? "SIMULATION PREVIEW: skills: [mode-clarify, skill-writing] (--no-skills on, discovery off)"
-				: d.skillsPresent
-					? "Explicit skills: " +
-						((d.skills || []).join(", ") || "[] (none)") +
-						" — workspace discovery off (--no-skills)."
-					: "Inherits all 7 workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
+		var skillVal = isSimulating(defId)
+			? "SIMULATION PREVIEW: skills: [" +
+				promptStateFor(nodeById[defId]).skills.join(", ") +
+				"] (--no-skills on, discovery off)"
+			: d.skillsPresent
+				? "Explicit skills: " +
+					((d.skills || []).join(", ") || "[] (none)") +
+					" — workspace discovery off (--no-skills)."
+				: "Inherits all 7 workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
 		var rows = [
 			["model", '<span class="mtag both">both modes</span>', d.model || ""],
 			[
@@ -923,6 +1209,78 @@
 			})
 			.join("");
 	}
+	function promptControlsHtml(node) {
+		var d = node.detail,
+			ps = promptStateFor(node);
+		var opt = function (v, label) {
+			return (
+				'<option value="' +
+				esc(v) +
+				'"' +
+				(ps.action === v ? " selected" : "") +
+				">" +
+				esc(label) +
+				"</option>"
+			);
+		};
+		var html =
+			'<div class="prompt-controls"><label>Action <select id="prompt-action">' +
+			opt("skills", "Scope skills") +
+			opt("model", "Change model") +
+			opt("mcp", "Restrict MCP") +
+			"</select></label></div>";
+		if (ps.action === "model") {
+			var models = MODEL_IDS.slice();
+			if (models.indexOf(d.model) < 0) models.push(d.model);
+			html +=
+				'<div class="prompt-checks"><label>Model <select id="prompt-model">' +
+				models
+					.map(function (m) {
+						return (
+							'<option value="' +
+							esc(m) +
+							'"' +
+							(ps.model === m ? " selected" : "") +
+							">" +
+							esc(m) +
+							"</option>"
+						);
+					})
+					.join("") +
+				"</select></label></div>";
+		} else if (ps.action === "mcp") {
+			html +=
+				'<div class="prompt-checks" id="prompt-targets">' +
+				MCP_SERVERS.map(function (s) {
+					return (
+						'<label><input type="checkbox" class="prompt-mcp" value="' +
+						esc(s) +
+						'"' +
+						(ps.mcp.indexOf(s) >= 0 ? " checked" : "") +
+						"> " +
+						esc(s) +
+						"</label>"
+					);
+				}).join("") +
+				'</div><p class="note">Uncheck all to write mcp: [] (disables MCP in subagent launches; peer root launches ignore subagent.mcp either way).</p>';
+		} else {
+			html +=
+				'<div class="prompt-checks" id="prompt-targets">' +
+				WS_SKILLS.map(function (s) {
+					return (
+						'<label><input type="checkbox" class="prompt-skill" value="' +
+						esc(s.name) +
+						'"' +
+						(ps.skills.indexOf(s.name) >= 0 ? " checked" : "") +
+						"> " +
+						esc(s.name) +
+						"</label>"
+					);
+				}).join("") +
+				'</div><p class="note">Checked skills are simulated on the canvas (green links) when they differ from the current setting. Private skills always load via --skill and are not part of this list.</p>';
+		}
+		return html;
+	}
 	function definitionInspector(n) {
 		var d = n.detail;
 		var html =
@@ -943,9 +1301,10 @@
 			"</div>";
 
 		html +=
-			'<details class="prompt-box" open><summary>Generated prompt preview (skills scoping sample)</summary>' +
+			'<details class="prompt-box" open><summary>Generated prompt (copy-paste handoff)</summary>' +
+			promptControlsHtml(n) +
 			'<textarea class="prompt" id="prompt-preview" readonly>' +
-			esc(PROMPTS[n.id] || "") +
+			esc(generatePrompt(n)) +
 			"</textarea>" +
 			'<div style="margin-top:8px"><button type="button" class="btn" id="copy-prompt">Copy prompt</button><span class="copy-status" id="copy-status"></span></div></details>';
 		return html;
@@ -1199,25 +1558,13 @@
 	function clearAll() {
 		state.selType = null;
 		state.selId = null;
-		if (state.simulate) setSimulate(false);
 		refresh();
 		renderInspector();
 	}
-	function setSimulate(on) {
-		state.simulate = on;
-		var btn = document.getElementById("simulate-btn");
-		btn.setAttribute("aria-pressed", on ? "true" : "false");
-		btn.textContent = on
-			? "Reset simulation"
-			: "Simulate: scope architect to 2 skills";
-		if (on) {
-			state.selType = "instance";
-			state.selId = ARCH;
-			["agent-definition", "skill", "model", "tool"].forEach(function (cid) {
-				state.expandedConcepts[cid] = true;
-			});
-			ensureDepStacksOpen(ARCH);
-		}
+	function resetPromptSkills() {
+		var node = nodeById[state.selId];
+		if (!node || node.type !== "definition") return;
+		promptStateFor(node).skills = effectiveSkillNames(node.detail);
 		refresh();
 		renderInspector();
 	}
@@ -1287,17 +1634,12 @@
 			root.setAttribute("data-theme", dark ? "dark" : "light");
 			this.setAttribute("aria-pressed", dark ? "true" : "false");
 		});
-	document
-		.getElementById("simulate-btn")
-		.addEventListener("click", function () {
-			setSimulate(!state.simulate);
-		});
 	inspector.addEventListener("click", function (ev) {
 		var t = ev.target;
 		var inst = t.closest ? t.closest("[data-inst]") : null;
 		var conc = t.closest ? t.closest("[data-concept]") : null;
 		if (t.closest && t.closest("#reset-sim")) {
-			setSimulate(false);
+			resetPromptSkills();
 			return;
 		}
 		if (t.closest && t.closest("#trace-reset")) {
@@ -1351,6 +1693,34 @@
 				fallback();
 			}
 		}
+	});
+	inspector.addEventListener("change", function (ev) {
+		var t = ev.target;
+		var node = nodeById[state.selId];
+		if (!node || node.type !== "definition") return;
+		var ps = promptStateFor(node);
+		if (t.id === "prompt-action") {
+			ps.action = t.value;
+			renderInspector();
+			return;
+		}
+		var checkedValues = function (cls) {
+			return Array.prototype.filter
+				.call(inspector.querySelectorAll("." + cls), function (el) {
+					return el.checked;
+				})
+				.map(function (el) {
+					return el.value;
+				});
+		};
+		if (t.classList && t.classList.contains("prompt-skill"))
+			ps.skills = checkedValues("prompt-skill");
+		else if (t.id === "prompt-model") ps.model = t.value;
+		else if (t.classList && t.classList.contains("prompt-mcp"))
+			ps.mcp = checkedValues("prompt-mcp");
+		else return;
+		refresh();
+		renderInspector();
 	});
 	document.addEventListener("keydown", function (ev) {
 		if (ev.key === "Escape") clearAll();

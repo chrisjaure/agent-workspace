@@ -113,17 +113,96 @@ try {
 	console.log("PASS focus architect");
 	shot("shot-focus-architect.png");
 
-	click(
-		`document.getElementById('simulate-btn').dispatchEvent(new MouseEvent('click', {bubbles:true}))`,
-	);
+	// Skills picker drives the simulation: uncheck all but mode-clarify + skill-writing.
+	// Re-query per click: each change re-renders the inspector (detaches prior nodes).
+	click(`(() => {
+    const keep = ['mode-clarify', 'skill-writing'];
+    let guard = 0;
+    while (guard++ < 20) {
+      const cb = [...document.querySelectorAll('.prompt-skill')].find(c => c.checked && !keep.includes(c.value));
+      if (!cb) break;
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+  })()`);
 	const sim = evalJson(`JSON.stringify({
     simPaths: ${edgePaths}.filter(p => p.getAttribute('data-sim') === 'true').length,
-    banner: document.body.textContent.includes('Simulation preview'),
+    inheritsPaths: ${edgePaths}.filter(p => (p.getAttribute('data-kind') || '').includes('inherits-skill-discovery')).length,
+    banner: !!document.getElementById('sim-banner'),
+    prompt: document.getElementById('prompt-preview').value,
   })`);
 	assert.equal(sim.simPaths, 2, "simulate: 2 simulated-skill links");
+	assert.equal(
+		sim.inheritsPaths,
+		0,
+		"simulate: inherited-skill links suppressed",
+	);
 	assert.ok(sim.banner, "simulate: banner shown");
+	assert.ok(
+		sim.prompt.includes("- mode-clarify"),
+		"simulate prompt lists mode-clarify",
+	);
+	assert.ok(
+		sim.prompt.includes("- skill-writing"),
+		"simulate prompt lists skill-writing",
+	);
+	assert.ok(
+		!sim.prompt.includes("- documentation"),
+		"simulate prompt omits unchecked skills",
+	);
 	console.log("PASS simulate");
 	shot("shot-simulate.png");
+
+	click(
+		`document.getElementById('reset-sim').dispatchEvent(new MouseEvent('click', {bubbles:true}))`,
+	);
+	const afterReset = evalJson(
+		`(${edgePaths}).filter(p => p.getAttribute('data-sim') === 'true').length`,
+	);
+	assert.equal(afterReset, 0, "simulate reset: no simulated links");
+
+	// Prompt builders: Change model and Restrict MCP generate from the picker, in-browser.
+	click(
+		`(() => { const a = document.getElementById('prompt-action'); a.value = 'model'; a.dispatchEvent(new Event('change', {bubbles:true})); })()`,
+	);
+	click(
+		`(() => { const s = document.getElementById('prompt-model'); s.value = 'opencode-go/muse-ember-1.1'; s.dispatchEvent(new Event('change', {bubbles:true})); })()`,
+	);
+	const modelPrompt = evalJson(
+		`document.getElementById('prompt-preview').value`,
+	);
+	assert.ok(
+		modelPrompt.includes("switch architect to a different model"),
+		"model prompt names the definition",
+	);
+	assert.ok(
+		modelPrompt.includes("model: opencode-go/muse-ember-1.1"),
+		"model prompt writes the picked model",
+	);
+	assert.ok(
+		modelPrompt.includes("/agents/architect/AGENT.md"),
+		"model prompt targets the definition file",
+	);
+	click(
+		`(() => { const a = document.getElementById('prompt-action'); a.value = 'mcp'; a.dispatchEvent(new Event('change', {bubbles:true})); })()`,
+	);
+	click(`document.querySelector('.prompt-mcp').click()`);
+	const mcpOn = evalJson(`document.getElementById('prompt-preview').value`);
+	assert.ok(
+		mcpOn.includes("- parallel-mcp-custom"),
+		"mcp prompt lists the checked server",
+	);
+	assert.ok(
+		mcpOn.includes("mcp__parallel_mcp_custom__*"),
+		"mcp prompt notes the auto-added wildcard",
+	);
+	click(`document.querySelector('.prompt-mcp').click()`);
+	const mcpOff = evalJson(`document.getElementById('prompt-preview').value`);
+	assert.ok(
+		mcpOff.includes("mcp: []"),
+		"mcp prompt with none checked writes mcp: []",
+	);
+	console.log("PASS prompt builders");
 
 	click(
 		`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))`,

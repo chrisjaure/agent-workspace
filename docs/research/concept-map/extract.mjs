@@ -135,6 +135,8 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
     { id: "tool", label: "Tools", scopeNote: "Plain tool names from subagent.tools, root defaultTools (+mod), and private scoped tools. MCP wildcards are modeled on MCP server nodes and in compiledToolTokens." },
     { id: "mcp", label: "MCP servers", scopeNote: "Servers in pi/mcp.json. subagent.mcp scoping applies only to talk_to_agent launches; mcp: [] passes --no-mcp there." },
     { id: "package", label: "Packages", scopeNote: "npm packages listed in pi/settings.json (loaded from agent dir)." },
+    { id: "extension", label: "Local extensions", scopeNote: "Custom extensions under pi/extensions/, auto-discovered by Pi in every session. Registered tools link extension -> tool." },
+    { id: "surface", label: "Surface artifacts", scopeNote: "Zellij config, layouts, plugin aliases, and helper scripts in zellij/ at the repo root." },
   ];
 
   // Root collaborator node
@@ -516,6 +518,93 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
   }
   for (const t of rootPlainTools) {
     pushEdge({ source: "root:collaborator", target: `tool:${t}`, kind: "root-default-tool", explicit: true, modes: ["root"], label: "defaultTools" });
+  }
+
+  // Local extensions under pi/extensions (auto-discovered by Pi in every session).
+  // Entries: top-level *.ts files and directories containing index.ts (lib/ and
+  // config-only dirs such as pi-permission-system/ are not entry points).
+  const extRoot = path.join(workspaceRoot, "pi/extensions");
+  const registeredNames = (files, kind) => {
+    const re = new RegExp("register" + kind + "\\(\\{\\s*name:\\s*\"([^\"]+)\"", "g");
+    const names = [];
+    for (const f of files) {
+      for (const m of readFileSync(f, "utf8").matchAll(re)) if (!names.includes(m[1])) names.push(m[1]);
+    }
+    return names;
+  };
+  if (existsSync(extRoot)) {
+    const knownToolIds = new Set(nodes.filter((n) => n.type === "tool").map((n) => n.id));
+    for (const entry of readdirSync(extRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const entryPath = path.join(extRoot, entry.name);
+      let files = null;
+      let extName = null;
+      let entryRel = null;
+      if (entry.isFile() && entry.name.endsWith(".ts")) {
+        files = [entryPath];
+        extName = entry.name.replace(/\.ts$/, "");
+        entryRel = rel(workspaceRoot, entryPath);
+      } else if (entry.isDirectory() && existsSync(path.join(entryPath, "index.ts"))) {
+        files = readdirSync(entryPath, { recursive: true }).filter((f) => f.endsWith(".ts")).map((f) => path.join(entryPath, f));
+        extName = entry.name;
+        entryRel = rel(workspaceRoot, path.join(entryPath, "index.ts"));
+      } else {
+        continue;
+      }
+      const tools = registeredNames(files, "Tool");
+      const commands = [];
+      for (const f of files) for (const m of readFileSync(f, "utf8").matchAll(/registerCommand\("([^"]+)"/g)) if (!commands.includes(m[1])) commands.push(m[1]);
+      const provides = tools.length ? `provides ${tools.join(", ")}` : commands.length ? `command /${commands.join(", /")}` : "local extension";
+      const extId = `extension:${extName}`;
+      pushNode({
+        id: extId, type: "extension", name: extName, label: extName, subtitle: provides,
+        origin: "extension", filePath: entryRel, badges: [],
+        summary: { provides: tools.join(", ") || commands.map((c) => "/" + c).join(", ") || "(none)" },
+        detail: { entry: entryRel, tools, commands },
+      });
+      pushEdge({ source: "root:collaborator", target: extId, kind: "loads-extension", explicit: true, modes: ["subagent", "root"], label: "pi/extensions" });
+      for (const t of tools) {
+        const toolId = `tool:${t}`;
+        if (!knownToolIds.has(toolId)) {
+          knownToolIds.add(toolId);
+          pushNode({
+            id: toolId, type: "tool", name: t, label: t, subtitle: `via ${extName} extension`,
+            origin: "extension", filePath: entryRel, badges: [], summary: {},
+            detail: { providedBy: extName },
+          });
+        }
+        pushEdge({ source: extId, target: toolId, kind: "provides-tool", explicit: true, modes: ["subagent", "root"], label: "registerTool" });
+      }
+    }
+  }
+
+  // Surface artifacts: Zellij config, layouts, and scripts in zellij/ at the
+  // repo root. Best-effort: absent dir means no surface nodes.
+  const zellijDir = path.join(workspaceRoot, "zellij");
+  if (existsSync(zellijDir)) {
+    const surfNode = (id, name, label, subtitle, relPath, detail) => pushNode({
+      id, type: "surface", name, label, subtitle, origin: "surface", filePath: relPath, badges: [], summary: {}, detail,
+    });
+    const cfgAbs = path.join(zellijDir, "config.kdl");
+    let aliases = [];
+    if (existsSync(cfgAbs)) {
+      aliases = [...readFileSync(cfgAbs, "utf8").matchAll(/^\s+([a-z][a-z0-9-]*)\s+location="zellij:/gm)].map((m) => m[1]);
+      surfNode("surface:zellij-config", "config.kdl", "Zellij config", `${aliases.length} plugin aliases`, rel(workspaceRoot, cfgAbs), { aliases, bytes: statSync(cfgAbs).size });
+      surfNode("surface:zellij-plugins", "plugins", "Built-in plugins", aliases.join(", "), rel(workspaceRoot, cfgAbs), { aliases });
+      pushEdge({ source: "surface:zellij-config", target: "surface:zellij-plugins", kind: "defines-plugins", explicit: true, modes: ["subagent", "root"], label: "plugins {}" });
+    }
+    const layoutsDir = path.join(zellijDir, "layouts");
+    if (existsSync(layoutsDir)) {
+      for (const f of readdirSync(layoutsDir).filter((f) => f.endsWith(".kdl")).sort()) {
+        const base = f.replace(/\.kdl$/, "");
+        surfNode(`surface:layout:${base}`, f, `Layout ${base}`, "Zellij layout", rel(workspaceRoot, path.join(layoutsDir, f)), { bytes: statSync(path.join(layoutsDir, f)).size });
+      }
+    }
+    const scriptsDir = path.join(zellijDir, "scripts");
+    if (existsSync(scriptsDir)) {
+      for (const f of readdirSync(scriptsDir).filter((f) => statSync(path.join(scriptsDir, f)).isFile()).sort()) {
+        surfNode(`surface:script:${f}`, f, f, "Zellij helper script", rel(workspaceRoot, path.join(scriptsDir, f)), { bytes: statSync(path.join(scriptsDir, f)).size });
+      }
+    }
   }
 
   // Sanity: no dangling edge endpoints, no duplicate node ids

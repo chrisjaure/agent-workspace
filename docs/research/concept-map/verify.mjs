@@ -34,6 +34,7 @@ try {
 
   const rest = evalJson(`JSON.stringify({
     concepts: document.querySelectorAll('#concept-nodes .concept-box').length,
+    visibleConcepts: Array.from(document.querySelectorAll('#concept-nodes .concept-box')).filter(g => g.style.display !== 'none').length,
     visibleCards: (${visibleCards}).length,
     instEdges: document.querySelectorAll('#instance-edges path').length,
     childChips: document.querySelectorAll('.child-chip').length,
@@ -42,6 +43,7 @@ try {
   assert.equal(rest.visibleCards, 7, "rest: 7 cards visible (collab + 6 definitions)");
   assert.equal(rest.instEdges, 0, "rest: no arrows at rest");
   assert.equal(rest.childChips, 0, "rest: no child chips");
+  assert.equal(rest.visibleConcepts, 4, "rest: Harness + Surface hidden (agent-designer framing)");
   console.log("PASS rest");
   shot("shot-rest.png");
 
@@ -69,6 +71,19 @@ try {
   const cleared = evalJson(`(${edgePaths}).length`);
   assert.equal(cleared, 0, "Escape clears all links");
   console.log("PASS escape clears");
+
+  click(`document.querySelector('.inst-node[data-id="root:collaborator"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+  const rootFocus = evalJson(`JSON.stringify({
+    byKind: ${edgePaths}.reduce((a,p) => { const k = p.getAttribute('data-kind'); a[k] = (a[k]||0)+1; return a; }, {}),
+    badTargets: ${edgePaths}.filter(p => { const el = document.querySelector('.inst-node[data-id="' + p.getAttribute('data-target') + '"]'); return !el || el.style.display === 'none'; }).length,
+    harnessVisible: document.querySelector('#concept-nodes .concept-box[data-id="harness"]').style.display !== 'none',
+  })`);
+  assert.equal(rootFocus.byKind["loads-extension"], 4, "root focus: 4 extension links");
+  assert.equal(rootFocus.byKind["root-package"], 4, "root focus: 4 package links");
+  assert.equal(rootFocus.badTargets, 0, "root focus: every link lands on a visible card");
+  assert.ok(rootFocus.harnessVisible, "root focus: Harness auto-revealed");
+  console.log("PASS root focus reveals harness");
+  shot("shot-focus-root.png");
 
   const errors = run("errors").trim();
   assert.ok(!errors || /no errors/i.test(errors), "no browser errors, got: " + errors.slice(0, 400));

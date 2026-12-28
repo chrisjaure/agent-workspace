@@ -32,14 +32,17 @@
     "tool": graph.nodes.filter(function (n) { return n.type === "tool" && MCP_TOOL_IDS.indexOf(n.id) < 0; }).sort(function (a, b) {
       return ((b.summary.declaredByCount || 0) - (a.summary.declaredByCount || 0)) || a.name.localeCompare(b.name);
     }).map(function (n) { return n.id; }).concat(["mcp:parallel-mcp-custom"]).concat(MCP_TOOL_IDS),
-    "harness": graph.nodes.filter(function (n) { return n.type === "package"; }).map(function (n) { return n.id; })
+    "harness": graph.nodes.filter(function (n) { return n.type === "extension"; }).map(function (n) { return n.id; })
+      .concat(graph.nodes.filter(function (n) { return n.type === "package"; }).map(function (n) { return n.id; })),
+    "surface": graph.nodes.filter(function (n) { return n.type === "surface"; }).sort(function (a, b) { return a.label.localeCompare(b.label); }).map(function (n) { return n.id; })
   };
   var BAR_LABELS = {
     "agent-definition": ["6 definitions + collab agent", "6 definitions + collab agent"],
     "skill": ["7 workspace + 1 private skills", "8 skill cards"],
     "model": ["12 models (3 in use)", "12 model cards"],
     "tool": ["12 tools (3 via MCP) + 1 MCP server", "12 tools (3 via MCP) + 1 MCP server"],
-    "harness": ["4 packages", "4 package cards"]
+    "harness": [graph.nodes.filter(function (n) { return n.type === "extension"; }).length + " extensions + " + graph.nodes.filter(function (n) { return n.type === "package"; }).length + " packages", "harness cards"],
+    "surface": [graph.nodes.filter(function (n) { return n.type === "surface"; }).length + " Zellij artifacts", "surface cards"]
   };
 
   var ARCH = "definition:architect";
@@ -51,10 +54,17 @@
     selType: null, selId: null, mode: "all",
     expandedConcepts: { "agent-definition": true },
     simulate: false,
+    contextVisible: false,
     tx: 0, ty: 0, k: 1
   };
 
   var POS = {}, CONCEPT_POS = {}, BAR_POS = {};
+  // Agent-designer framing: Harness and Surface stay off-screen until asked for
+  // (toolbar toggle, Expand all, or a focused link that lands there).
+  var CONTEXT_CONCEPTS = ["harness", "surface"];
+  var LEGEND_RECT = { x: 24, y: 0, w: 336, h: 268 };
+  var MAP_W = 1120;
+  function isContextHidden(cid) { return CONTEXT_CONCEPTS.indexOf(cid) >= 0 && !state.contextVisible; }
   var svg = document.getElementById("concept-svg");
   var viewport = document.getElementById("viewport");
   var staticG = document.getElementById("edges-static");
@@ -93,9 +103,19 @@
     graph.nodes.forEach(function (n) { placeGroup(n.id, 0, 0, false); });
 
     var maxBottom = 800;
+    var colBottoms = {};
     for (var col = 1; col <= 4; col++) {
       var cursor = 80;
       COL_ORDER[col].forEach(function (cid) {
+        var cg0 = document.querySelector('#concept-nodes .concept-box[data-id="' + cid + '"]');
+        if (isContextHidden(cid)) {
+          if (cg0) cg0.style.display = "none";
+          delete CONCEPT_POS[cid]; delete BAR_POS[cid];
+          var bg0 = document.querySelector('.stack-bar[data-concept-bar="' + cid + '"]');
+          if (bg0) bg0.style.display = "none";
+          return;
+        }
+        if (cg0) cg0.style.display = "";
         var box = { x: COL_X[col], y: cursor, w: 336, h: 86 };
         CONCEPT_POS[cid] = box;
         conceptById[cid].box = box;
@@ -187,15 +207,18 @@
         }
         maxBottom = Math.max(maxBottom, box.y + box.h);
       });
+      colBottoms[col] = cursor;
     }
 
-    // Legend card sits directly below the surface concept box in col 4.
-    var legY = CONCEPT_POS.surface.y + 112;
+    // Legend card sits below the Agent definition column (always visible).
+    var legY = (colBottoms[1] || 800) + 26;
+    LEGEND_RECT.y = legY;
     document.getElementById("legend-card").setAttribute("transform", "translate(0," + (legY - 192) + ")");
     maxBottom = Math.max(maxBottom, legY + 268);
 
     var totalH = Math.max(860, Math.ceil((maxBottom + 24) / 20) * 20);
-    svg.setAttribute("viewBox", "0 0 1488 " + totalH);
+    MAP_W = state.contextVisible ? 1488 : 1120;
+    svg.setAttribute("viewBox", "0 0 " + MAP_W + " " + totalH);
   }
 
 
@@ -256,8 +279,7 @@
     for (var k in CONCEPT_POS) if (hit(CONCEPT_POS[k])) return true;
     for (var j in POS) if (hit(POS[j])) return true;
     for (var b in BAR_POS) if (hit(BAR_POS[b])) return true;
-    var legY = CONCEPT_POS.surface.y + 112;
-    if (hit({ x: 1128, y: legY, w: 336, h: 268 })) return true;
+    if (hit(LEGEND_RECT)) return true;
     return false;
   }
   function bestLabelSpot(candidates, label) {
@@ -550,11 +572,19 @@
       + "<h2>Inspector</h2>"
       + "<p>Click any card to draw links to its dependency cards (models, skills, tools, MCP servers, packages). Stack bars open a concept's full card stack.</p>"
       + kv([["definitions", "6 AGENT.md + 1 collab agent"], ["skills", "7 workspace + 1 private"], ["models", "12 enabled · 3 in use"],
-          ["tools", "12 tools (3 via MCP) + 1 MCP server"], ["packages", 4], ["mcp servers", 1]])
-      + '<p class="note">Stacks stay closed unless needed. Use <b>Collapse all</b> for the pure 6-concept map.</p>';
+          ["tools", "12 tools (3 via MCP) + 1 MCP server"], ["local extensions", graph.nodes.filter(function (n) { return n.type === "extension"; }).length], ["packages", graph.nodes.filter(function (n) { return n.type === "package"; }).length], ["mcp servers", 1], ["surface artifacts", graph.nodes.filter(function (n) { return n.type === "surface"; }).length]])
+      + '<p class="note">Agent-designer view: <b>Harness</b> and <b>Surface</b> are off-screen until you tick <b>Harness + Surface</b>, expand all, or follow a link into them. Use <b>Collapse all</b> for the pure concept map.</p>';
   }
 
+  function revealContext() {
+    state.contextVisible = true;
+    var t = document.getElementById("context-toggle");
+    if (t) t.checked = true;
+  }
   function ensureDepStacksOpen(id) {
+    [id].concat(incidentEdges(id).reduce(function (a, e) { a.push(e.source, e.target); return a; }, [])).forEach(function (nid) {
+      if (CONTEXT_CONCEPTS.indexOf(ownerConceptOf[nid]) >= 0) revealContext();
+    });
     var oc = ownerConceptOf[id];
     if (oc) state.expandedConcepts[oc] = true;
     incidentEdges(id).forEach(function (e) {
@@ -628,7 +658,12 @@
     });
   });
   document.getElementById("expand-all").addEventListener("click", function () {
+    revealContext();
     Object.keys(CHILDREN_OF).forEach(function (cid) { state.expandedConcepts[cid] = true; });
+    refresh(); renderInspector();
+  });
+  document.getElementById("context-toggle").addEventListener("change", function (ev) {
+    state.contextVisible = ev.target.checked;
     refresh(); renderInspector();
   });
   document.getElementById("theme-toggle").addEventListener("click", function () {
@@ -707,7 +742,7 @@
     if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; svg.classList.add("dragging"); }
     if (drag.moved) {
       if (!drag.captured) { drag.captured = true; try { svg.setPointerCapture(ev.pointerId); } catch (e) {} }
-      var scale = (svg.clientWidth || 1488) / 1488;
+      var scale = (svg.clientWidth || MAP_W) / MAP_W;
       state.tx = drag.tx + dx / scale; state.ty = drag.ty + dy / scale; applyTransform();
     }
   });

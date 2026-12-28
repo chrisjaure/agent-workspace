@@ -37,8 +37,8 @@ const TODAY = {
   skill: `Today: ${byType("skill").filter((n) => n.detail.origin === "workspace").length} workspace + ${byType("skill").filter((n) => n.detail.origin === "private").length} private`,
   model: `Today: ${byType("model").length} enabled · ${usedModels} in use`,
   tool: "Today: 12 tools (3 via MCP) + 1 MCP server",
-  harness: "Today: Pi · 4 packages",
-  surface: "Today: Zellij (TUI)",
+  harness: `Today: Pi · ${byType("extension").length} local extensions · ${byType("package").length} packages`,
+  surface: `Today: Zellij · ${byType("surface").length} config artifacts · off by default`,
 };
 concepts.forEach((c) => { c.today = TODAY[c.id] || `Today: ${c.inst}`; });
 
@@ -63,6 +63,8 @@ const OWNER_CONCEPT = {
   tool: "tool",
   root: "agent-definition",
   package: "harness",
+  extension: "harness",
+  surface: "surface",
   mcp: "tool",
 };
 
@@ -171,6 +173,15 @@ function instCardContent(n) {
     return `<text class="inst-title" font-size="11.5" x="16" y="20.5">${esc(trunc(pl, 36))}</text>`
       + `<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">pkg</text>`;
   }
+  if (n.type === "extension") {
+    return `<text class="inst-title" font-size="12" x="16" y="17">${esc(trunc(n.label, 30))}</text>`
+      + `<text class="inst-tag" font-size="10" x="326" y="17" text-anchor="end">ext</text>`
+      + `<text class="inst-sub" font-size="10.5" x="16" y="33">${esc(trunc(n.subtitle, 42))}</text>`;
+  }
+  if (n.type === "surface") {
+    return `<text class="inst-title" font-size="12" x="16" y="21.5">${esc(trunc(n.label, 36))}</text>`
+      + `<text class="inst-tag" font-size="10" x="326" y="21" text-anchor="end">zellij</text>`;
+  }
   if (n.type === "mcp") {
     return `<text class="inst-title" font-size="11.5" x="16" y="20.5">${esc(trunc(n.label, 36))}</text>`
       + `<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">MCP · 1 user</text>`;
@@ -185,6 +196,8 @@ const CARD_DIM = {
   root: { w: 336, h: 86 },
   tool: { w: 163, h: 34 },
   package: { w: 336, h: 32 },
+  extension: { w: 336, h: 40 },
+  surface: { w: 336, h: 34 },
   mcp: { w: 336, h: 32 },
 };
 
@@ -202,7 +215,7 @@ function instSVG(n) {
     + instCardContent(n) + `</g>`;
 }
 
-const stackBarHTML = STRUCT_IDS.filter((id) => id !== "surface")
+const stackBarHTML = STRUCT_IDS
   .map((id) => `<g class="stack-bar" data-concept-bar="${id}" tabindex="0" role="button" aria-label="Toggle instances for ${esc(id)}">`
     + `<rect class="deck-rect deck-2" x="8" y="7" width="320" height="26" rx="7"/>`
     + `<rect class="deck-rect deck-1" x="4" y="3.5" width="328" height="27" rx="7"/>`
@@ -345,6 +358,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
         <option value="root">Peer root (bench agent)</option>
       </select>
     </label>
+    <label><input type="checkbox" id="context-toggle"> Harness + Surface</label>
     <button type="button" class="btn sim" id="simulate-btn" aria-pressed="false">Simulate: scope architect to 2 skills</button>
   </div>
 
@@ -387,21 +401,21 @@ ${concepts.map(conceptSVG).join("\n")}
 ${stackBarHTML}
                 </g>
                 <g id="legend-card">
-                  <rect x="1128" y="192" width="336" height="268" rx="12" fill="var(--surface)" stroke="var(--border)"/>
-                  <text class="legend-title" x="1146" y="222">Progressive disclosure</text>
-                  <text class="legend-line" x="1146" y="248">▸ Bars stack child cards under a concept.</text>
-                  <text class="legend-line" x="1146" y="268">Click a card to draw links to its model,</text>
-                  <text class="legend-line" x="1146" y="286">skills, tools, and other dependencies.</text>
-                  <text class="legend-line" x="1146" y="312" font-weight="700" fill="var(--ink)">Launch-mode badges on cards &amp; fields</text>
-                  <rect x="1146" y="325" width="38" height="17" rx="4" fill="#059669"/>
+                  <rect x="24" y="192" width="336" height="268" rx="12" fill="var(--surface)" stroke="var(--border)"/>
+                  <text class="legend-title" x="42" y="222">Progressive disclosure</text>
+                  <text class="legend-line" x="42" y="248">▸ Bars stack child cards under a concept.</text>
+                  <text class="legend-line" x="42" y="268">Click a card to draw links to its model,</text>
+                  <text class="legend-line" x="42" y="286">skills, tools, and other dependencies.</text>
+                  <text class="legend-line" x="42" y="312" font-weight="700" fill="var(--ink)">Launch-mode badges on cards &amp; fields</text>
+                  <rect x="42" y="325" width="38" height="17" rx="4" fill="#059669"/>
                   <text x="1165" y="337" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">both</text>
                   <text class="legend-line" x="1192" y="338">Both talk_to_agent and peer root</text>
-                  <rect x="1146" y="351" width="34" height="17" rx="4" fill="#7c3aed"/>
+                  <rect x="42" y="351" width="34" height="17" rx="4" fill="#7c3aed"/>
                   <text x="1163" y="363" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">sub</text>
                   <text class="legend-line" x="1192" y="364">subagent.*: peer root ignores these</text>
-                  <text class="legend-line" x="1146" y="390">Switch Mode to Peer root to dim purple</text>
-                  <text class="legend-line" x="1146" y="408">rows and filter links to root argv.</text>
-                  <text class="legend-line" x="1146" y="434" font-weight="700" fill="var(--ink)">★ = root default model · Declared config</text>
+                  <text class="legend-line" x="42" y="390">Switch Mode to Peer root to dim purple</text>
+                  <text class="legend-line" x="42" y="408">rows and filter links to root argv.</text>
+                  <text class="legend-line" x="42" y="434" font-weight="700" fill="var(--ink)">★ = root default model · Declared config</text>
                 </g>
                 <g id="edges-static-labels"></g>
               </g>

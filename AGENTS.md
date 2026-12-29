@@ -12,6 +12,7 @@ Process rules live with their owning document; this file only names the trigger 
 - Commits, pull requests, and ADRs: follow [`CONTRIBUTING.md`](./CONTRIBUTING.md) ([commit messages](./CONTRIBUTING.md#commit-messages), [pull request descriptions](./CONTRIBUTING.md#pull-request-descriptions), [architecture decision records](./CONTRIBUTING.md#architecture-decision-records)). When the user signals intent to merge a PR embodying a significant trade-off, draft its ADR in the PR branch before merging.
 - Checks: canonical entry points are the mise tasks in `mise.toml` (`mise tasks ls`, `mise tasks info <task>`). Run only `mise run check` locally (it already covers shellcheck when shell inputs change; no separate shellcheck or full-gate runs); CI runs `check:full`. See [`CONTRIBUTING.md`](./CONTRIBUTING.md#tests) for what the gates cover.
 - Backwards compatibility and legacy behaviors should not be accounted for in code or tests unless specifically asked.
+- TypeScript dialect: all workspace TS (extensions, scripts, tests, surfaces) is erasable-syntax only, enforced by `erasableSyntaxOnly` in root `tsconfig.json`; use union types and const objects instead of enums, namespaces, parameter properties, or legacy decorators. Node loads most `.ts` by type stripping (and the concept-map build inlines pure modules via `stripTypeScriptTypes`, which throws on non-erasable syntax), so the dialect is uniform rather than per-surface.
 
 # Code comments
 

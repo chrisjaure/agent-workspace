@@ -37,6 +37,17 @@
 # Usage: sh tests/extension-check.sh [--all]
 set -eu
 
+# Strip launcher-owned AGENT_* (AGENT_DEPTH, AGENT_LOCAL_PORT, ...): a
+# harness session leaks them into `mise run check`, where they would
+# activate receiver/depth-cap behavior in tests that set their own.
+# Every child here is tooling or a test, so none needs the leaked set.
+# Word splitting is intentional: env names contain no spaces or globs.
+# shellcheck disable=SC2086
+for agent_var in $(env | sed -n 's/^\(AGENT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+	unset "$agent_var"
+done
+unset agent_var
+
 force_full=0
 case "${1-}" in
 --all) force_full=1 ;;

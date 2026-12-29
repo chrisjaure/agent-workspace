@@ -15,8 +15,6 @@ import type {
 } from "./schema.ts";
 import { parseConceptData, parseConceptGraph } from "./schema.ts";
 
-// Derived from the schema type so the JSON contract has one definition;
-// title/box are reshaped for layout (joined heading, defaulted box).
 type ConceptBox = Omit<
 	NonNullable<ConceptData["CONCEPTS"]>[number],
 	"title" | "box"

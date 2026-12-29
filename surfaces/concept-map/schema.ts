@@ -318,7 +318,7 @@ function firstSchemaError(schema: TSchema, value: unknown): string {
 	return "no details";
 }
 
-/** Validate an untrusted graph value; throws a named error on schema or invariant failure. */
+/** Validate an untrusted graph value; throws an Error prefixed with source on schema or invariant failure. */
 export function parseConceptGraph(
 	value: unknown,
 	source: string,
@@ -370,7 +370,7 @@ export function parseConceptGraph(
 	return graph;
 }
 
-/** Validate concept-data.json content; throws a named error on schema failure. */
+/** Validate concept-data.json content; throws an Error prefixed with source on schema failure. */
 export function parseConceptData(value: unknown, source: string): ConceptData {
 	if (!Value.Check(ConceptDataSchema, value)) {
 		throw new Error(

@@ -19,7 +19,8 @@ import type {
 	GraphEdge,
 	GraphNode,
 	LaunchMode,
-} from "./graph.ts";
+} from "./schema.ts";
+import { parseConceptGraph } from "./schema.ts";
 
 interface PiSettings {
 	enabledModels?: Array<string>;
@@ -1057,25 +1058,28 @@ export function buildGraph(
 		}
 	}
 
-	return {
-		schemaVersion: 1,
-		workspaceRoot,
-		sourceNote:
-			"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.",
-		counts: {
-			nodes: nodes.length,
-			edges: edges.length,
-			explicitEdges: edges.filter((e) => e.explicit).length,
-			byType: Object.fromEntries(
-				[...new Set(nodes.map((n) => n.type))].map((t) => [
-					t,
-					nodes.filter((n) => n.type === t).length,
-				]),
-			) as Partial<Record<string, number>>,
+	return parseConceptGraph(
+		{
+			schemaVersion: 1,
+			workspaceRoot,
+			sourceNote:
+				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.",
+			counts: {
+				nodes: nodes.length,
+				edges: edges.length,
+				explicitEdges: edges.filter((e) => e.explicit).length,
+				byType: Object.fromEntries(
+					[...new Set(nodes.map((n) => n.type))].map((t) => [
+						t,
+						nodes.filter((n) => n.type === t).length,
+					]),
+				) as Partial<Record<string, number>>,
+			},
+			nodes,
+			edges,
 		},
-		nodes,
-		edges,
-	};
+		"extract.buildGraph()",
+	);
 }
 
 if (

@@ -1,6 +1,6 @@
 // Workspace concept map client: layout, focus links, inspector, pan/zoom.
-// Provisional POC code: inlined into the generated HTML by build.mjs.
-// Edit here, then run: node surfaces/concept-map/build.mjs
+// Provisional POC code: inlined into the generated HTML by build.ts.
+// Edit here, then run: node --disable-warning=ExperimentalWarning surfaces/concept-map/build.ts
 (function () {
 	"use strict";
 	var SVGNS = "http://www.w3.org/2000/svg";
@@ -151,7 +151,7 @@
 					}),
 			),
 	};
-	// Model headline uses build.mjs's definition: scoped = scopedInSettings,
+	// Model headline uses build.ts's definition: scoped = scopedInSettings,
 	// used = referencedCount > 0 or any blackholeRoles (graph model nodes
 	// also include referenced non-scoped models, counted in model cards).
 	var nodesOfType = function (t) {

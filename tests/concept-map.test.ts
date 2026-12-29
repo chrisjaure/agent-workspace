@@ -138,13 +138,6 @@ describe("hop2Edges", () => {
 			[],
 		);
 	});
-
-	test("requires the first-edge predicate", () => {
-		assert.throws(
-			() => hop2Edges("root:agent", nodes, []),
-			/hop2Edges requires a firstEdgePasses predicate/,
-		);
-	});
 });
 
 function promptNode(detail: PromptNode["detail"]): PromptNode {

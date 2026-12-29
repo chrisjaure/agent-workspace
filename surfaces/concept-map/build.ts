@@ -1,5 +1,5 @@
 // Generates surfaces/concept-map/output/workspace-concept-map.html from live workspace launcher config via extract.ts.
-// Run from anywhere: node surfaces/concept-map/build.ts [--out PATH]
+// Run from anywhere: node --disable-warning=ExperimentalWarning surfaces/concept-map/build.ts [--out PATH]
 // (Invoke with --disable-warning=ExperimentalWarning: stripTypeScriptTypes warns.)
 import fs from "node:fs";
 import { stripTypeScriptTypes } from "node:module";

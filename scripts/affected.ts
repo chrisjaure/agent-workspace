@@ -42,13 +42,13 @@ const BENCH_ENTRY_TESTS = new Map<string, Array<string>>([
 	["bin/bench-commands/map", ["tests/concept-map.test.ts"]],
 ]);
 
-// Concept-map .mjs sources under test: the selector below only follows
-// .ts inputs, so map each tested source to its test explicitly.
+// Concept-map sources under test; the .ts import graph reaches them,
+// and this explicit map keeps selection stable if imports change.
 const CONCEPT_MAP_ENTRY_TESTS = new Map<string, Array<string>>([
-	["surfaces/concept-map/extract.mjs", ["tests/concept-map.test.ts"]],
-	["surfaces/concept-map/hop2.mjs", ["tests/concept-map.test.ts"]],
-	["surfaces/concept-map/prompts.mjs", ["tests/concept-map.test.ts"]],
-	["surfaces/concept-map/skills.mjs", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/extract.ts", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/hop2.ts", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/prompts.ts", ["tests/concept-map.test.ts"]],
+	["surfaces/concept-map/skills.ts", ["tests/concept-map.test.ts"]],
 ]);
 
 export type Selection =

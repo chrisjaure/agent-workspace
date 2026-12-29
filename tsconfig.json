@@ -20,7 +20,8 @@
 		"pi/extensions/**/*.ts",
 		"scripts/**/*.ts",
 		".pi/extensions/**/*.ts",
-		"oxlint.config.ts"
+		"oxlint.config.ts",
+		"surfaces/concept-map/**/*.ts"
 	],
 	"exclude": ["pi/extensions/node_modules", "node_modules"]
 }

@@ -1,18 +1,47 @@
 // Pure prompt builders for concept-map definition nodes.
-// Browser copy: build.mjs inlines this file (export list stripped) before
-// client.js; client passes its workspace-skill list explicitly. The prompt
-// state ({action, skills, model, mcp}) is supplied by the caller, never read
-// from the DOM here. No globals, no DOM.
-function workspaceSkillCount(wsSkills) {
+// Browser copy: build.ts inlines this file (types and export list
+// stripped) before client.js; client passes its workspace-skill list
+// explicitly. The prompt state ({action, skills, model, mcp}) is supplied
+// by the caller, never read from the DOM here. No globals, no DOM.
+
+export interface PromptDetail {
+	absPath?: string;
+	model?: string;
+	thinking?: string;
+	skillsPresent?: boolean;
+	skills?: Array<string>;
+	privateSkills?: Array<string>;
+	privateTools?: Array<string>;
+	declaredTools?: Array<string>;
+	mcp?: Array<string>;
+	mcpPresent?: boolean;
+	maxTurns?: number | string;
+}
+
+export interface PromptNode {
+	name: string;
+	filePath?: string;
+	detail: PromptDetail;
+}
+
+export interface PromptState {
+	action?: string;
+	skills?: Array<string>;
+	model?: string;
+	mcp?: Array<string>;
+}
+
+export type WsSkills = Array<string | { name: string }> | number | undefined;
+function workspaceSkillCount(wsSkills: WsSkills): number {
 	if (Array.isArray(wsSkills)) return wsSkills.length;
 	return typeof wsSkills === "number" ? wsSkills : 0;
 }
-function thinkingNote(d) {
+function thinkingNote(d: { thinking?: string }): string {
 	return d.thinking
 		? "`" + d.thinking + "`"
 		: "unset (no thinking: line; do not add one)";
 }
-function currentSkillsState(d, wsSkills) {
+function currentSkillsState(d: PromptDetail, wsSkills: WsSkills): string {
 	if (!d.skillsPresent)
 		return (
 			"skills is currently omitted, so this definition inherits workspace skill discovery (all " +
@@ -23,7 +52,7 @@ function currentSkillsState(d, wsSkills) {
 		return "skills is currently explicitly set to [] (no workspace skills; discovery is off)";
 	return "skills is currently explicitly set to: " + d.skills.join(", ");
 }
-function privateNote(d) {
+function privateNote(d: PromptDetail): string {
 	var priv = d.privateSkills || [];
 	if (priv.length)
 		return (
@@ -37,7 +66,11 @@ function privateNote(d) {
 		);
 	return "This definition has no private skills; private skills, when present, always load via --skill regardless of the skills: setting.";
 }
-function scopeSkillsPrompt(node, targets, wsSkills) {
+function scopeSkillsPrompt(
+	node: PromptNode,
+	targets: Array<string>,
+	wsSkills?: WsSkills,
+): string {
 	var d = node.detail,
 		defName = node.name,
 		filePath = d.absPath || node.filePath || "";
@@ -105,7 +138,7 @@ function scopeSkillsPrompt(node, targets, wsSkills) {
 		"When you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.",
 	].join("\n\n");
 }
-function changeModelPrompt(node, targetModel) {
+function changeModelPrompt(node: PromptNode, targetModel: string): string {
 	var d = node.detail,
 		defName = node.name,
 		filePath = d.absPath || node.filePath || "";
@@ -128,8 +161,8 @@ function changeModelPrompt(node, targetModel) {
 			thinkingNote(d) +
 			"), skills (" +
 			(d.skillsPresent
-				? d.skills.length
-					? d.skills.join(", ")
+				? (d.skills || []).length
+					? (d.skills || []).join(", ")
 					: "[]"
 				: "omitted, inheriting workspace discovery") +
 			"), subagent.max_turns (" +
@@ -142,7 +175,7 @@ function changeModelPrompt(node, targetModel) {
 		"Briefly report the old and new model when you are done.",
 	].join("\n\n");
 }
-function restrictMcpPrompt(node, targets) {
+function restrictMcpPrompt(node: PromptNode, targets: Array<string>): string {
 	var d = node.detail,
 		defName = node.name,
 		filePath = d.absPath || node.filePath || "";
@@ -165,7 +198,11 @@ function restrictMcpPrompt(node, targets) {
 			filePath +
 			".",
 		"It currently declares subagent.mcp as " +
-			(d.mcpPresent ? (d.mcp.length ? d.mcp.join(", ") : "[]") : "unset") +
+			(d.mcpPresent
+				? (d.mcp || []).length
+					? (d.mcp || []).join(", ")
+					: "[]"
+				: "unset") +
 			" and subagent.tools as " +
 			((d.declaredTools || []).join(", ") || "unset") +
 			(privTools.length
@@ -209,8 +246,8 @@ function restrictMcpPrompt(node, targets) {
 			thinkingNote(d) +
 			"), skills (" +
 			(d.skillsPresent
-				? d.skills.length
-					? d.skills.join(", ")
+				? (d.skills || []).length
+					? (d.skills || []).join(", ")
 					: "[]"
 				: "omitted, inheriting workspace discovery") +
 			"), subagent.max_turns (" +
@@ -223,12 +260,16 @@ function restrictMcpPrompt(node, targets) {
 		"Briefly report the new subagent.mcp list, whether a wildcard was/is expected to be auto-added, and confirm the preserved fields were left unchanged.",
 	].join("\n\n");
 }
-function generatePrompt(node, promptState, wsSkills) {
+function generatePrompt(
+	node: PromptNode,
+	promptState: PromptState,
+	wsSkills?: WsSkills,
+): string {
 	if (promptState.action === "model")
-		return changeModelPrompt(node, promptState.model);
+		return changeModelPrompt(node, promptState.model || "");
 	if (promptState.action === "mcp")
-		return restrictMcpPrompt(node, promptState.mcp);
-	return scopeSkillsPrompt(node, promptState.skills, wsSkills);
+		return restrictMcpPrompt(node, promptState.mcp || []);
+	return scopeSkillsPrompt(node, promptState.skills || [], wsSkills);
 }
 export {
 	thinkingNote,

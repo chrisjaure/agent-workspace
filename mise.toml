@@ -105,10 +105,6 @@ sources = [
 	"bin/bench-commands/agent",
 	"bin/bench-commands/agents",
 	"bin/bench-commands/map",
-	"surfaces/concept-map/extract.mjs",
-	"surfaces/concept-map/hop2.mjs",
-	"surfaces/concept-map/prompts.mjs",
-	"surfaces/concept-map/skills.mjs",
 	".github/workflows/check.yml",
 	".github/workflows/update-versions.yml",
 	".oxfmtrc.json",
@@ -155,7 +151,7 @@ run = "sh scripts/update-extensions.sh"
 
 [tasks."map:build"]
 description = "Regenerate the workspace concept map HTML from live launcher config"
-run = "node surfaces/concept-map/build.mjs"
+run = "node --disable-warning=ExperimentalWarning surfaces/concept-map/build.ts"
 
 [tasks."map:verify"]
 description = "Rebuild the concept map to /tmp and smoke-check it in a headless browser"

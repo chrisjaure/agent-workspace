@@ -14,9 +14,18 @@ const SHOTS = process.argv.includes("--shots")
 	: null;
 const SESSION = "mapverify";
 
-execFileSync("node", [path.join(HERE, "build.mjs"), "--out", OUT_HTML], {
-	stdio: "inherit",
-});
+execFileSync(
+	"node",
+	[
+		"--disable-warning=ExperimentalWarning",
+		path.join(HERE, "build.ts"),
+		"--out",
+		OUT_HTML,
+	],
+	{
+		stdio: "inherit",
+	},
+);
 if (SHOTS) {
 	rmSync(SHOTS, { recursive: true, force: true });
 	mkdirSync(SHOTS, { recursive: true });

@@ -9,26 +9,26 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { buildGraph } from "../surfaces/concept-map/extract.mjs";
-import type { ConceptGraph } from "../surfaces/concept-map/extract.mjs";
-import { hop2Edges } from "../surfaces/concept-map/hop2.mjs";
+import { buildGraph } from "../surfaces/concept-map/extract.ts";
+import type { ConceptGraph, GraphNode } from "../surfaces/concept-map/graph.ts";
+import { hop2Edges } from "../surfaces/concept-map/hop2.ts";
 import type {
 	Hop2Edge,
 	Hop2FirstEdgePasses,
 	Hop2Node,
-} from "../surfaces/concept-map/hop2.mjs";
+} from "../surfaces/concept-map/hop2.ts";
 import {
 	changeModelPrompt,
 	currentSkillsState,
 	restrictMcpPrompt,
 	scopeSkillsPrompt,
 	thinkingNote,
-} from "../surfaces/concept-map/prompts.mjs";
-import type { PromptNode } from "../surfaces/concept-map/prompts.mjs";
+} from "../surfaces/concept-map/prompts.ts";
+import type { PromptNode } from "../surfaces/concept-map/prompts.ts";
 import {
 	effectiveSkillNames,
 	resolveWsSkillName,
-} from "../surfaces/concept-map/skills.mjs";
+} from "../surfaces/concept-map/skills.ts";
 
 const dirs: Array<string> = [];
 after(() => {
@@ -162,7 +162,7 @@ function promptNode(detail: PromptNode["detail"]): PromptNode {
 	};
 }
 
-describe("prompts.mjs", () => {
+describe("prompts.ts", () => {
 	test("scopeSkillsPrompt writes skills: [] for empty targets", () => {
 		const out = scopeSkillsPrompt(promptNode({}), [], ["alpha", "beta"]);
 		assert.ok(out.includes("skills: []"));
@@ -227,7 +227,7 @@ describe("prompts.mjs", () => {
 	});
 });
 
-describe("skills.mjs", () => {
+describe("skills.ts", () => {
 	const ws = [{ name: "alpha" }, { name: "beta" }];
 
 	test("omitted skills resolve to all workspace names", () => {
@@ -333,9 +333,18 @@ function makeFixtureWorkspace(): string {
 	return root;
 }
 
-function nodeById(graph: ConceptGraph, id: string) {
+function nodeById(graph: ConceptGraph, id: string): GraphNode {
 	const node = graph.nodes.find((n) => n.id === id);
 	assert.ok(node, `node exists: ${id}`);
+	return node;
+}
+
+function mcpNodeById(graph: ConceptGraph, id: string) {
+	const node = nodeById(graph, id);
+	assert.equal(node.type, "mcp");
+	if (node.type !== "mcp") {
+		throw new Error("unreachable");
+	}
 	return node;
 }
 
@@ -347,22 +356,25 @@ describe("extract buildGraph (fixture workspace)", () => {
 			assert.ok(nodeById(graph, `mcp:${server}`), `mcp node ${server}`);
 		}
 		assert.deepEqual(
-			nodeById(graph, "mcp:srv-one").detail.exposedToolNames,
+			mcpNodeById(graph, "mcp:srv-one").detail.exposedToolNames,
 			["alpha_tool", "beta_tool"],
 			"duplicate tools= entries deduped",
 		);
 		assert.deepEqual(
-			nodeById(graph, "mcp:srv-stdio").detail.exposedToolNames,
+			mcpNodeById(graph, "mcp:srv-stdio").detail.exposedToolNames,
 			[],
 			"stdio server exposes no derived tools",
 		);
 		assert.deepEqual(
-			nodeById(graph, "mcp:srv-orphan").detail.exposedToolNames,
+			mcpNodeById(graph, "mcp:srv-orphan").detail.exposedToolNames,
 			["orphan_tool"],
 		);
 		assert.equal(
 			graph.nodes.filter(
-				(n) => n.type === "tool" && n.detail.mcpServer === "srv-stdio",
+				(n) =>
+					n.type === "tool" &&
+					"mcpServer" in n.detail &&
+					n.detail.mcpServer === "srv-stdio",
 			).length,
 			0,
 			"stdio server has zero tool nodes",
@@ -380,7 +392,7 @@ describe("extract buildGraph (fixture workspace)", () => {
 		assert.equal(graph.counts.nodes, graph.nodes.length);
 		assert.equal(graph.counts.edges, graph.edges.length);
 		const mcpTools = graph.nodes.filter(
-			(n) => n.type === "tool" && n.detail.mcpServer !== undefined,
+			(n) => n.type === "tool" && "mcpServer" in n.detail,
 		);
 		assert.equal(mcpTools.length, 3, "2 srv-one tools + 1 orphan tool");
 		assert.equal(

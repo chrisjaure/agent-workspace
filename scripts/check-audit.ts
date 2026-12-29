@@ -20,11 +20,17 @@ const NON_COMPONENT_INPUTS = new Set([
 	// gitignored under surfaces/concept-map/output/. Retained so the
 	// pre-commit deletion is claimed; dead once the checkpoint commits.
 	"docs/research/workspace-concept-map.html",
+	// .mjs sources deleted by the TS conversion; retained so the
+	// pre-commit deletions are claimed; dead once that commit lands.
+	"surfaces/concept-map/build.mjs",
+	"surfaces/concept-map/extract.mjs",
+	"surfaces/concept-map/hop2.mjs",
+	"surfaces/concept-map/prompts.mjs",
+	"surfaces/concept-map/skills.mjs",
 	// Concept-map generator sources with no Node-test coverage; exercised
 	// by regenerating the output HTML and checking it in a headless browser.
-	// The pure modules (extract/prompts/skills/hop2 .mjs) are claimed by
-	// check:extension instead; README.md is claimed by check:docs (**/*.md).
-	"surfaces/concept-map/build.mjs",
+	// The TS modules (extract/prompts/skills/hop2/build .ts) are claimed by
+	// check:extension (**/*.ts) instead; README.md is claimed by check:docs (**/*.md).
 	"surfaces/concept-map/style.css",
 	"surfaces/concept-map/concept-data.json",
 	"surfaces/concept-map/client.js",

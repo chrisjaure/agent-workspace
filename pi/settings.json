@@ -5,10 +5,10 @@
   "defaultModel": "muse-ember-1.1",
   "defaultThinkingLevel": "medium",
   "packages": [
-    "npm:@gotgenes/pi-permission-system@58.1.0",
+    "npm:@gotgenes/pi-permission-system@58.1.1",
     "npm:pi-context-view@0.10.0",
     "npm:pi-zentui@0.36.0",
-    "npm:pi-blackhole@0.6.0"
+    "npm:pi-blackhole@0.6.2"
   ],
   "compaction": {
     "enabled": false
@@ -21,10 +21,10 @@
     }
   },
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@gotgenes/pi-permission-system@58.1.0\",\"scope\":\"user\"}": "58.1.0",
+    "{\"source\":\"npm:@gotgenes/pi-permission-system@58.1.1\",\"scope\":\"user\"}": "58.1.1",
     "{\"source\":\"npm:pi-context-view@0.10.0\",\"scope\":\"user\"}": "0.10.0",
     "{\"source\":\"npm:pi-zentui@0.36.0\",\"scope\":\"user\"}": "0.36.0",
-    "{\"source\":\"npm:pi-blackhole@0.6.0\",\"scope\":\"user\"}": "0.6.0"
+    "{\"source\":\"npm:pi-blackhole@0.6.2\",\"scope\":\"user\"}": "0.6.2"
   },
   "extensions": [],
   "enabledModels": [

@@ -42,15 +42,6 @@ const BENCH_ENTRY_TESTS = new Map<string, Array<string>>([
 	["bin/bench-commands/map", ["tests/concept-map.test.ts"]],
 ]);
 
-// Concept-map sources under test; the .ts import graph reaches them,
-// and this explicit map keeps selection stable if imports change.
-const CONCEPT_MAP_ENTRY_TESTS = new Map<string, Array<string>>([
-	["surfaces/concept-map/extract.ts", ["tests/concept-map.test.ts"]],
-	["surfaces/concept-map/hop2.ts", ["tests/concept-map.test.ts"]],
-	["surfaces/concept-map/prompts.ts", ["tests/concept-map.test.ts"]],
-	["surfaces/concept-map/skills.ts", ["tests/concept-map.test.ts"]],
-]);
-
 export type Selection =
 	| { full: true; reason: string }
 	| { full: false; tests: Array<string> };
@@ -202,8 +193,7 @@ export function select(
 		}
 		// Extensionless bench Node entries are invisible to the import
 		// graph (nothing imports them); map each to the tests that run it.
-		const entryTests =
-			BENCH_ENTRY_TESTS.get(rel) ?? CONCEPT_MAP_ENTRY_TESTS.get(rel);
+		const entryTests = BENCH_ENTRY_TESTS.get(rel);
 		if (entryTests) {
 			for (const t of entryTests) {
 				tests.add(path.join(root, t));

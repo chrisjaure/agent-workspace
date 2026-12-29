@@ -3,7 +3,7 @@
 Iteration loop while the layout is still moving. None of this assumes a final form; keep changes small and visual.
 
 ```sh
-node --disable-warning=ExperimentalWarning surfaces/concept-map/build.ts                 # regenerate output/workspace-concept-map.html
+node --disable-warning=ExperimentalWarning surfaces/concept-map/build.ts # regenerate output/workspace-concept-map.html
 node surfaces/concept-map/verify.mjs                # rebuild to /tmp + headless browser smoke checks
 node surfaces/concept-map/verify.mjs --shots        # also write screenshots to /tmp/workspace-map-shots/
 node surfaces/concept-map/test-extract.mjs          # Node-only extractor checks (real + fixture workspace)
@@ -16,7 +16,7 @@ mise run map:verify                                      # same as verify.mjs
 
 1. **Edit the right file** (table below). Browser behavior goes in `client.js` (plain script now, no template-literal escaping); prompt templates go in `prompts.ts`, workspace-skill resolution in `skills.ts`, two-hop paths in `hop2.ts` (pure modules inlined by the build); page assembly, card dimensions/labels, and the `Today:` lines go in `build.ts`.
 2. **Syntax-check before building**: `node --check client.js` (the build also runs a `vm.Script` gate over the inlined script and fails first).
-3. **Rebuild**: `node build.ts` writes the gitignored `output/workspace-concept-map.html`. `verify.mjs` rebuilds to `/tmp/workspace-map-verify.html` instead, so it never dirties the tree.
+3. **Rebuild**: `node --disable-warning=ExperimentalWarning build.ts` writes the gitignored `output/workspace-concept-map.html`. `verify.mjs` rebuilds to `/tmp/workspace-map-verify.html` instead, so it never dirties the tree.
 4. **Verify and look**: `node verify.mjs --shots`, then read the screenshots in `/tmp/workspace-map-shots/` (`shot-rest`, `shot-focus-architect`, `shot-simulate`, `shot-focus-root`). Assertions are count-based (concepts visible at rest, links per focus); update them in `verify.mjs` when a change intentionally alters counts.
 5. **Extractor changes**: run `node test-extract.mjs` (real workspace plus a synthetic fixture for the skills branches).
 6. **Gate and commit**: `mise run check`, then commit generator edits (the regenerated HTML is gitignored output, never committed).

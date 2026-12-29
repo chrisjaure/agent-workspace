@@ -3,7 +3,7 @@
 // bench-requires: node
 // Thin bench entry: graph/build logic lives in surfaces/concept-map/
 // (extract.ts/build.ts); this entry only handles argv, root
-// resolution, HTML generation via build.mjs, and optional opening.
+// resolution, HTML generation via build.ts, and optional opening.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -14,7 +14,7 @@ import {
 } from "../../surfaces/concept-map/extract.ts";
 
 const SHIM_DIR = path.dirname(fileURLToPath(import.meta.url));
-// Boundary: HTML mode builds this shim's own checkout via build.mjs (which resolves its own root); --json honors AGENT_WORKSPACE_DIR. They coincide under bin/bench dispatch.
+// Boundary: HTML mode builds this shim's own checkout via build.ts (which resolves its own root); --json honors AGENT_WORKSPACE_DIR. They coincide under bin/bench dispatch.
 const BUILD_PATH = path.join(
 	WORKSPACE_ROOT,
 	"surfaces/concept-map/build.ts",

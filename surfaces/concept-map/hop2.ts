@@ -47,10 +47,8 @@ function hop2Edges(
 	id: string,
 	nodes: Hop2Nodes,
 	edges: Array<Hop2Edge>,
-	firstEdgePasses?: Hop2FirstEdgePasses,
+	firstEdgePasses: Hop2FirstEdgePasses,
 ): Array<Hop2Result> {
-	if (typeof firstEdgePasses !== "function")
-		throw new Error("hop2Edges requires a firstEdgePasses predicate");
 	const passes = firstEdgePasses;
 	const out: Array<Hop2Result> = [];
 	for (const e1 of incident(id, edges)) {

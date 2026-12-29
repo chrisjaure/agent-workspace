@@ -519,6 +519,16 @@ describe("parseConceptGraph boundary validation", () => {
 		);
 	});
 
+	test("rejects byType counts missing a present node type", () => {
+		const bad = mangled((g) => {
+			delete g.counts.byType["mcp"];
+		});
+		assert.throws(
+			() => parseConceptGraph(bad, "my-graph.json"),
+			/counts\.byType\.mcp undefined != actual node count/,
+		);
+	});
+
 	test("rejects a dangling edge", () => {
 		const bad = mangled((g) => {
 			g.edges.push({

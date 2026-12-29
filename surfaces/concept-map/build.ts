@@ -7,22 +7,24 @@ import vm from "node:vm";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildGraph, WORKSPACE_ROOT } from "./extract.ts";
-import type { ConceptGraph, GraphNode, NodeType } from "./schema.ts";
+import type {
+	ConceptData,
+	ConceptGraph,
+	GraphNode,
+	NodeType,
+} from "./schema.ts";
 import { parseConceptData, parseConceptGraph } from "./schema.ts";
 
-interface ConceptEntry {
-	id: string;
-	cat: string;
-	title: Array<string>;
-	gloss: string;
-	inst: string;
-}
-
-interface ConceptBox extends Omit<ConceptEntry, "title"> {
+// Derived from the schema type so the JSON contract has one definition;
+// title/box are reshaped for layout (joined heading, defaulted box).
+type ConceptBox = Omit<
+	NonNullable<ConceptData["CONCEPTS"]>[number],
+	"title" | "box"
+> & {
 	title: string;
 	box: { x: number; y: number; w: number; h: number };
 	today: string;
-}
+};
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);

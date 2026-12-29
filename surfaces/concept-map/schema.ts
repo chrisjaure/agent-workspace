@@ -328,7 +328,7 @@ export function parseConceptGraph(
 			`${source}: invalid concept graph: ${firstSchemaError(ConceptGraphSchema, value)}`,
 		);
 	}
-	const graph = value as ConceptGraph;
+	const graph = value;
 	const fail = (msg: string): never => {
 		throw new Error(`${source}: invalid concept graph: ${msg}`);
 	};
@@ -345,10 +345,18 @@ export function parseConceptGraph(
 		fail(
 			`counts.explicitEdges ${graph.counts.explicitEdges} != explicit edge count ${explicit}`,
 		);
-	for (const [type, count] of Object.entries(graph.counts.byType)) {
-		const actual = graph.nodes.filter((n) => n.type === type).length;
-		if (actual !== count)
-			fail(`counts.byType.${type} ${count} != actual node count ${actual}`);
+	const actualByType = new Map<string, number>();
+	for (const n of graph.nodes)
+		actualByType.set(n.type, (actualByType.get(n.type) ?? 0) + 1);
+	const byTypeKeys = new Set([
+		...Object.keys(graph.counts.byType),
+		...actualByType.keys(),
+	]);
+	for (const type of byTypeKeys) {
+		const declared = graph.counts.byType[type];
+		const actual = actualByType.get(type) ?? 0;
+		if (declared !== actual)
+			fail(`counts.byType.${type} ${declared} != actual node count ${actual}`);
 	}
 	const ids = new Set<string>();
 	for (const n of graph.nodes) {
@@ -369,5 +377,5 @@ export function parseConceptData(value: unknown, source: string): ConceptData {
 			`${source}: invalid concept data: ${firstSchemaError(ConceptDataSchema, value)}`,
 		);
 	}
-	return value as ConceptData;
+	return value;
 }

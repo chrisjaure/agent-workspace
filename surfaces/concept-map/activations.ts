@@ -22,7 +22,7 @@
 // (otherwise member matching falls back to prop-name only). A passed-as:
 // activation counts toward coverage, so consumers must attach such edges
 // to a node or fail loud; dropping them silently voids the contract.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseSync } from "oxc-parser";
 
@@ -388,6 +388,11 @@ function conditionalToolsIn(
 }
 
 function listTsFiles(dir: string): Array<string> {
+	// A scope may be a single entry file (single-file extensions) or a
+	// directory tree (directory extensions).
+	if (statSync(dir).isFile()) {
+		return dir.endsWith(".ts") && !dir.endsWith(".d.ts") ? [dir] : [];
+	}
 	const out: Array<string> = [];
 	const stack = [dir];
 	while (stack.length > 0) {

@@ -296,10 +296,7 @@
 		var node = nodeById[defId];
 		if (!node || node.type !== "definition") return false;
 		var a = promptStateFor(node).skills.slice().sort().join("\n");
-		var b = scopableSkillNames(node.detail)
-			.slice()
-			.sort()
-			.join("\n");
+		var b = scopableSkillNames(node.detail).slice().sort().join("\n");
 		return a !== b;
 	}
 	function simSkillIds(defId) {
@@ -910,17 +907,19 @@
 		} else {
 			html +=
 				'<div class="prompt-checks" id="prompt-targets">' +
-				invocableSkillNames.map(function (name) {
-					return (
-						'<label><input type="checkbox" class="prompt-skill" value="' +
-						esc(name) +
-						'"' +
-						(ps.skills.indexOf(name) >= 0 ? " checked" : "") +
-						"> " +
-						esc(name) +
-						"</label>"
-					);
-				}).join("") +
+				invocableSkillNames
+					.map(function (name) {
+						return (
+							'<label><input type="checkbox" class="prompt-skill" value="' +
+							esc(name) +
+							'"' +
+							(ps.skills.indexOf(name) >= 0 ? " checked" : "") +
+							"> " +
+							esc(name) +
+							"</label>"
+						);
+					})
+					.join("") +
 				'</div><p class="note">Checked skills are simulated on the canvas (green links) when they differ from the current setting. Private skills always load via --skill and are not part of this list.</p>';
 		}
 		return html;

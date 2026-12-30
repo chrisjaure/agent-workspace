@@ -147,6 +147,25 @@ try {
 	);
 	console.log("PASS skill grouping");
 
+	// Scoping checkboxes list only model-invocable workspace skills; the
+	// non-invocable ones (context-audit, transfect) cannot be scoped in.
+	const skillCheckboxes = evalJson(`JSON.stringify(
+    [...document.querySelectorAll('.prompt-skill')].map(c => c.value)
+  )`);
+	assert.deepEqual(
+		skillCheckboxes,
+		[
+			"decompose-problem",
+			"documentation",
+			"mode-challenge",
+			"mode-clarify",
+			"mode-trace",
+			"skill-writing",
+		],
+		"prompt skill checkboxes exclude non-invocable skills",
+	);
+	console.log("PASS skill checkboxes exclude non-invocable");
+
 	// Skills picker drives the simulation: uncheck all but mode-clarify + skill-writing.
 	// Re-query per click: each change re-renders the inspector (detaches prior nodes).
 	click(`(() => {

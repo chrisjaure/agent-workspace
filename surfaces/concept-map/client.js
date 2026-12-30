@@ -251,6 +251,18 @@
 	var invocableWorkspaceSkillCount = WS_SKILLS.filter(function (s) {
 		return !s.disableModelInvocation;
 	}).length;
+	var invocableSkillNames = WS_SKILLS.filter(function (s) {
+		return !s.disableModelInvocation;
+	}).map(function (s) {
+		return s.name;
+	});
+	// The prompt builder can only scope in skills a definition can actually load;
+	// non-invocable skills are discovery-invisible, so they are never targets.
+	function scopableSkillNames(d) {
+		return effectiveSkillNames(d, WS_SKILLS).filter(function (name) {
+			return invocableSkillNames.indexOf(name) >= 0;
+		});
+	}
 	var MODEL_IDS = graph.nodes
 		.filter(function (n) {
 			return n.type === "model";
@@ -272,7 +284,7 @@
 			var d = node.detail;
 			ps = promptByDef[node.id] = {
 				action: "skills",
-				skills: effectiveSkillNames(d, WS_SKILLS),
+				skills: scopableSkillNames(d),
 				model: d.model,
 				mcp: (d.mcp || []).slice(),
 			};
@@ -284,7 +296,7 @@
 		var node = nodeById[defId];
 		if (!node || node.type !== "definition") return false;
 		var a = promptStateFor(node).skills.slice().sort().join("\n");
-		var b = effectiveSkillNames(node.detail, WS_SKILLS)
+		var b = scopableSkillNames(node.detail)
 			.slice()
 			.sort()
 			.join("\n");
@@ -906,14 +918,14 @@
 		} else {
 			html +=
 				'<div class="prompt-checks" id="prompt-targets">' +
-				WS_SKILLS.map(function (s) {
+				invocableSkillNames.map(function (name) {
 					return (
 						'<label><input type="checkbox" class="prompt-skill" value="' +
-						esc(s.name) +
+						esc(name) +
 						'"' +
-						(ps.skills.indexOf(s.name) >= 0 ? " checked" : "") +
+						(ps.skills.indexOf(name) >= 0 ? " checked" : "") +
 						"> " +
-						esc(s.name) +
+						esc(name) +
 						"</label>"
 					);
 				}).join("") +
@@ -1258,7 +1270,7 @@
 	function resetPromptSkills() {
 		var node = nodeById[state.selId];
 		if (!node || node.type !== "definition") return;
-		promptStateFor(node).skills = effectiveSkillNames(node.detail, WS_SKILLS);
+		promptStateFor(node).skills = scopableSkillNames(node.detail);
 		refresh();
 		renderInspector();
 	}

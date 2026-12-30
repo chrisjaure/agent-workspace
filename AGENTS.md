@@ -1,44 +1,35 @@
 # Architectural principles
 
-The seven malleable software principles are canonical in [`docs/architecture.md`](./docs/architecture.md#design-principles), numbered for citation in direction reviews. Their workspace-specific consequences below stay always loaded here, because they govern everyday changes by root agents:
+Seven malleable principles canonical: [`docs/architecture.md`](./docs/architecture.md#design-principles) (numbered). Workspace consequences below always-loaded (everyday root-agent changes):
 
-- Prefer composable primitives over fixed, single-use components. If two entry points need the same behavior (root resolution, surface creation, selection, command metadata), extract a shared primitive with a narrow, documented contract instead of duplicating it. Put sourced libraries in `bin/lib/`; `bin/` is PATH-prepended in workspace sessions, so only bare-name commands (`bench`, `workspace-open`) belong there; repo-maintenance scripts go in `scripts/`, never `bin/`. Migrate existing consumers in the same change.
-- Keep tool-specific integrations explicit and localized; add dependencies only when the workflow needs them. Prefer standard interfaces and user configuration (for example, use `$EDITOR` rather than hard-coding an editor).
+- Composable primitives over fixed, single-use components: same behavior at two entry points (root resolution, surface creation, selection, command metadata) -> extract shared primitive, narrow documented contract, don't duplicate. Sourced libs `bin/lib/`; `bin/` PATH-prepended, so bare-name commands only (`bench`, `workspace-open`); maintenance scripts `scripts/`, never `bin/`. Migrate consumers same change.
+- Tool-specific integrations explicit/localized; dependencies only when workflow needs. Standard interfaces/user config (e.g. `$EDITOR`, never hard-code editor).
 
 # Repository guidance
 
-Process rules live with their owning document; this file only names the trigger that sends you there:
+Process detail lives in owning doc; below names trigger:
 
-- Commits, pull requests, and ADRs: follow [`CONTRIBUTING.md`](./CONTRIBUTING.md) ([commit messages](./CONTRIBUTING.md#commit-messages), [pull request descriptions](./CONTRIBUTING.md#pull-request-descriptions), [architecture decision records](./CONTRIBUTING.md#architecture-decision-records)). When the user signals intent to merge a PR embodying a significant trade-off, draft its ADR in the PR branch before merging.
-- Checks: canonical entry points are the mise tasks in `mise.toml` (`mise tasks ls`, `mise tasks info <task>`). Run only `mise run check` locally (it already covers shellcheck when shell inputs change; no separate shellcheck or full-gate runs); CI runs `check:full`. See [`CONTRIBUTING.md`](./CONTRIBUTING.md#tests) for what the gates cover.
-- Backwards compatibility and legacy behaviors should not be accounted for in code or tests unless specifically asked.
-- TypeScript dialect: all workspace TS (extensions, scripts, tests, surfaces) is erasable-syntax only, enforced by `erasableSyntaxOnly` in root `tsconfig.json`; use union types and const objects instead of enums, namespaces, parameter properties, or legacy decorators. Node loads most `.ts` by type stripping (and the concept-map build inlines pure modules via `stripTypeScriptTypes`, which throws on non-erasable syntax), so the dialect is uniform rather than per-surface.
+- Commits/PRs/ADRs: [`CONTRIBUTING.md`](./CONTRIBUTING.md). User signals intent to merge a PR embodying significant trade-off -> draft ADR in PR branch before merging.
+- Checks: discover via `mise tasks ls` / `mise tasks info <task>` (`mise.toml`); only `mise run check` locally (covers shellcheck on shell changes; no separate shellcheck/full), CI `check:full` ([`CONTRIBUTING.md`](./CONTRIBUTING.md#tests)).
+- TS tooling: `tsrs` typechecks (root + tests tsconfigs, via `check:extension`), not `tsc`; `oxlint` (`oxlint.config.ts`, Cloudflare preset + plugin banning non-literal dynamic imports; ADR-0009) lints, not ESLint; format only via `mise run format` (`oxfmt`).
+- No backwards-compat/legacy handling unless asked.
+- TS dialect (extensions, scripts, tests, surfaces): erasable only (`erasableSyntaxOnly`, root `tsconfig.json`); unions/const objects, never enums/namespaces/parameter properties/legacy decorators. Uniform: Node type-strips most `.ts`; concept-map build inlines pure modules via `stripTypeScriptTypes` (throws on non-erasable).
 
 # Code comments
 
-- New files start with purpose and what lives elsewhere; exported functions/types carry a one-line doc only for a guarantee the signature cannot express (range, rejection, ordering, sentinel), else delete and narrow or rename. Keep both to intent, invariants, and trade-offs code cannot say.
-- Inline: boundary why only (external, platform, protocol, race, cost), never a restatement of the next line. Own-code why is reshape debt: short, stated once at its canonical boundary, encoded by rename/extract/type/test/lint where possible.
-- Suppressions count as comments: keep only faulty, pedantic, or style-only rules, justified adjacent; correctness rules get fixed code, not suppressions.
-- Keep functions short and single-purpose (a function much past about 40 lines needs a reason); prefer a named helper over a narrating comment block.
+- Files: purpose + what lives elsewhere. Exported docs: one line only for signature-inexpressible guarantee (range, rejection, ordering, sentinel), else delete/narrow/rename. Intent/invariants/trade-offs only.
+- Inline: boundary why only (external, platform, protocol, race, cost), never restate next line. Own-code why = debt: short, once at canonical boundary; encode via rename/extract/type/test/lint.
+- Suppressions = comments: only faulty/pedantic/style-only, justified adjacent; fix correctness in code, don't suppress.
+- Functions short/single-purpose (much past ~40 lines needs reason); named helper over narrating comment block.
 
 # Instruction map
 
-What loads, when, and where the canonical text lives. Later rows do not silently override earlier ones; on conflict, surface it rather than picking a winner.
-
-| Layer | Loads when | Canonical home |
-| --- | --- | --- |
-| Global agent behavior | Every Pi session (`PI_CODING_AGENT_DIR=pi/`) | [`pi/AGENTS.md`](./pi/AGENTS.md) |
-| Repo guidance | Sessions rooted in this repo | This file |
-| Clone-specific | Only in clones that have the file | `AGENTS.local.md` (if present, read before acting) |
-| Skills | When the request matches a skill description | [`pi/skills/`](./pi/skills/) (one `SKILL.md` per skill) |
-| Subagent definitions | When a subagent is launched by name | [`agents/`](./agents/) |
-| Human process | On demand, via the triggers above | [`CONTRIBUTING.md`](./CONTRIBUTING.md) |
-| Demos | Only for demo recording requests | [`docs/demos/AGENTS.md`](./docs/demos/AGENTS.md) |
+Later rows don't override earlier ones; surface conflicts, don't pick winner. Global: [`pi/AGENTS.md`](./pi/AGENTS.md) (every Pi session, `PI_CODING_AGENT_DIR=pi/`). Repo: this file. Clone: `AGENTS.local.md` if present (read before acting). Skills [`pi/skills/`](./pi/skills/), subagents [`agents/`](./agents/), human process [`CONTRIBUTING.md`](./CONTRIBUTING.md): on trigger (skill description / launched by name / above). Demos: [`docs/demos/AGENTS.md`](./docs/demos/AGENTS.md), recording only.
 
 # Documentation
 
-- When the user asks to customize this workspace, first read the guides in `./docs/guides/README.md` for a matching use case.
-- Canonical term definitions live in `./docs/glossary.md`: link to terms rather than redefining them, and follow that file's meta comment when extending it.
-- Target personas and user stories live in `./docs/personas.md`: assumptions and cliff-acceptability verdicts there are human decisions; do not invent or revise them. Agent-drafted stories stay proposed until confirmed.
-- The workspace malleability map (skill versus customization power) is `./docs/malleability-slope.md`, a living reference: follow its top-of-file meta comment for update triggers and provenance rules when editing it.
-- IMPORTANT: Pi and Zellij config are in this repo. Don't search for global config unless asked.
+- Customize workspace: read matching [`docs/guides/README.md`](./docs/guides/README.md) first.
+- [`docs/glossary.md`](./docs/glossary.md) canonical terms: link, don't redefine; follow meta comment when extending.
+- [`docs/personas.md`](./docs/personas.md): assumptions/cliff verdicts human-owned; never invent/revise; agent drafts proposed until confirmed.
+- [`docs/malleability-slope.md`](./docs/malleability-slope.md) (skill vs customization power): living reference; follow top meta (update triggers, provenance) when editing.
+- Pi/Zellij config in-repo; don't search global config unless asked.

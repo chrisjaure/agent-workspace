@@ -393,8 +393,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 .arr-head { fill: var(--edge); } .arr-head-hi { fill: var(--edge-hi); } .arr-head-sim { fill: var(--sim); }
 .legend-title { fill: var(--ink); font-weight: 700; font-size: 13px; }
 .legend-line { fill: var(--muted); font-size: 11.5px; }
-#concept-svg { touch-action: none; cursor: grab; }
-#concept-svg.dragging { cursor: grabbing; }
 </style>
 </head>
 <body>
@@ -421,12 +419,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
             <span class="legend-item"><span class="line-sample" style="border-color:var(--s-accent)"></span>Declared model / skill link</span>
             <span class="legend-item"><span class="line-sample cross" style="border-color:var(--sim)"></span>Simulation preview</span>
           </div>
-          <span class="map-hint">Click ▸ bar to expand a stack · click card to draw links to its dependencies · drag to pan</span>
-          <span style="display:inline-flex;gap:6px">
-            <button type="button" class="btn" id="zoom-out" aria-label="Zoom out">−</button>
-            <button type="button" class="btn" id="zoom-fit">Fit</button>
-            <button type="button" class="btn" id="zoom-in" aria-label="Zoom in">+</button>
-          </span>
+          <span class="map-hint">Click ▸ bar to expand a stack · click card to draw links to its dependencies</span>
         </div>
         <div class="map-scroll">
           <div class="map-canvas">
@@ -436,19 +429,17 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
                 <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head-hi" d="M0 0L10 5L0 10z"/></marker>
                 <marker id="arr-sim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head-sim" d="M0 0L10 5L0 10z"/></marker>
               </defs>
-              <g id="viewport">
-                <rect id="svg-bg" x="-4000" y="-4000" width="12000" height="12000" fill="transparent"/>
-                <g id="edges-dynamic"></g>
-                <g id="instance-edges"></g>
-                <g id="instance-nodes">
+              <rect id="svg-bg" x="-4000" y="-4000" width="12000" height="12000" fill="transparent"/>
+              <g id="edges-dynamic"></g>
+              <g id="instance-edges"></g>
+              <g id="instance-nodes">
 ${graph.nodes.map(instSVG).join("\n")}
-                </g>
-                <g id="concept-nodes">
+              </g>
+              <g id="concept-nodes">
 ${concepts.map(conceptSVG).join("\n")}
-                </g>
-                <g id="stack-bars">
+              </g>
+              <g id="stack-bars">
 ${stackBarHTML}
-                </g>
               </g>
             </svg>
           </div>

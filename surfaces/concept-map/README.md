@@ -30,7 +30,7 @@ mise run map:verify                                      # same as verify.mjs
 | `activations.ts` | Static `setActiveTools` analysis (oxc AST): activator helpers, registration contexts, cross-file deps resolution; fail-loud diagnostics |
 | `live.ts` | Opt-in live MCP overlay (`--live`): connects to declared servers with a bounded post-bind tool poll and overlays verified MCP tools and server status onto the declared baseline |
 | `build.ts` | Assembler: loads graph + data, inlines `style.css` and `client.js`, writes the single HTML file. Card sizes (`CARD_DIM`), subtitle lines (`CT`/`CL`), body copy, and `Today:` counts live here; a new node type needs a `CARD_DIM` entry or layout falls back silently |
-| `client.js` | Browser logic: layout, stacks, focus links, inspector, pan/zoom, and prompt state/DOM wiring (templates live in `prompts.ts`). Edit here for behavior changes |
+| `client.js` | Browser logic: layout, stacks, focus links, inspector, and prompt state/DOM wiring (templates live in `prompts.ts`). Edit here for behavior changes |
 | `prompts.ts` | Pure prompt builders (Scope skills / Change model / Restrict MCP templates); inlined by the build, called from `client.js` with prompt state |
 | `skills.ts` | Pure workspace-skill resolution (`effectiveSkillNames`); inlined by the build |
 | `hop2.ts` | Pure two-hop focus paths (`hop2Edges`, caller supplies the first-edge predicate); inlined by the build |

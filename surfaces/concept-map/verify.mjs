@@ -245,43 +245,32 @@ try {
 	assert.equal(cleared, 0, "Escape clears all links");
 	console.log("PASS escape clears");
 
-	// Regression: a pan drag ends with a click on the capture target (the SVG),
-	// which the background branch would treat as "clear selection".
-	click(
-		`document.querySelector('.inst-node[data-id="definition:architect"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`,
-	);
-	const afterDrag = evalJson(`(() => {
+	// No pan/zoom: no zoom controls, no viewport transform group, and a wheel
+	// event over the canvas is not intercepted (the page scrolls).
+	const noPanZoom = evalJson(`(() => {
     const svg = document.getElementById('concept-svg');
-    const el = document.querySelector('.inst-node[data-id="definition:architect"]');
-    el.dispatchEvent(new PointerEvent('pointerdown', { clientX: 100, clientY: 100, bubbles: true }));
-    svg.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 120, bubbles: true }));
-    svg.dispatchEvent(new PointerEvent('pointerup', { clientX: 300, clientY: 120, bubbles: true }));
-    svg.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return JSON.stringify({ selected: Array.from(document.querySelectorAll('.inst-node.selected')).map(g => g.getAttribute('data-id')) });
-  })()`);
-	assert.deepEqual(
-		afterDrag.selected,
-		["definition:architect"],
-		"drag pan keeps the active node selected",
-	);
-	console.log("PASS drag keeps selection");
-
-	// Scroll must scroll the page, not zoom the canvas: a wheel event over the
-	// SVG leaves the viewport transform untouched and is not default-prevented.
-	const wheel = evalJson(`(() => {
-    const svg = document.getElementById('concept-svg');
-    const before = document.getElementById('viewport').getAttribute('transform');
     const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -240, clientX: 400, clientY: 300 });
     svg.dispatchEvent(ev);
-    return JSON.stringify({ before, after: document.getElementById('viewport').getAttribute('transform'), prevented: ev.defaultPrevented });
+    return JSON.stringify({
+      zoomIn: !!document.getElementById('zoom-in'),
+      zoomOut: !!document.getElementById('zoom-out'),
+      zoomFit: !!document.getElementById('zoom-fit'),
+      viewport: !!document.getElementById('viewport'),
+      prevented: ev.defaultPrevented,
+    });
   })()`);
-	assert.equal(wheel.after, wheel.before, "wheel over canvas does not zoom");
-	assert.equal(
-		wheel.prevented,
-		false,
-		"wheel over canvas is not default-prevented (page scrolls)",
+	assert.deepEqual(
+		noPanZoom,
+		{
+			zoomIn: false,
+			zoomOut: false,
+			zoomFit: false,
+			viewport: false,
+			prevented: false,
+		},
+		"no pan/zoom controls or viewport transform; wheel scrolls the page",
 	);
-	console.log("PASS wheel scrolls page, no zoom");
+	console.log("PASS no pan/zoom");
 
 	click(
 		`document.querySelector('.inst-node[data-id="root:agent"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`,

@@ -1,4 +1,4 @@
-// Workspace concept map client: layout, focus links, inspector, pan/zoom.
+// Workspace concept map client: layout, focus links, inspector.
 // Provisional POC code: inlined into the generated HTML by build.ts.
 // Edit here, then run: node --disable-warning=ExperimentalWarning surfaces/concept-map/build.ts
 (function () {
@@ -304,9 +304,6 @@
 		selType: null,
 		selId: null,
 		expandedConcepts: { "agent-definition": true },
-		tx: 0,
-		ty: 0,
-		k: 1,
 	};
 
 	var POS = {},
@@ -314,7 +311,6 @@
 		BAR_POS = {};
 	var MAP_W = 1120;
 	var svg = document.getElementById("concept-svg");
-	var viewport = document.getElementById("viewport");
 	var edgesDynamic = document.getElementById("edges-dynamic");
 	var instEdges = document.getElementById("instance-edges");
 	var inspector = document.getElementById("inspector");
@@ -374,7 +370,7 @@
 		var maxBottom = 800;
 		var colBottoms = {};
 		for (var col = 1; col <= 4; col++) {
-			var cursor = 80;
+			var cursor = 24;
 			COL_ORDER[col].forEach(function (cid) {
 				var cg0 = document.querySelector(
 					'#concept-nodes .concept-box[data-id="' + cid + '"]',
@@ -1269,10 +1265,6 @@
 
 	// ---------- wiring (event delegation handles re-rendered nodes) ----------
 	svg.addEventListener("click", function (ev) {
-		if (lastDragMoved) {
-			lastDragMoved = false;
-			return;
-		}
 		var bar = ev.target.closest ? ev.target.closest(".stack-bar") : null;
 		if (bar) {
 			ev.stopPropagation();
@@ -1419,79 +1411,6 @@
 		if (ev.key === "Escape") clearAll();
 	});
 
-	// ---------- pan / zoom ----------
-	function applyTransform() {
-		viewport.setAttribute(
-			"transform",
-			"translate(" + state.tx + "," + state.ty + ") scale(" + state.k + ")",
-		);
-	}
-	function fit() {
-		state.k = 1;
-		state.tx = 0;
-		state.ty = 0;
-		applyTransform();
-	}
-	function zoomAt(cx, cy, factor) {
-		var nk = Math.max(0.3, Math.min(3.2, state.k * factor));
-		var f = nk / state.k;
-		state.tx = cx - (cx - state.tx) * f;
-		state.ty = cy - (cy - state.ty) * f;
-		state.k = nk;
-		applyTransform();
-	}
-	document.getElementById("zoom-fit").addEventListener("click", fit);
-	document.getElementById("zoom-in").addEventListener("click", function () {
-		zoomAt(744, 420, 1.25);
-	});
-	document.getElementById("zoom-out").addEventListener("click", function () {
-		zoomAt(744, 420, 0.8);
-	});
-	var drag = null;
-	var lastDragMoved = false;
-	svg.addEventListener("pointerdown", function (ev) {
-		lastDragMoved = false;
-		drag = {
-			x: ev.clientX,
-			y: ev.clientY,
-			tx: state.tx,
-			ty: state.ty,
-			moved: false,
-			onNode: !!(
-				ev.target.closest && ev.target.closest(".node, .inst-node, .stack-bar")
-			),
-		};
-	});
-	svg.addEventListener("pointermove", function (ev) {
-		if (!drag) return;
-		var dx = ev.clientX - drag.x,
-			dy = ev.clientY - drag.y;
-		if (Math.abs(dx) + Math.abs(dy) > 4) {
-			drag.moved = true;
-			svg.classList.add("dragging");
-		}
-		if (drag.moved) {
-			if (!drag.captured) {
-				drag.captured = true;
-				try {
-					svg.setPointerCapture(ev.pointerId);
-				} catch (e) {}
-			}
-			var scale = (svg.clientWidth || MAP_W) / MAP_W;
-			state.tx = drag.tx + dx / scale;
-			state.ty = drag.ty + dy / scale;
-			applyTransform();
-		}
-	});
-	function endDrag() {
-		lastDragMoved = !!(drag && drag.moved);
-		drag = null;
-		svg.classList.remove("dragging");
-	}
-	svg.addEventListener("pointerup", endDrag);
-	svg.addEventListener("pointercancel", endDrag);
-
 	refresh();
-	fit();
 	renderInspector();
 })();

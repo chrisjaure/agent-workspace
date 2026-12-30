@@ -56,6 +56,7 @@ const rootSummary = Type.Object({
 	scopedModels: Type.Number(),
 	packages: Type.Number(),
 	workspaceSkills: Type.String(),
+	mcpServers: Type.Optional(Type.String()),
 });
 const rootNode = nodeSchema("root", "config", rootSummary, rootDetail);
 
@@ -151,6 +152,9 @@ const mcpToolNode = nodeSchema(
 		mcpServer: Type.String(),
 		piToolName: Type.String(),
 		declaredByDefinitions: strArr,
+		liveVerified: Type.Optional(Type.Literal(true)),
+		exposure: Type.Optional(Type.String()),
+		active: Type.Optional(Type.Boolean()),
 	}),
 );
 const extensionToolNode = nodeSchema(
@@ -173,6 +177,12 @@ const mcpNode = nodeSchema(
 		disabledBySubagentNoMcpDefinitions: strArr,
 		toolPattern: Type.String(),
 		exposedToolNames: strArr,
+		// "connected" means at least one live tool became visible; a
+		// connected server exposing zero tools reports "unconnected".
+		liveStatus: Type.Optional(
+			Type.Union([Type.Literal("connected"), Type.Literal("unconnected")]),
+		),
+		liveToolNames: Type.Optional(strArr),
 	}),
 );
 

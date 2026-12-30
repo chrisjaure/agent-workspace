@@ -31,6 +31,7 @@ const argVal = (name: string, dflt: string): string => {
 	return i >= 0 && args[i + 1] ? args[i + 1] : dflt;
 };
 const graphPath = argVal("--graph", "");
+const live = args.includes("--live");
 const outPath = argVal(
 	"--out",
 	path.join(HERE, "output", "workspace-concept-map.html"),
@@ -65,7 +66,7 @@ const orig = parseConceptData(
 const graph: ConceptGraph = parseConceptGraph(
 	graphPath
 		? (JSON.parse(fs.readFileSync(graphPath, "utf8")) as unknown)
-		: buildGraph(WORKSPACE_ROOT),
+		: await buildGraph(WORKSPACE_ROOT, { live }),
 	graphPath || "extract.buildGraph()",
 );
 
@@ -391,7 +392,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 .inst-edge.kind-uses-model, .inst-edge.kind-root-default-model { stroke: var(--s-accent); }
 .inst-edge.kind-declares-tool, .inst-edge.kind-private-tool-file, .inst-edge.kind-root-default-tool { stroke: #7c3aed; }
 .inst-edge.kind-loads-skill-private { stroke: var(--c-accent); }
-.inst-edge.kind-declares-mcp, .inst-edge.kind-mcp-exposes-tool { stroke: var(--mcp); }
+.inst-edge.kind-declares-mcp, .inst-edge.kind-loads-mcp, .inst-edge.kind-mcp-exposes-tool { stroke: var(--mcp); }
 .inst-edge.kind-provides-command { stroke: var(--s-accent); }
 .inst-edge.kind-activates-tool { stroke: #db2777; stroke-dasharray: 6 3; }
 .inst-edge.kind-inherits-skill-discovery { stroke: var(--c-accent); stroke-dasharray: 5 4; opacity: 0.55; }

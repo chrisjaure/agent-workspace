@@ -1,6 +1,8 @@
 // Concept-map pure modules and extractor contract against synthetic
-// fixture workspaces only: no live workspace, settings, or skill names,
-// so adding a workspace skill cannot break this suite.
+// fixture workspaces: no live settings or skill names, so adding a
+// workspace skill cannot break this suite. One deliberate exception: the
+// count-free `real workspace smoke` block, which exists so fail-loud
+// breaks surface in CI instead of at the next local map build.
 //
 // Run: node --test tests/concept-map.test.ts
 import assert from "node:assert/strict";
@@ -8,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { buildGraph } from "../surfaces/concept-map/extract.ts";
 import type {
 	ConceptGraph,
@@ -303,7 +305,7 @@ function makeFixtureWorkspace(): string {
 	mkdirSync(path.join(agentDir, "tools"), { recursive: true });
 	writeFileSync(
 		path.join(agentDir, "tools/my_tool.ts"),
-		"export default {};\n",
+		`export default (pi: any) => { pi.registerTool({ name: "my_tool", parameters: { type: "object", properties: {} }, execute: async () => {} }); };\n`,
 	);
 	writeFileSync(
 		path.join(agentDir, "skills/priv-skill/SKILL.md"),
@@ -346,7 +348,10 @@ function mcpNodeById(graph: ConceptGraph, id: string) {
 }
 
 describe("extract buildGraph (fixture workspace)", () => {
-	const graph = buildGraph(makeFixtureWorkspace());
+	let graph: ConceptGraph;
+	before(async () => {
+		graph = await buildGraph(makeFixtureWorkspace());
+	});
 
 	test("creates an MCP node for every server, tools only from URL", () => {
 		for (const server of ["srv-one", "srv-stdio", "srv-orphan"]) {
@@ -383,6 +388,14 @@ describe("extract buildGraph (fixture workspace)", () => {
 			2,
 			"deduped tools= yields two exposes edges",
 		);
+		assert.deepEqual(
+			graph.edges
+				.filter((e) => e.source === "root:agent" && e.kind === "loads-mcp")
+				.map((e) => e.target)
+				.sort(),
+			["mcp:srv-one", "mcp:srv-orphan", "mcp:srv-stdio"],
+			"root loads every enabled MCP server",
+		);
 	});
 
 	test("counts include MCP tools and match present types only", () => {
@@ -409,7 +422,7 @@ describe("extract buildGraph (fixture workspace)", () => {
 		assert.equal("types" in graph, false);
 	});
 
-	test("bench map --json shim emits only the fixture graph JSON", () => {
+	test("bench map --json shim emits only the fixture graph JSON", async () => {
 		const root = makeFixtureWorkspace();
 		const shimPath = path.resolve(
 			import.meta.dirname,
@@ -426,10 +439,10 @@ describe("extract buildGraph (fixture workspace)", () => {
 		assert.equal(parsed.workspaceRoot, root);
 		assert.equal(parsed.counts.nodes, parsed.nodes.length);
 		assert.equal(parsed.counts.byType.mcp, 3);
-		assert.deepEqual(parsed.counts, buildGraph(root).counts);
+		assert.deepEqual(parsed.counts, (await buildGraph(root)).counts);
 	});
 
-	test("cross-server MCP tool collision throws a targeted error", () => {
+	test("cross-server MCP tool collision throws a targeted error", async () => {
 		const root = mkdtempSync(path.join(tmpdir(), "ws-map-fixture-collide-"));
 		dirs.push(root);
 		mkdirSync(path.join(root, "pi/skills"), { recursive: true });
@@ -455,15 +468,27 @@ describe("extract buildGraph (fixture workspace)", () => {
 				},
 			}),
 		);
-		assert.throws(
-			() => buildGraph(root),
+		await assert.rejects(
+			buildGraph(root),
 			/duplicate MCP tool mcp__foo_bar__same_tool.*foo-bar.*foo_bar/,
 		);
 	});
 });
 
+describe("real workspace smoke (count-free)", () => {
+	test("buildGraph resolves on this workspace", async () => {
+		const root = path.join(import.meta.dirname, "..");
+		const graph = await buildGraph(root);
+		assert.ok(graph.nodes.length > 0);
+		assert.ok(graph.edges.length > 0);
+	});
+});
+
 describe("parseConceptGraph boundary validation", () => {
-	const graph = buildGraph(makeFixtureWorkspace());
+	let graph: ConceptGraph;
+	before(async () => {
+		graph = await buildGraph(makeFixtureWorkspace());
+	});
 
 	function mangled(mutate: (g: ConceptGraph) => void): ConceptGraph {
 		const clone = structuredClone(graph);

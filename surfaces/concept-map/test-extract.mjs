@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildGraph, WORKSPACE_ROOT } from "./extract.ts";
 
-const real = buildGraph(WORKSPACE_ROOT);
+const real = await buildGraph(WORKSPACE_ROOT);
 assert.equal(real.schemaVersion, 1);
 const nodeMap = new Map(real.nodes.map((n) => [n.id, n]));
 for (const e of real.edges) {
@@ -61,14 +61,15 @@ assert.equal(
 	"no root-package links",
 );
 // Commands: peer-chat (4) + edit (1) register slash commands; activations
-// /invite + /peer-inbox -> peer_send, talk_to_agent -> stop_agent.
+// (analyzer-derived): /invite + /peer-inbox + session_start + inbound
+// delivery -> peer_send, session_start + talk_to_agent -> stop_agent.
 assert.equal(
 	real.nodes.filter((n) => n.type === "command").length,
 	5,
 	"5 command nodes",
 );
 assert.equal(real.edges.filter((e) => e.kind === "provides-command").length, 5);
-assert.equal(real.edges.filter((e) => e.kind === "activates-tool").length, 3);
+assert.equal(real.edges.filter((e) => e.kind === "activates-tool").length, 6);
 assert.ok(
 	real.edges.some(
 		(e) => e.source === "command:invite" && e.target === "tool:peer_send",
@@ -128,7 +129,10 @@ try {
 		const dir = path.join(fx, "agents", name);
 		mkdirSync(path.join(dir, "skills/priv-skill"), { recursive: true });
 		mkdirSync(path.join(dir, "tools"), { recursive: true });
-		writeFileSync(path.join(dir, "tools/my_tool.ts"), "export default {};\n");
+		writeFileSync(
+			path.join(dir, "tools/my_tool.ts"),
+			`export default (pi: any) => { pi.registerTool({ name: "my_tool", parameters: { type: "object", properties: {} }, execute: async () => {} }); };\n`,
+		);
 		writeFileSync(
 			path.join(dir, "skills/priv-skill/SKILL.md"),
 			"---\nname: priv-skill\ndescription: private\n---\n",
@@ -156,7 +160,7 @@ try {
 		"  max_turns: 7",
 	]);
 
-	const fxGraph = buildGraph(fx);
+	const fxGraph = await buildGraph(fx);
 	const fxMap = new Map(fxGraph.nodes.map((n) => [n.id, n]));
 	const fxEdges = (src, kind) =>
 		fxGraph.edges.filter((e) => e.source === src && e.kind === kind);
@@ -266,6 +270,11 @@ try {
 		2,
 		"declares-mcp edges to srv-one + srv-stdio",
 	);
+	assert.equal(
+		fxEdges("root:agent", "loads-mcp").length,
+		3,
+		"root loads-mcp edges to all three servers",
+	);
 	const stdio = fxMap.get("mcp:srv-stdio");
 	assert.deepEqual(stdio.detail.exposedToolNames, [], "stdio exposes none");
 	assert.deepEqual(stdio.detail.declaredByDefinitions, ["agent-explicit"]);
@@ -308,8 +317,8 @@ try {
 			},
 		}),
 	);
-	assert.throws(
-		() => buildGraph(fx2),
+	await assert.rejects(
+		buildGraph(fx2),
 		/duplicate MCP tool mcp__foo_bar__same_tool.*foo-bar.*foo_bar/,
 		"cross-server collision names servers/tool",
 	);

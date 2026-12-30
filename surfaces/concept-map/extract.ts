@@ -20,6 +20,10 @@ import type {
 	GraphNode,
 	LaunchMode,
 } from "./schema.ts";
+import { discoverActivations } from "./activations.ts";
+import { loadInventory, loadScopedToolInventory } from "./inventory.ts";
+import type { ExtensionInventory } from "./inventory.ts";
+import { loadLiveMcpTools } from "./live.ts";
 import { parseConceptGraph } from "./schema.ts";
 
 interface PiSettings {
@@ -31,7 +35,10 @@ interface PiSettings {
 }
 
 interface McpConfig {
-	mcpServers?: Record<string, { url?: string; command?: string }>;
+	mcpServers?: Record<
+		string,
+		{ url?: string; command?: string; disabled?: boolean }
+	>;
 }
 
 interface ModelRef {
@@ -59,6 +66,7 @@ interface DefRecord {
 	privateSkills: Array<string>;
 	explicitSkillPaths: Array<string>;
 	privateTools: Array<string>;
+	privateToolPaths: Array<string>;
 	noSkills: boolean;
 	noMcp: boolean;
 }
@@ -113,9 +121,304 @@ function shortModelName(modelId: string): string {
 	return idx === -1 ? modelId : modelId.slice(idx + 1);
 }
 
-export function buildGraph(
+interface GraphSink {
+	nodes: Array<GraphNode>;
+	pushNode: (n: GraphNode) => void;
+	pushEdge: (e: GraphEdge) => void;
+}
+
+async function appendExtensionInventory(
+	sink: GraphSink,
+	workspaceRoot: string,
+	inventory: ExtensionInventory,
+): Promise<void> {
+	const { nodes, pushNode, pushEdge } = sink;
+	const knownToolIds = new Set(
+		nodes.filter((n) => n.type === "tool").map((n) => n.id),
+	);
+	const knownCommandIds = new Set<string>();
+	const allToolIds = new Set<string>([
+		...knownToolIds,
+		...inventory.extensions.flatMap((e) =>
+			e.tools.map((t) => `tool:${t.name}`),
+		),
+	]);
+	const allCommandIds = new Set(
+		inventory.extensions.flatMap((e) => e.commands.map((c) => `command:${c}`)),
+	);
+	const seenExtensionIds = new Set<string>();
+	for (const ext of inventory.extensions) {
+		const extId = `extension:${ext.name}`;
+		if (seenExtensionIds.has(extId)) {
+			throw new Error(
+				`duplicate extension name "${ext.name}" (${ext.entryPath})`,
+			);
+		}
+		seenExtensionIds.add(extId);
+		const entryAbs = path.join(workspaceRoot, ext.entryPath);
+		const scope = path.basename(entryAbs).startsWith("index.")
+			? path.dirname(entryAbs)
+			: entryAbs;
+		const discovery = discoverActivations([scope]);
+		if (discovery.diagnostics.length > 0) {
+			throw new Error(
+				`activation analysis failed for extension ${ext.name}:\n${discovery.diagnostics
+					.map((d) => `  ${d}`)
+					.join("\n")}`,
+			);
+		}
+		const toolNames = ext.tools.map((t) => t.name);
+		const provides = toolNames.length
+			? `provides ${toolNames.join(", ")}${ext.commands.length ? ` + ${ext.commands.length} command${ext.commands.length > 1 ? "s" : ""}` : ""}`
+			: ext.commands.length
+				? `command /${ext.commands.join(", /")}`
+				: "local extension";
+		pushNode({
+			id: extId,
+			type: "extension",
+			name: ext.name,
+			label: ext.name,
+			subtitle: provides,
+			origin: "extension",
+			filePath: ext.entryPath,
+			badges: [],
+			summary: {
+				provides:
+					[...toolNames, ...ext.commands.map((c) => "/" + c)].join(", ") ||
+					"(none)",
+			},
+			detail: {
+				entry: ext.entryPath,
+				tools: toolNames,
+				commands: ext.commands,
+			},
+		});
+		pushEdge({
+			source: "root:agent",
+			target: extId,
+			kind: "loads-extension",
+			explicit: true,
+			modes: ["subagent", "root"],
+			label: "pi/extensions",
+		});
+		for (const cmd of ext.commands) {
+			const cmdId = `command:${cmd}`;
+			if (!knownCommandIds.has(cmdId)) {
+				knownCommandIds.add(cmdId);
+				pushNode({
+					id: cmdId,
+					type: "command",
+					name: cmd,
+					label: `/${cmd}`,
+					subtitle: `via ${ext.name} extension`,
+					origin: "extension",
+					filePath: ext.entryPath,
+					badges: [],
+					summary: {},
+					detail: { providedBy: ext.name },
+				});
+			}
+			pushEdge({
+				source: extId,
+				target: cmdId,
+				kind: "provides-command",
+				explicit: true,
+				modes: ["root"],
+				label: "registerCommand",
+			});
+		}
+		for (const t of toolNames) {
+			const toolId = `tool:${t}`;
+			if (!knownToolIds.has(toolId)) {
+				knownToolIds.add(toolId);
+				pushNode({
+					id: toolId,
+					type: "tool",
+					name: t,
+					label: t,
+					subtitle: `via ${ext.name} extension`,
+					origin: "extension",
+					filePath: ext.entryPath,
+					badges: [],
+					summary: {},
+					detail: { providedBy: ext.name },
+				});
+			}
+			pushEdge({
+				source: extId,
+				target: toolId,
+				kind: "provides-tool",
+				explicit: true,
+				modes: ["subagent", "root"],
+				label: "registerTool",
+			});
+		}
+		const activated = new Set<string>();
+		const projected = new Set<string>();
+		for (const edge of discovery.edges) {
+			const targetId = `tool:${edge.targetTool}`;
+			if (!allToolIds.has(targetId)) {
+				throw new Error(
+					`activation in ${ext.name} targets unregistered tool ${edge.targetTool} (${edge.file}:${edge.line})`,
+				);
+			}
+			let sourceId: string;
+			let modes: Array<LaunchMode>;
+			if (edge.source.startsWith("command:")) {
+				if (!allCommandIds.has(edge.source)) {
+					throw new Error(
+						`activation in ${ext.name} has unregistered command source ${edge.source} (${edge.file}:${edge.line})`,
+					);
+				}
+				sourceId = edge.source;
+				modes = ["root"];
+			} else if (edge.source.startsWith("tool:")) {
+				if (!allToolIds.has(edge.source)) {
+					throw new Error(
+						`activation in ${ext.name} has unregistered tool source ${edge.source} (${edge.file}:${edge.line})`,
+					);
+				}
+				sourceId = edge.source;
+				modes = ["subagent", "root"];
+			} else if (
+				edge.source.startsWith("event:") ||
+				edge.source.startsWith("passed-as:")
+			) {
+				sourceId = extId;
+				modes = ["subagent", "root"];
+			} else {
+				throw new Error(
+					`activation in ${ext.name} has unexpected source label ${edge.source} (${edge.file}:${edge.line})`,
+				);
+			}
+			if (edge.direction === "unknown") {
+				throw new Error(
+					`activation in ${ext.name} has unknown direction (${edge.file}:${edge.line})`,
+				);
+			}
+			const verb = edge.direction === "activate" ? "activates" : "deactivates";
+			const kind =
+				edge.direction === "activate" ? "activates-tool" : "deactivates-tool";
+			const label =
+				sourceId === extId
+					? `${edge.source} ${verb} ${edge.targetTool} via ${edge.via}`
+					: `${verb} ${edge.targetTool} via ${edge.via}`;
+			const key = [sourceId, targetId, kind, label].join("\u0000");
+			if (!projected.has(key)) {
+				projected.add(key);
+				pushEdge({
+					source: sourceId,
+					target: targetId,
+					kind,
+					explicit: true,
+					modes,
+					label,
+				});
+			}
+			if (edge.direction === "activate") {
+				activated.add(edge.targetTool);
+			}
+		}
+		for (const t of ext.tools) {
+			if (!t.defaultActive && !activated.has(t.name)) {
+				throw new Error(
+					`conditional tool ${t.name} of extension ${ext.name} has no activation edge`,
+				);
+			}
+		}
+	}
+}
+
+async function applyLiveMcpOverlay(
+	sink: GraphSink,
+	args: {
+		workspaceRoot: string;
+		mcpServers: Array<string>;
+		mcpToolOwner: Map<string, string>;
+		timeoutMs: number | undefined;
+	},
+): Promise<void> {
+	const { nodes, pushNode, pushEdge } = sink;
+	const { workspaceRoot, mcpServers, mcpToolOwner } = args;
+	const report = await loadLiveMcpTools(workspaceRoot, {
+		timeoutMs: args.timeoutMs,
+	});
+	if (report.error !== undefined) {
+		throw new Error(`live MCP overlay failed: ${report.error}`);
+	}
+	for (const server of mcpServers) {
+		const node = nodes.find((n) => n.id === `mcp:${server}`);
+		if (node && node.type === "mcp") {
+			node.detail.liveStatus = report.connectedServers.includes(server)
+				? "connected"
+				: "unconnected";
+			node.detail.liveToolNames = report.tools
+				.filter((t) => t.server === server)
+				.map((t) => t.tool);
+			node.badges.push(`live: ${node.detail.liveStatus}`);
+		}
+	}
+	for (const tool of report.tools) {
+		const toolId = `tool:${tool.piName}`;
+		const priorServer = mcpToolOwner.get(tool.piName);
+		if (priorServer && priorServer !== tool.server) {
+			throw new Error(
+				`duplicate MCP tool ${tool.piName} exposed by both ${priorServer} and ${tool.server}`,
+			);
+		}
+		mcpToolOwner.set(tool.piName, tool.server);
+		const existing = nodes.find((n) => n.id === toolId);
+		if (
+			existing &&
+			existing.type === "tool" &&
+			"mcpServer" in existing.detail
+		) {
+			existing.detail.liveVerified = true;
+			existing.detail.exposure = tool.exposure;
+			existing.detail.active = tool.active;
+			if (!existing.badges.includes("live")) existing.badges.push("live");
+		} else if (existing) {
+			throw new Error(
+				`live MCP tool ${tool.piName} collides with a non-MCP tool node`,
+			);
+		} else {
+			pushNode({
+				id: toolId,
+				type: "tool",
+				name: tool.piName,
+				label: tool.tool,
+				subtitle: `via ${tool.server} (MCP, live)`,
+				origin: "mcp",
+				filePath: "pi/mcp.json",
+				badges: ["MCP", "live"],
+				summary: {},
+				detail: {
+					mcpServer: tool.server,
+					piToolName: tool.piName,
+					declaredByDefinitions: [],
+					liveVerified: true,
+					exposure: tool.exposure,
+					active: tool.active,
+				},
+			});
+			pushEdge({
+				source: `mcp:${tool.server}`,
+				target: toolId,
+				kind: "mcp-exposes-tool",
+				explicit: true,
+				modes: ["subagent", "root"],
+				label: "live MCP",
+			});
+		}
+	}
+}
+
+// Rejects rather than emitting a partial graph when extension
+// inventory, activation analysis, or the opt-in live overlay fails.
+export async function buildGraph(
 	workspaceRoot: string = WORKSPACE_ROOT,
-): ConceptGraph {
+	options?: { live?: boolean; liveTimeoutMs?: number },
+): Promise<ConceptGraph> {
 	const settings = readJson<PiSettings>(
 		path.join(workspaceRoot, "pi/settings.json"),
 	);
@@ -123,36 +426,34 @@ export function buildGraph(
 		path.join(workspaceRoot, "pi/mcp.json"),
 	);
 	const mcpServers = Object.keys(mcpConfig.mcpServers ?? {}).sort();
+	// The root session loads every non-disabled server in pi/mcp.json;
+	// subagent scoping (compileDefinition) narrows per definition instead.
+	const enabledMcpServers = mcpServers.filter(
+		(s) => mcpConfig.mcpServers?.[s]?.disabled !== true,
+	);
 	const enabledModels = Array.isArray(settings.enabledModels)
 		? settings.enabledModels
 		: [];
 	const packages = Array.isArray(settings.packages) ? settings.packages : [];
 
-	// Workspace skills from pi/skills/<dir>/SKILL.md
-	const skillsDir = path.join(workspaceRoot, "pi", "skills");
-	const workspaceSkills: Array<{
-		dirName: string;
-		name: string;
-		description: string;
-		absDir: string;
-		relDir: string;
-	}> = [];
-	for (const entry of readdirSync(skillsDir).sort()) {
-		const skillFile = path.join(skillsDir, entry, "SKILL.md");
-		if (
-			!existsSync(skillFile) ||
-			!statSync(path.join(skillsDir, entry)).isDirectory()
-		)
-			continue;
-		const parsed = parseDefinition(readFileSync(skillFile, "utf8"));
-		workspaceSkills.push({
-			dirName: entry,
-			name: parsed.name || entry,
-			description: parsed.description || "",
-			absDir: path.join(skillsDir, entry),
-			relDir: `pi/skills/${entry}`,
-		});
+	// Workspace skills and extensions come from one SDK inventory load:
+	// pi's loader is the truth for both, so a skill pi rejects (invalid
+	// frontmatter) fails here instead of being charted from a directory walk.
+	const inventory = await loadInventory(workspaceRoot);
+	if (inventory.errors.length > 0) {
+		throw new Error(
+			`resource inventory failed:\n${inventory.errors
+				.map((e) => `  ${e.path}: ${e.error}`)
+				.join("\n")}`,
+		);
 	}
+	const workspaceSkills = inventory.skills.map((s) => ({
+		dirName: s.dirName,
+		name: s.name,
+		description: s.description,
+		absDir: s.absDir,
+		relDir: rel(workspaceRoot, s.absDir),
+	}));
 
 	// Agent definitions
 	const summaries = listAgentDefinitions(workspaceRoot);
@@ -189,9 +490,12 @@ export function buildGraph(
 					),
 				)
 			: [];
-		const privateTools = sub.argv
+		const privateToolPaths = sub.argv
 			.map((a, i) => (a === "-e" ? sub.argv[i + 1] : null))
-			.filter((x): x is string => Boolean(x))
+			.filter((x): x is string => Boolean(x));
+		// Stem names until the scoped-tool loader pass below replaces them
+		// with the names the files actually register.
+		const privateTools = privateToolPaths
 			.map((p) => path.basename(p, ".ts"))
 			.sort();
 
@@ -205,9 +509,44 @@ export function buildGraph(
 			privateSkills,
 			explicitSkillPaths,
 			privateTools,
+			privateToolPaths,
 			noSkills: sub.argv.includes("--no-skills"),
 			noMcp: sub.argv.includes("--no-mcp"),
 		});
+	}
+
+	// Scoped-tool names come from pi's loader, not filename stems: a file
+	// that registers a differently-named (or no) tool charts as loaded.
+	// One load per agent, mirroring the per-agent pi processes that launch
+	// with these -e paths (same-named tools across agents would conflict
+	// in a single loader but never coexist in one process). compileDefinition
+	// emits -e only for agents/<name>/tools/*.ts today; every -e argv entry
+	// is treated as a scoped-tool file. Names are pre-session-filtering:
+	// --tools/--exclude-tools apply later in the pi session, not the loader.
+	const scopedPathsByTool = new Map<string, Set<string>>();
+	for (const r of defRecords) {
+		if (r.privateToolPaths.length === 0) continue;
+		const scopedInventory = await loadScopedToolInventory(
+			workspaceRoot,
+			r.privateToolPaths,
+		);
+		if (scopedInventory.errors.length > 0) {
+			throw new Error(
+				`scoped tool inventory failed for agent ${r.def.name}:\n${scopedInventory.errors
+					.map((e) => `  ${e.path}: ${e.error}`)
+					.join("\n")}`,
+			);
+		}
+		for (const ext of scopedInventory.extensions) {
+			for (const t of ext.tools) {
+				const set = scopedPathsByTool.get(t.name) ?? new Set<string>();
+				set.add(ext.entryPath);
+				scopedPathsByTool.set(t.name, set);
+			}
+		}
+		r.privateTools = scopedInventory.extensions
+			.flatMap((e) => e.tools.map((t) => t.name))
+			.sort();
 	}
 
 	const modelIds = new Set(enabledModels);
@@ -326,6 +665,7 @@ export function buildGraph(
 			scopedModels: enabledModels.length,
 			packages: packages.length,
 			workspaceSkills: `${workspaceSkills.length} (via discovery)`,
+			mcpServers: `${enabledMcpServers.length} (via pi/mcp.json)`,
 		},
 		detail: {
 			defaultModelRaw: rootDefaultModelRaw,
@@ -556,6 +896,11 @@ export function buildGraph(
 			.filter((r) => r.def.tools.includes(toolName))
 			.map((r) => r.def.name);
 		const id = `tool:${toolName}`;
+		const privatePaths = isPrivate
+			? [...(scopedPathsByTool.get(toolName) ?? [])].sort()
+			: [];
+		const alsoKnownTool =
+			isPrivate && (rootPlainTools.includes(toolName) || declaredBy.length > 0);
 		pushNode({
 			id,
 			type: "tool",
@@ -570,11 +915,13 @@ export function buildGraph(
 					? "codemode tool"
 					: "tool name in subagent.tools / defaults",
 			origin: isPrivate ? "private" : "builtin",
-			filePath: isPrivate
-				? `agents/${defRecords.find((r) => r.privateTools.includes(toolName))!.def.name}/tools/${toolName}.ts`
-				: null,
+			filePath: privatePaths.length === 1 ? privatePaths[0]! : null,
 			badges: isPrivate
-				? ["private tool file (-e)"]
+				? [
+						"private tool file (-e)",
+						...(privatePaths.length > 1 ? privatePaths : []),
+						...(alsoKnownTool ? ["also a builtin/known tool name"] : []),
+					]
 				: declaredBy.length
 					? [`declared by ${declaredBy.length}`]
 					: ["root default modifier"],
@@ -844,6 +1191,17 @@ export function buildGraph(
 		}
 	}
 
+	for (const server of enabledMcpServers) {
+		pushEdge({
+			source: "root:agent",
+			target: `mcp:${server}`,
+			kind: "loads-mcp",
+			explicit: true,
+			modes: ["root"],
+			label: "pi/mcp.json",
+		});
+	}
+
 	// Root edges to skills (implicit only; for inspector completeness, never canvas-drawn)
 	for (const ws of workspaceSkills) {
 		pushEdge({
@@ -871,184 +1229,22 @@ export function buildGraph(
 		}
 	}
 
-	// Local extensions under pi/extensions (auto-discovered by Pi in every session).
-	// Entries: top-level *.ts files and directories containing index.ts (lib/ and
-	// config-only dirs such as pi-permission-system/ are not entry points).
-	const extRoot = path.join(workspaceRoot, "pi/extensions");
-	const registeredNames = (
-		files: Array<string>,
-		kind: string,
-	): Array<string> => {
-		const re = new RegExp(
-			"register" + kind + '\\(\\{\\s*name:\\s*"([^"]+)"',
-			"g",
+	await appendExtensionInventory(
+		{ nodes, pushNode, pushEdge },
+		workspaceRoot,
+		inventory,
+	);
+	if (options?.live) {
+		await applyLiveMcpOverlay(
+			{ nodes, pushNode, pushEdge },
+			{
+				workspaceRoot,
+				mcpServers,
+				mcpToolOwner,
+				timeoutMs: options.liveTimeoutMs,
+			},
 		);
-		const names: Array<string> = [];
-		for (const f of files) {
-			for (const m of readFileSync(f, "utf8").matchAll(re))
-				if (!names.includes(m[1])) names.push(m[1]);
-		}
-		return names;
-	};
-	if (existsSync(extRoot)) {
-		const knownToolIds = new Set(
-			nodes.filter((n) => n.type === "tool").map((n) => n.id),
-		);
-		const knownCommandIds = new Set<string>();
-		for (const entry of readdirSync(extRoot, { withFileTypes: true }).sort(
-			(a, b) => a.name.localeCompare(b.name),
-		)) {
-			const entryPath = path.join(extRoot, entry.name);
-			let files: Array<string> | null = null;
-			let extName: string | null = null;
-			let entryRel: string | null = null;
-			if (entry.isFile() && entry.name.endsWith(".ts")) {
-				files = [entryPath];
-				extName = entry.name.replace(/\.ts$/, "");
-				entryRel = rel(workspaceRoot, entryPath);
-			} else if (
-				entry.isDirectory() &&
-				existsSync(path.join(entryPath, "index.ts"))
-			) {
-				files = readdirSync(entryPath, { recursive: true })
-					.filter(
-						(f): f is string => typeof f === "string" && f.endsWith(".ts"),
-					)
-					.map((f) => path.join(entryPath, f));
-				extName = entry.name;
-				entryRel = rel(workspaceRoot, path.join(entryPath, "index.ts"));
-			} else {
-				continue;
-			}
-			const tools = registeredNames(files, "Tool");
-			const commands: Array<string> = [];
-			for (const f of files)
-				for (const m of readFileSync(f, "utf8").matchAll(
-					/registerCommand\("([^"]+)"/g,
-				))
-					if (!commands.includes(m[1])) commands.push(m[1]);
-			const provides = tools.length
-				? `provides ${tools.join(", ")}${commands.length ? ` + ${commands.length} command${commands.length > 1 ? "s" : ""}` : ""}`
-				: commands.length
-					? `command /${commands.join(", /")}`
-					: "local extension";
-			const extId = `extension:${extName}`;
-			pushNode({
-				id: extId,
-				type: "extension",
-				name: extName,
-				label: extName,
-				subtitle: provides,
-				origin: "extension",
-				filePath: entryRel,
-				badges: [],
-				summary: {
-					provides:
-						[...tools, ...commands.map((c) => "/" + c)].join(", ") || "(none)",
-				},
-				detail: { entry: entryRel, tools, commands },
-			});
-			pushEdge({
-				source: "root:agent",
-				target: extId,
-				kind: "loads-extension",
-				explicit: true,
-				modes: ["subagent", "root"],
-				label: "pi/extensions",
-			});
-			for (const cmd of commands) {
-				const cmdId = `command:${cmd}`;
-				if (!knownCommandIds.has(cmdId)) {
-					knownCommandIds.add(cmdId);
-					pushNode({
-						id: cmdId,
-						type: "command",
-						name: cmd,
-						label: `/${cmd}`,
-						subtitle: `via ${extName} extension`,
-						origin: "extension",
-						filePath: entryRel,
-						badges: [],
-						summary: {},
-						detail: { providedBy: extName },
-					});
-				}
-				pushEdge({
-					source: extId,
-					target: cmdId,
-					kind: "provides-command",
-					explicit: true,
-					modes: ["root"],
-					label: "registerCommand",
-				});
-			}
-			for (const t of tools) {
-				const toolId = `tool:${t}`;
-				if (!knownToolIds.has(toolId)) {
-					knownToolIds.add(toolId);
-					pushNode({
-						id: toolId,
-						type: "tool",
-						name: t,
-						label: t,
-						subtitle: `via ${extName} extension`,
-						origin: "extension",
-						filePath: entryRel,
-						badges: [],
-						summary: {},
-						detail: { providedBy: extName },
-					});
-				}
-				pushEdge({
-					source: extId,
-					target: toolId,
-					kind: "provides-tool",
-					explicit: true,
-					modes: ["subagent", "root"],
-					label: "registerTool",
-				});
-			}
-		}
 	}
-
-	// Runtime activations: running a command (or a background tool call) can
-	// setActiveTools() a tool that starts inactive. Provenance:
-	// peer-chat/index.ts setPeerSendActive (via /invite, /peer-inbox);
-	// subagents/agent-tools.ts setStopActive (after background dispatch).
-	const ACTIVATIONS: Array<[string, string, string, Array<LaunchMode>]> = [
-		[
-			"command:invite",
-			"tool:peer_send",
-			"opts in: activates peer_send",
-			["root"],
-		],
-		[
-			"command:peer-inbox",
-			"tool:peer_send",
-			"opts in: activates peer_send",
-			["root"],
-		],
-		[
-			"tool:talk_to_agent",
-			"tool:stop_agent",
-			"activates after background dispatch",
-			["subagent", "root"],
-		],
-	];
-	const allNodeIds = new Set(nodes.map((n) => n.id));
-	for (const [src, dst, label, modes] of ACTIVATIONS) {
-		if (allNodeIds.has(src) && allNodeIds.has(dst)) {
-			pushEdge({
-				source: src,
-				target: dst,
-				kind: "activates-tool",
-				explicit: true,
-				modes,
-				label,
-			});
-		}
-	}
-
 	// Sanity: no dangling edge endpoints, no duplicate node ids
 	const nodeIds = new Set(nodes.map((n) => n.id));
 	if (nodeIds.size !== nodes.length) throw new Error("duplicate node ids");
@@ -1063,7 +1259,10 @@ export function buildGraph(
 			schemaVersion: 1,
 			workspaceRoot,
 			sourceNote:
-				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.",
+				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition, extension inventory via the Pi SDK loader, runtime activations via static analysis; not live session state." +
+				(options?.live
+					? " Live MCP overlay enabled: MCP tools verified against running servers within a bounded post-bind tool poll; unconnected servers keep their declared entries."
+					: ""),
 			counts: {
 				nodes: nodes.length,
 				edges: edges.length,
@@ -1086,9 +1285,12 @@ if (
 	process.argv[1] &&
 	path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-	const outDir = process.argv[2] || path.join(HERE, "output");
+	const positional = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+	const outDir = positional[0] || path.join(HERE, "output");
 	mkdirSync(outDir, { recursive: true });
-	const graph = buildGraph(WORKSPACE_ROOT);
+	const graph = await buildGraph(WORKSPACE_ROOT, {
+		live: process.argv.includes("--live"),
+	});
 	writeFileSync(
 		path.join(outDir, "graph.json"),
 		JSON.stringify(graph, null, 2) + "\n",

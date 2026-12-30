@@ -27,12 +27,15 @@ const DEFAULT_OUT = path.join(
 
 function usage(stream) {
 	stream.write(
-		"Usage: bench map [--out PATH] [--open] [--json]\n" +
+		"Usage: bench map [--out PATH] [--open] [--json] [--live]\n" +
 			"  Generate the workspace concept map HTML (default:\n" +
 			"  surfaces/concept-map/output/workspace-concept-map.html).\n" +
 			"  --out PATH  Write HTML to PATH instead of the default.\n" +
 			"  --open      Open the generated HTML in a browser (HTML mode only).\n" +
-			"  --json      Print the concept graph as JSON to stdout; no HTML is generated.\n",
+			"  --json      Print the concept graph as JSON to stdout; no HTML is generated.\n" +
+			"  --live      Opt in to the live MCP overlay: connect to declared\n" +
+			"              MCP servers (bounded wait) and verify their tools.\n",
+			
 	);
 }
 
@@ -43,12 +46,14 @@ function failUsage(message) {
 }
 
 function parseArgs(argv) {
-	const opts = { out: undefined, open: false, json: false };
+	const opts = { out: undefined, open: false, json: false, live: false };
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === "-h" || arg === "--help") {
 			usage(process.stdout);
 			process.exit(0);
+		} else if (arg === "--live") {
+			opts.live = true;
 		} else if (arg === "--json") {
 			opts.json = true;
 		} else if (arg === "--open") {
@@ -128,11 +133,13 @@ function openInBrowser(filePath) {
 	}
 }
 
-function main() {
+async function main() {
 	const opts = parseArgs(process.argv.slice(2));
 
 	if (opts.json) {
-		const graph = buildGraph(resolveWorkspaceRoot());
+		const graph = await buildGraph(resolveWorkspaceRoot(), {
+			live: opts.live,
+		});
 		process.stdout.write(
 			JSON.stringify(parseConceptGraph(graph, "bench map --json")) + "\n",
 		);
@@ -140,6 +147,7 @@ function main() {
 	}
 
 	const buildArgs = [BUILD_PATH];
+	if (opts.live) buildArgs.push("--live");
 	if (opts.out !== undefined) buildArgs.push("--out", opts.out);
 	const result = spawnSync(
 		process.execPath,
@@ -163,4 +171,4 @@ function main() {
 	}
 }
 
-main();
+await main();

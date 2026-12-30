@@ -3,7 +3,7 @@
 // extraction) and ./session-search/sqlite-index.ts (FTS5 index over distilled
 // blackhole memory). The tool API is deliberately small: query, scope, limit.
 // Intent is inferred (quoted = phrase, otherwise ranked keywords), the current
-// session is always excluded (use vcc_recall for it), and infrastructure
+// session is always excluded (use recall for it), and infrastructure
 // failures fall back to unranked raw-text search instead of surfacing as errors.
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -23,11 +23,15 @@ export default function sessionSearchExtension(pi: ExtensionAPI): void {
 		name: "session_search",
 		label: "Session Search",
 		description:
-			"Search previous pi sessions' distilled memory (blackhole observations, reflections, compaction summaries), ranked by relevance. Quoted query = exact phrase; otherwise keywords: all words must match in one record, and if none does the search automatically retries matching any word and labels those results 'relaxed' in the header. Current project by default; scope \"all\" searches every project. The current session is excluded (use vcc_recall for it). Hits carry the session file and entry id; use rg/read there for full context. If the structured index is unavailable, falls back to unranked raw user/assistant text search and says so.",
+			"Search previous pi sessions' distilled memory, ranked by relevance (quoted query = exact phrase; otherwise keywords, labelled 'relaxed' if any-word only). Excludes the current session; default scope is the current project, scope \"all\" searches every project.",
+		promptSnippet: "Search previous sessions' distilled memory",
+		promptGuidelines: [
+			"Use `session_search` for decisions or context from earlier sessions",
+		],
 		parameters: Type.Object({
 			query: Type.String({
 				description:
-					'Words to search for, or a "quoted phrase" for exact phrase matching. Unquoted words are keywords (see tool description for the relaxed any-word retry).',
+					'Words to search for, or a "quoted phrase" for exact matching.',
 			}),
 			scope: Type.Optional(
 				Type.Union([Type.Literal("project"), Type.Literal("all")], {

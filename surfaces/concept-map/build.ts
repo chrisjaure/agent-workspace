@@ -7,26 +7,22 @@ import vm from "node:vm";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildGraph, WORKSPACE_ROOT } from "./extract.ts";
-import type { ConceptGraph, GraphNode, NodeType } from "./graph.ts";
+import type {
+	ConceptData,
+	ConceptGraph,
+	GraphNode,
+	NodeType,
+} from "./schema.ts";
+import { parseConceptData, parseConceptGraph } from "./schema.ts";
 
-interface ConceptEntry {
-	id: string;
-	cat: string;
-	title: Array<string>;
-	gloss: string;
-	inst: string;
-}
-
-interface ConceptDataRaw {
-	ownerConcept: Record<string, string>;
-	CONCEPTS?: Array<ConceptEntry>;
-}
-
-interface ConceptBox extends Omit<ConceptEntry, "title"> {
+type ConceptBox = Omit<
+	NonNullable<ConceptData["CONCEPTS"]>[number],
+	"title" | "box"
+> & {
 	title: string;
 	box: { x: number; y: number; w: number; h: number };
 	today: string;
-}
+};
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -60,12 +56,18 @@ const pureJs = PURE_MODULES.map((name) => {
 		stripped
 	);
 }).join("\n");
-const orig = JSON.parse(
-	fs.readFileSync(path.join(HERE, "concept-data.json"), "utf8"),
-) as ConceptDataRaw;
-const graph: ConceptGraph = graphPath
-	? (JSON.parse(fs.readFileSync(graphPath, "utf8")) as ConceptGraph)
-	: buildGraph(WORKSPACE_ROOT);
+const orig = parseConceptData(
+	JSON.parse(
+		fs.readFileSync(path.join(HERE, "concept-data.json"), "utf8"),
+	) as unknown,
+	"concept-data.json",
+);
+const graph: ConceptGraph = parseConceptGraph(
+	graphPath
+		? (JSON.parse(fs.readFileSync(graphPath, "utf8")) as unknown)
+		: buildGraph(WORKSPACE_ROOT),
+	graphPath || "extract.buildGraph()",
+);
 
 const byType = <T extends NodeType>(
 	t: T,

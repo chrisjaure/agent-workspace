@@ -10,7 +10,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { buildGraph } from "../surfaces/concept-map/extract.ts";
-import type { ConceptGraph, GraphNode } from "../surfaces/concept-map/graph.ts";
+import type {
+	ConceptGraph,
+	GraphNode,
+} from "../surfaces/concept-map/schema.ts";
+import { parseConceptGraph } from "../surfaces/concept-map/schema.ts";
 import { hop2Edges } from "../surfaces/concept-map/hop2.ts";
 import type {
 	Hop2Edge,
@@ -455,5 +459,105 @@ describe("extract buildGraph (fixture workspace)", () => {
 			() => buildGraph(root),
 			/duplicate MCP tool mcp__foo_bar__same_tool.*foo-bar.*foo_bar/,
 		);
+	});
+});
+
+describe("parseConceptGraph boundary validation", () => {
+	const graph = buildGraph(makeFixtureWorkspace());
+
+	function mangled(mutate: (g: ConceptGraph) => void): ConceptGraph {
+		const clone = structuredClone(graph);
+		mutate(clone);
+		return clone;
+	}
+
+	test("accepts the extractor graph", () => {
+		assert.equal(
+			parseConceptGraph(graph, "test").counts.nodes,
+			graph.nodes.length,
+		);
+	});
+
+	test("rejects an unknown schemaVersion with the source named", () => {
+		const bad = mangled((g) => {
+			Object.assign(g, { schemaVersion: 2 });
+		});
+		assert.throws(
+			() => parseConceptGraph(bad, "my-graph.json"),
+			/my-graph\.json: invalid concept graph/,
+		);
+	});
+
+	test("rejects a node missing a required detail field", () => {
+		const bad = mangled((g) => {
+			for (const n of g.nodes) {
+				if (n.type === "mcp") {
+					Reflect.deleteProperty(n.detail, "exposedToolNames");
+				}
+			}
+		});
+		assert.throws(
+			() => parseConceptGraph(bad, "my-graph.json"),
+			/my-graph\.json: invalid concept graph/,
+		);
+	});
+
+	test("rejects counts that disagree with the nodes", () => {
+		const bad = mangled((g) => {
+			g.counts.nodes = 999;
+		});
+		assert.throws(
+			() => parseConceptGraph(bad, "my-graph.json"),
+			/counts\.nodes 999 != nodes\.length/,
+		);
+	});
+
+	test("rejects byType counts missing a present node type", () => {
+		const bad = mangled((g) => {
+			delete g.counts.byType["mcp"];
+		});
+		assert.throws(
+			() => parseConceptGraph(bad, "my-graph.json"),
+			/counts\.byType\.mcp undefined != actual node count/,
+		);
+	});
+
+	test("rejects a dangling edge", () => {
+		const bad = mangled((g) => {
+			g.edges.push({
+				source: "mcp:srv-one",
+				target: "tool:does-not-exist",
+				kind: "mcp-exposes-tool",
+				explicit: true,
+				modes: ["subagent"],
+				label: "exposes",
+			});
+			// Keep counts honest so the dangling check is what fires.
+			g.counts.edges += 1;
+			g.counts.explicitEdges += 1;
+		});
+		assert.throws(
+			() => parseConceptGraph(bad, "my-graph.json"),
+			/dangling edge mcp:srv-one -> tool:does-not-exist/,
+		);
+	});
+
+	test("build --graph rejects a mangled graph file by name", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "ws-map-badgraph-"));
+		dirs.push(dir);
+		const badPath = path.join(dir, "bad-graph.json");
+		writeFileSync(badPath, JSON.stringify({ schemaVersion: 1 }));
+		const buildPath = path.resolve(
+			import.meta.dirname,
+			"../surfaces/concept-map/build.ts",
+		);
+		const result = spawnSync(
+			process.execPath,
+			["--disable-warning=ExperimentalWarning", buildPath, "--graph", badPath],
+			{ encoding: "utf8", timeout: 30_000 },
+		);
+		assert.notEqual(result.status, 0, result.stdout);
+		assert.match(result.stderr, /invalid concept graph/);
+		assert.match(result.stderr, /bad-graph\.json/);
 	});
 });

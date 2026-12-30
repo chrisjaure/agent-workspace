@@ -319,7 +319,8 @@ function helperPolarity(fn: AstNode): ActivationDirection {
 	const voteOn = (arg: AstNode): void => {
 		const a = unwrap(arg);
 		if (a.type === "ArrayExpression") votes.add("activate");
-		else if (a.type === "CallExpression") votes.add("deactivate");
+		else if (a.type === "CallExpression" && memberPropName(a) === "filter")
+			votes.add("deactivate");
 		else if (a.type === "ConditionalExpression") {
 			if (isNode(a.consequent)) voteOn(a.consequent);
 			if (isNode(a.alternate)) voteOn(a.alternate);
@@ -342,7 +343,8 @@ function directDirection(call: AstNode): ActivationDirection {
 	if (!first) return "unknown";
 	const a = unwrap(first);
 	if (a.type === "ArrayExpression") return "activate";
-	if (a.type === "CallExpression") return "deactivate";
+	if (a.type === "CallExpression" && memberPropName(a) === "filter")
+		return "deactivate";
 	return "unknown";
 }
 
@@ -394,14 +396,117 @@ function listTsFiles(dir: string): Array<string> {
 	return out.sort();
 }
 
-function discoverInFile(file: string, result: ActivationDiscovery): void {
+// Prototype/Array/Map methods are never injected deps callbacks; excluding
+// them keeps member-site matching from firing on everyday calls.
+const STANDARD_METHODS = new Set([
+	"map",
+	"filter",
+	"forEach",
+	"reduce",
+	"reduceRight",
+	"push",
+	"pop",
+	"shift",
+	"unshift",
+	"slice",
+	"splice",
+	"join",
+	"includes",
+	"indexOf",
+	"lastIndexOf",
+	"find",
+	"findIndex",
+	"some",
+	"every",
+	"keys",
+	"values",
+	"entries",
+	"get",
+	"set",
+	"has",
+	"add",
+	"delete",
+	"clear",
+	"trim",
+	"trimStart",
+	"trimEnd",
+	"toString",
+	"concat",
+	"flat",
+	"flatMap",
+	"sort",
+	"reverse",
+	"fill",
+	"at",
+	"startsWith",
+	"endsWith",
+	"split",
+	"replace",
+	"match",
+	"test",
+	"then",
+	"catch",
+	"finally",
+]);
+
+interface WiringRecord {
+	prop: string;
+	targetName: string;
+	file: string;
+	line: number;
+	// Host binding: the object literal was passed as argument
+	// hostArgIndex to a call of hostCallee, so only member calls on that
+	// function's parameter (in its file) match this wiring. Undefined
+	// when the object is not a direct call argument (fallback: any
+	// receiver matches, the pre-host-binding heuristic).
+	hostCallee: string | undefined;
+	hostArgIndex: number | undefined;
+}
+
+interface MemberSite {
+	prop: string;
+	context: string;
+	firstArgBool: boolean | undefined;
+	file: string;
+	line: number;
+	receiverRoot: string | undefined;
+	enclosingFn: string | undefined;
+}
+
+interface FnLink {
+	source: string;
+	targetFn: string;
+	// fn: identity is file-scoped: targetFile is where targetFn is
+	// defined, sourceFile where a fn: source label is defined.
+	targetFile: string;
+	sourceFile: string;
+}
+
+interface FileAnalysis {
+	file: string;
+	fnNames: Set<string>;
+	fnParams: Map<string, Array<string | undefined>>;
+	helpersByName: Map<
+		string,
+		{ tools: Array<string>; polarity: ActivationDirection }
+	>;
+	localEdges: Array<ActivationEdge>;
+	wirings: Array<WiringRecord>;
+	memberSites: Array<MemberSite>;
+	links: Array<FnLink>;
+}
+
+function analyzeFile(
+	file: string,
+	result: ActivationDiscovery,
+): FileAnalysis | undefined {
 	const source = readFileSync(file, "utf8");
 	const parsed = parseSync(file, source);
 	if (parsed.errors.length > 0) {
 		for (const err of parsed.errors) {
 			result.diagnostics.push(`${file}: parse error: ${err.message}`);
 		}
-		return;
+		return undefined;
 	}
 	const program = parsed.program as unknown as AstNode;
 	const parents = buildParents(program);
@@ -452,10 +557,11 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 	for (const { name, fn } of fns) {
 		if (helperFns.has(fn)) polarityOf.set(name, helperPolarity(fn));
 	}
+	const localEdges: Array<ActivationEdge> = [];
 	for (const node of directSites) {
 		const ctx = classifyContext(parents, fnNameOf, node);
 		for (const tool of callTools(node)) {
-			result.edges.push({
+			localEdges.push({
 				source: ctx,
 				targetTool: tool,
 				direction: directDirection(node),
@@ -506,7 +612,7 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 			);
 		}
 		for (const tool of helper.tools) {
-			result.edges.push({
+			localEdges.push({
 				source: sourceCtx,
 				targetTool: tool,
 				direction,
@@ -516,7 +622,306 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 			});
 		}
 	});
+	const fnNames = new Set(fns.map((f) => f.name));
+	const wirings: Array<WiringRecord> = [];
+	const memberSites: Array<MemberSite> = [];
+	const links: Array<FnLink> = [];
+	walk(program, (node) => {
+		if (
+			node.type === "Property" &&
+			node.computed !== true &&
+			isNode(node.key) &&
+			isNode(node.value)
+		) {
+			const keyName =
+				node.key.type === "Identifier" && typeof node.key.name === "string"
+					? node.key.name
+					: stringLiteral(node.key);
+			const val = node.value;
+			if (
+				keyName !== undefined &&
+				val.type === "Identifier" &&
+				typeof val.name === "string" &&
+				fnNames.has(val.name)
+			) {
+				const obj = parents.get(node);
+				const holder = obj ? parents.get(obj) : undefined;
+				let hostCallee: string | undefined;
+				let hostArgIndex: number | undefined;
+				if (
+					obj?.type === "ObjectExpression" &&
+					holder?.type === "CallExpression"
+				) {
+					const hArgs = Array.isArray(holder.arguments) ? holder.arguments : [];
+					hostArgIndex = hArgs.indexOf(obj);
+					const hCallee = holder.callee;
+					if (
+						isNode(hCallee) &&
+						hCallee.type === "Identifier" &&
+						typeof hCallee.name === "string"
+					) {
+						hostCallee = hCallee.name;
+					}
+				}
+				wirings.push({
+					prop: keyName,
+					targetName: val.name,
+					file,
+					line: lineAt(source, node.start),
+					hostCallee,
+					hostArgIndex,
+				});
+			}
+		}
+		if (node.type !== "CallExpression" || !isNode(node.callee)) return;
+		const callee = node.callee;
+		if (callee.type === "Identifier" && typeof callee.name === "string") {
+			if (!fnNames.has(callee.name) || helperNames.has(callee.name)) return;
+			links.push({
+				source: classifyContext(parents, fnNameOf, node),
+				targetFn: callee.name,
+				targetFile: file,
+				sourceFile: file,
+			});
+			return;
+		}
+		if (callee.type !== "MemberExpression" || callee.computed === true) return;
+		const prop = memberPropName(node);
+		let receiverRoot: string | undefined;
+		{
+			let obj: unknown = callee.object;
+			while (
+				isNode(obj) &&
+				obj.type === "MemberExpression" &&
+				isNode(obj.object)
+			) {
+				obj = obj.object;
+			}
+			if (
+				isNode(obj) &&
+				obj.type === "Identifier" &&
+				typeof obj.name === "string"
+			) {
+				receiverRoot = obj.name;
+			}
+		}
+		if (
+			prop === undefined ||
+			receiverRoot === "pi" ||
+			prop === "setActiveTools" ||
+			prop === "registerTool" ||
+			prop === "registerCommand" ||
+			prop === "on" ||
+			STANDARD_METHODS.has(prop)
+		) {
+			return;
+		}
+		let enclosingFn: string | undefined;
+		{
+			let cur: AstNode | undefined = parents.get(node);
+			while (cur && enclosingFn === undefined) {
+				enclosingFn = fnNameOf.get(cur);
+				cur = parents.get(cur);
+			}
+		}
+		const args = Array.isArray(node.arguments) ? node.arguments : [];
+		const firstRaw = args.find(isNode);
+		const first = firstRaw ? unwrap(firstRaw) : undefined;
+		memberSites.push({
+			prop,
+			context: classifyContext(parents, fnNameOf, node),
+			firstArgBool:
+				first && first.type === "Literal" && typeof first.value === "boolean"
+					? first.value
+					: undefined,
+			file,
+			line: lineAt(source, node.start),
+			receiverRoot,
+			enclosingFn,
+		});
+	});
+	const helpersByName = new Map<
+		string,
+		{ tools: Array<string>; polarity: ActivationDirection }
+	>();
+	for (const [name, helper] of helperNames) {
+		helpersByName.set(name, {
+			tools: helper.tools,
+			polarity: polarityOf.get(name) ?? "unknown",
+		});
+	}
 	result.conditional.push(...conditionalToolsIn(program, file, source));
+	const fnParams = new Map<string, Array<string | undefined>>();
+	for (const { name, fn } of fns) {
+		const params = Array.isArray(fn.params) ? fn.params : [];
+		fnParams.set(
+			name,
+			params.map((p) =>
+				isNode(p) && p.type === "Identifier" && typeof p.name === "string"
+					? p.name
+					: undefined,
+			),
+		);
+	}
+	return {
+		file,
+		fnNames,
+		fnParams,
+		helpersByName,
+		localEdges,
+		wirings,
+		memberSites,
+		links,
+	};
+}
+
+// Resolve an fn:<name> source by BFS over caller links and callback-prop
+// wiring (both file-scoped). Every reachable terminal (command:/event:/
+// tool:/passed-as:) becomes a source; fn: hops are traversed alongside
+// terminals, never pruned by them, so indirect callers are not lost.
+// Cycles terminate via the visited set, and an edge always survives: with
+// no terminal reachable the original fn: source is returned unchanged
+// (CP4 surfaces it as an unresolved diagnostic, never a silent drop).
+function resolveSource(
+	source: string,
+	sourceFile: string,
+	links: Array<FnLink>,
+	wirings: Array<WiringRecord>,
+): Array<string> {
+	if (!source.startsWith("fn:")) return [source];
+	const visited = new Set([`${source}@${sourceFile}`]);
+	const queue: Array<{ label: string; file: string }> = [
+		{ label: source, file: sourceFile },
+	];
+	const terminals: Array<string> = [];
+	const seenTerminal = new Set<string>();
+	while (queue.length > 0) {
+		const cur = queue.shift() as { label: string; file: string };
+		const name = cur.label.slice(3);
+		const next: Array<{ label: string; file: string }> = [];
+		for (const link of links) {
+			if (link.targetFn === name && link.targetFile === cur.file) {
+				next.push({ label: link.source, file: link.sourceFile });
+			}
+		}
+		for (const wiring of wirings) {
+			if (wiring.targetName === name && wiring.file === cur.file) {
+				next.push({ label: `passed-as:${wiring.prop}`, file: cur.file });
+			}
+		}
+		for (const node of next) {
+			if (node.label.startsWith("fn:")) {
+				const key = `${node.label}@${node.file}`;
+				if (!visited.has(key)) {
+					visited.add(key);
+					queue.push(node);
+				}
+			} else if (!seenTerminal.has(node.label)) {
+				seenTerminal.add(node.label);
+				terminals.push(node.label);
+			}
+		}
+	}
+	return terminals.length > 0 ? terminals : [source];
+}
+
+function wiringMatchesSite(
+	wiring: WiringRecord,
+	site: MemberSite,
+	analyses: Array<FileAnalysis>,
+): boolean {
+	if (wiring.hostCallee === undefined || wiring.hostArgIndex === undefined) {
+		return true;
+	}
+	const candidates = analyses.filter((a) =>
+		a.fnParams.has(wiring.hostCallee as string),
+	);
+	const preferred =
+		candidates.find((a) => a.file === wiring.file) ??
+		(candidates.length === 1 ? candidates[0] : undefined);
+	if (!preferred) return true;
+	const params = preferred.fnParams.get(wiring.hostCallee) as Array<
+		string | undefined
+	>;
+	const param = params[wiring.hostArgIndex];
+	if (param === undefined) return true;
+	return (
+		site.file === preferred.file &&
+		site.receiverRoot === param &&
+		(site.enclosingFn === undefined || site.enclosingFn === wiring.hostCallee)
+	);
+}
+
+function resolveDirEdges(analyses: Array<FileAnalysis>): Array<ActivationEdge> {
+	const byFile = new Map(analyses.map((a) => [a.file, a]));
+	const wirings = analyses.flatMap((a) => a.wirings);
+	const wiringByProp = new Map<string, Array<WiringRecord>>();
+	for (const w of wirings) {
+		const list = wiringByProp.get(w.prop) ?? [];
+		list.push(w);
+		wiringByProp.set(w.prop, list);
+	}
+	const links: Array<FnLink> = analyses.flatMap((a) => a.links);
+	const edges: Array<ActivationEdge> = analyses.flatMap((a) => a.localEdges);
+	for (const analysis of analyses) {
+		for (const site of analysis.memberSites) {
+			for (const wiring of wiringByProp.get(site.prop) ?? []) {
+				if (!wiringMatchesSite(wiring, site, analyses)) continue;
+				const target = byFile.get(wiring.file);
+				const helper = target?.helpersByName.get(wiring.targetName);
+				if (helper) {
+					const direction: ActivationDirection =
+						site.firstArgBool !== undefined
+							? site.firstArgBool
+								? "activate"
+								: "deactivate"
+							: helper.polarity;
+					for (const tool of helper.tools) {
+						edges.push({
+							source: site.context,
+							targetTool: tool,
+							direction,
+							file: site.file,
+							line: site.line,
+							via: wiring.targetName,
+						});
+					}
+				} else if (target?.fnNames.has(wiring.targetName)) {
+					links.push({
+						source: site.context,
+						targetFn: wiring.targetName,
+						targetFile: wiring.file,
+						sourceFile: site.file,
+					});
+				}
+			}
+		}
+	}
+	const out: Array<ActivationEdge> = [];
+	const seenEdges = new Set<string>();
+	for (const edge of edges) {
+		for (const source of resolveSource(
+			edge.source,
+			edge.file,
+			links,
+			wirings,
+		)) {
+			const resolved = { ...edge, source };
+			const key = [
+				resolved.source,
+				resolved.targetTool,
+				resolved.direction,
+				resolved.via,
+				resolved.file,
+				resolved.line,
+			].join("\u0000");
+			if (!seenEdges.has(key)) {
+				seenEdges.add(key);
+				out.push(resolved);
+			}
+		}
+	}
+	return out;
 }
 
 export function discoverActivations(dirs: Array<string>): ActivationDiscovery {
@@ -529,7 +934,12 @@ export function discoverActivations(dirs: Array<string>): ActivationDiscovery {
 		diagnostics: [],
 	};
 	for (const dir of dirs) {
-		for (const file of listTsFiles(dir)) discoverInFile(file, result);
+		const analyses: Array<FileAnalysis> = [];
+		for (const file of listTsFiles(dir)) {
+			const analysis = analyzeFile(file, result);
+			if (analysis) analyses.push(analysis);
+		}
+		result.edges.push(...resolveDirEdges(analyses));
 	}
 	return result;
 }

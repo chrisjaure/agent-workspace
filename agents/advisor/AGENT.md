@@ -3,6 +3,7 @@ name: advisor
 description: Independent second opinion on a plan, draft, or question; read-only and cannot run commands, so attach context files (e.g. a git diff scratch file).
 model: opencode-go/kimi-k3.2-flash
 thinking: medium
+skills: []
 subagent:
   tools: [read]
   mcp: []

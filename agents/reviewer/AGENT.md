@@ -2,6 +2,7 @@
 name: reviewer
 description: Read-only reviewer for workspace code and documents.
 model: opencode-go/kimi-k3.2-flash
+skills: [documentation, mode-trace]
 subagent:
   tools: [read, grep, find, ls]
   mcp: []

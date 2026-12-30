@@ -1,9 +1,27 @@
 // Static discovery of runtime tool activations in pi extensions: finds the
 // helper functions that call setActiveTools(), any direct calls outside a
 // helper, and registerTool sites that start inactive (defaultActive: false).
-// Context attribution (which command/event/tool activates what) lives here
-// too as it grows; the concept-map extractor consumes the result instead of
-// hand-maintaining an activations table.
+// Context attribution (which command/event/tool activates what) also
+// lives here, resolved within each extension directory; the concept-map
+// extractor consumes the result instead of hand-maintaining an activations
+// table.
+//
+// Contract: edges carry a source label (command:/tool:/event: terminal
+// contexts, passed-as:<prop> for external callback roots, or residual
+// fn:<name>/unclassified when no terminal is reachable), a target tool,
+// and a direction. Diagnostics name every conditional tool with no
+// activation edge, every residual source, and every unknown direction, so
+// consumers can fail loud instead of dropping edges silently. Resolution
+// (deps wiring, caller links) is scoped per directory argument.
+//
+// Known limits, by design: registration APIs must be called on a receiver
+// literally named pi; a helper passed as a prop must be defined in the
+// wiring file (imported helpers are not wired); tool names and activation
+// booleans must be literals; fn: identity is file-scoped; deps objects must
+// be passed inline to an Identifier-called host to get host-bound matching
+// (otherwise member matching falls back to prop-name only). A passed-as:
+// activation counts toward coverage, so consumers must attach such edges
+// to a node or fail loud; dropping them silently voids the contract.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parseSync } from "oxc-parser";
@@ -50,9 +68,9 @@ export interface ConditionalToolSite {
 export type ActivationDirection = "activate" | "deactivate" | "unknown";
 
 export interface ActivationEdge {
-	// Registration context (command:<name>, tool:<name>, event:<name>),
-	// or fn:<name> / passed-as:<prop> when the lexical context is a plain
-	// function or callback prop (resolved across files in a later pass).
+	// Terminal registration context (command:<name>, tool:<name>,
+	// event:<name>), passed-as:<prop> for an external callback root, or
+	// residual fn:<name>/unclassified when no terminal was reachable.
 	source: string;
 	targetTool: string;
 	direction: ActivationDirection;
@@ -941,5 +959,30 @@ export function discoverActivations(dirs: Array<string>): ActivationDiscovery {
 		}
 		result.edges.push(...resolveDirEdges(analyses));
 	}
+	const activated = new Set(
+		result.edges
+			.filter((e) => e.direction === "activate")
+			.map((e) => e.targetTool),
+	);
+	for (const site of result.conditional) {
+		if (!activated.has(site.name)) {
+			result.diagnostics.push(
+				`uncovered conditional tool ${site.name} (${site.file}:${site.line}): no activation edge`,
+			);
+		}
+	}
+	for (const edge of result.edges) {
+		if (edge.source.startsWith("fn:") || edge.source === "unclassified") {
+			result.diagnostics.push(
+				`unresolved source ${edge.source} for tool ${edge.targetTool} (${edge.file}:${edge.line})`,
+			);
+		}
+		if (edge.direction === "unknown") {
+			result.diagnostics.push(
+				`unknown direction ${edge.source} -> ${edge.targetTool} (${edge.file}:${edge.line})`,
+			);
+		}
+	}
+	result.diagnostics = [...new Set(result.diagnostics)];
 	return result;
 }

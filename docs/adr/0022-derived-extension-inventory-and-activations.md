@@ -1,6 +1,6 @@
 # 0022. Derive extension inventory and tool activations from Pi itself
 
-Status: accepted Date: (pending merge, PR #62)
+Status: accepted Date: 2026-12-29 (PR #62)
 
 Provenance: 01a2c3c1-a4d5-71ab-8450-847de0ab851c
 

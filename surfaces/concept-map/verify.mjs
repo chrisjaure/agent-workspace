@@ -101,13 +101,13 @@ try {
   })`);
 	assert.equal(
 		focus.edges,
-		13,
-		"focus architect: 13 links (1 model, 6 invocable skills, 1 private skill, 5 tools)",
+		14,
+		"focus architect: 14 links (1 model, 6 invocable skills, 1 private skill, 6 tools)",
 	);
 	assert.equal(
 		focus.relatedCount,
-		13,
-		"focus architect: exactly the 13 linked cards are related",
+		14,
+		"focus architect: exactly the 14 linked cards are related",
 	);
 	assert.equal(
 		focus.relatedDimmedOverlap,

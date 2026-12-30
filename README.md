@@ -33,14 +33,6 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 [`mise.toml`](./mise.toml) pins the tool versions. To use those pinned versions, run `mise trust`, then `mise run setup`: the setup task runs `mise install`, then a clean install of the Node dependencies with `npm ci` (required before launch, since the shipped Pi extensions import `@a2a-js/sdk` and `express` from the root `node_modules`). Then start the workspace with `./agent-workspace`. If you use tools you installed yourself instead, put them on `PATH`, run `npm ci` once, and start with `WORKSPACE_PROVIDER=path ./agent-workspace`; see the [tool resolution guide](./docs/guides/tool-resolution.md) for provider behavior. Formatting uses oxfmt: format or verify the tree with `mise run format` or `mise run format:check` (configuration in [`.oxfmtrc.json`](./.oxfmtrc.json)).
 
-## Workspace map
-
-- [`pi/`](./pi/README.md) — Pi agent directory (instructions, settings, extensions); `.pi/` beside it is the project-local counterpart that loads only in trusted sessions rooted here. See the [two-directory table](./pi/README.md#two-pi-directories).
-- [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
-- `bin/` — workspace CLI tools; see the command reference below.
-- `scripts/` — standalone helper tools, each documented by its own `--help`.
-- `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
-
 ## Entry points
 
 Two human layers; everything else is implementation invoked by path from them or from CI, not a surface to memorize.
@@ -50,6 +42,23 @@ Two human layers; everything else is implementation invoked by path from them or
 | Enter | `./agent-workspace` (first run: `mise run setup`) | Start the workspace: Zellij `Agent` layout in the selected agent, pinned tools ready |
 | Operate | `bench …` and the mise tasks (`mise tasks ls` lists them and their purposes) | Day-to-day workspace operations: commands, checks, formatting, updates |
 | Implementation | `scripts/`, `tests/*.sh`, library files | Invoked by path from the layers above or from CI; learn these only when changing them |
+
+## Workspace map
+
+- [`pi/`](./pi/README.md) — Pi agent directory (instructions, settings, extensions); `.pi/` beside it is the project-local counterpart that loads only in trusted sessions rooted here. See the [two-directory table](./pi/README.md#two-pi-directories).
+- [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
+- [`surfaces/`](./surfaces/README.md) — standalone malleable workspace surfaces; see [Surfaces](#surfaces) below.
+- `bin/` — workspace CLI tools; see the command reference below.
+- `scripts/` — standalone helper tools, each documented by its own `--help`.
+- `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
+
+## Surfaces
+
+Standalone surfaces live under [`surfaces/`](./surfaces/README.md), one per subdirectory, each with its own README:
+
+- [Concept map](./surfaces/concept-map/README.md) — interactive HTML map of workspace concepts and their configuration. Regenerate it with `bench map` (see [Commands](#commands)); the generated HTML is gitignored output.
+
+![Concept map with the architect agent selected, its dependency links drawn, and its definition in the inspector](./surfaces/concept-map/architect-selected.png)
 
 ## Commands
 

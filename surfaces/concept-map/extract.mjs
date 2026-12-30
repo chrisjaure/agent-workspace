@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const WORKSPACE_ROOT = path.resolve(HERE, "../../..");
+export const WORKSPACE_ROOT = path.resolve(HERE, "../..");
 const DEF_MODULE = path.join(
 	WORKSPACE_ROOT,
 	"pi/extensions/subagents/definition.ts",
@@ -23,6 +23,24 @@ const MCP_PREFIX_RE = /^mcp__([a-z0-9_]+)__(.+)$/;
 
 function normalizeServer(s) {
 	return s.replaceAll("-", "_");
+}
+
+// Exposed tool names from a server's URL tools= param; servers without a
+// parseable URL (for example stdio servers) expose no derived tools.
+function mcpExposedToolNames(serverConfig) {
+	try {
+		const url = new URL(serverConfig?.url);
+		return [
+			...new Set(
+				(url.searchParams.get("tools") || "")
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean),
+			),
+		];
+	} catch {
+		return [];
+	}
 }
 
 function readJson(p) {
@@ -190,64 +208,6 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	function pushEdge(e) {
 		edges.push(e);
 	}
-
-	// Types metadata for layout containers (order matters for column layouts)
-	const types = [
-		{
-			id: "root",
-			label: "Root agent",
-			scopeNote:
-				"Root session configured by pi/settings.json; not an AGENT.md definition.",
-		},
-		{
-			id: "definition",
-			label: "Agent definitions",
-			scopeNote:
-				"model, thinking, skills apply in both launch modes; subagent.* applies only to talk_to_agent launches; subagent.max_turns is enforced only for subagents.",
-		},
-		{
-			id: "model",
-			label: "Models",
-			scopeNote:
-				"Scoped models (enabledModels in pi/settings.json, Pi's cycling subset, not the full available catalog) plus any model referenced by a definition or a pi-blackhole worker.",
-		},
-		{
-			id: "skill",
-			label: "Skills",
-			scopeNote:
-				"Workspace skills in pi/skills/ load via discovery when skills is omitted. Private skills under agents/<name>/skills/ always load.",
-		},
-		{
-			id: "tool",
-			label: "Tools",
-			scopeNote:
-				"Plain tool names from subagent.tools, root defaultTools (+mod), and private scoped tools. MCP wildcards are modeled on MCP server nodes and in compiledToolTokens.",
-		},
-		{
-			id: "mcp",
-			label: "MCP servers",
-			scopeNote:
-				"Servers in pi/mcp.json. subagent.mcp scoping applies only to talk_to_agent launches; mcp: [] passes --no-mcp there.",
-		},
-		{
-			id: "package",
-			label: "Packages",
-			scopeNote:
-				"npm packages listed in pi/settings.json (loaded from agent dir).",
-		},
-		{
-			id: "extension",
-			label: "Local extensions",
-			scopeNote:
-				"Custom extensions under pi/extensions/, auto-discovered by Pi in every session. Registered tools link extension -> tool.",
-		},
-		{
-			id: "command",
-			label: "Commands",
-			scopeNote:
-				"Human-run slash commands registered by workspace extensions via registerCommand. Pi built-in commands are not enumerated.",
-		},
-	];
 
 	// Root agent node. Pi's default tool selection is read,bash,edit,write:
 	// a defaultTools list of only +/- entries modifies that inherited selection,
@@ -561,6 +521,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	}
 
 	// MCP server nodes
+	const mcpToolOwner = new Map();
 	for (const server of mcpServers) {
 		const id = `mcp:${server}`;
 		const declaredBy = defRecords
@@ -569,6 +530,9 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 		const disabledBy = defRecords
 			.filter((r) => r.def.mcpPresent && r.def.mcp.length === 0)
 			.map((r) => r.def.name);
+		const exposedToolNames = mcpExposedToolNames(
+			mcpConfig.mcpServers?.[server],
+		);
 		pushNode({
 			id,
 			type: "mcp",
@@ -590,8 +554,43 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 				declaredByDefinitions: declaredBy,
 				disabledBySubagentNoMcpDefinitions: disabledBy,
 				toolPattern: `mcp__${normalizeServer(server)}__*`,
+				exposedToolNames,
 			},
 		});
+		const prefix = `mcp__${normalizeServer(server)}__`;
+		for (const name of exposedToolNames) {
+			const piTool = prefix + name;
+			const priorServer = mcpToolOwner.get(piTool);
+			if (priorServer && priorServer !== server)
+				throw new Error(
+					`duplicate MCP tool ${piTool} ("${name}") exposed by both ${priorServer} and ${server}`,
+				);
+			mcpToolOwner.set(piTool, server);
+			pushNode({
+				id: "tool:" + piTool,
+				type: "tool",
+				name: piTool,
+				label: name,
+				subtitle: `via ${server} (MCP)`,
+				origin: "mcp",
+				filePath: "pi/mcp.json",
+				badges: ["MCP"],
+				summary: {},
+				detail: {
+					mcpServer: server,
+					piToolName: piTool,
+					declaredByDefinitions: [],
+				},
+			});
+			pushEdge({
+				source: id,
+				target: "tool:" + piTool,
+				kind: "mcp-exposes-tool",
+				explicit: true,
+				modes: ["subagent", "root"],
+				label: "exposes",
+			});
+		}
 	}
 
 	// Definition nodes and edges
@@ -989,13 +988,15 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 		workspaceRoot,
 		sourceNote:
 			"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.",
-		types,
 		counts: {
 			nodes: nodes.length,
 			edges: edges.length,
 			explicitEdges: edges.filter((e) => e.explicit).length,
 			byType: Object.fromEntries(
-				types.map((t) => [t.id, nodes.filter((n) => n.type === t.id).length]),
+				[...new Set(nodes.map((n) => n.type))].map((t) => [
+					t,
+					nodes.filter((n) => n.type === t).length,
+				]),
 			),
 		},
 		nodes,
@@ -1007,7 +1008,7 @@ if (
 	process.argv[1] &&
 	path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-	const outDir = process.argv[2] || "/tmp";
+	const outDir = process.argv[2] || path.join(HERE, "output");
 	mkdirSync(outDir, { recursive: true });
 	const graph = buildGraph(WORKSPACE_ROOT);
 	writeFileSync(
@@ -1015,10 +1016,10 @@ if (
 		JSON.stringify(graph, null, 2) + "\n",
 	);
 	console.log(JSON.stringify(graph.counts, null, 2));
-	for (const t of graph.types) {
-		const sample = graph.nodes.find((n) => n.type === t.id);
+	for (const typeId of Object.keys(graph.counts.byType)) {
+		const sample = graph.nodes.find((n) => n.type === typeId);
 		console.log(
-			`\n[${t.id}] sample label:`,
+			`\n[${typeId}] sample label:`,
 			sample?.label,
 			"| badges:",
 			JSON.stringify(sample?.badges),

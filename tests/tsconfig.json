@@ -4,6 +4,10 @@
 		"types": ["node"],
 		"typeRoots": ["../node_modules/@types"]
 	},
-	"include": ["*.test.ts", "../pi/extensions/**/*.ts"],
+	"include": [
+		"*.test.ts",
+		"*.d.ts",
+		"../pi/extensions/**/*.ts"
+	],
 	"exclude": ["../pi/extensions/node_modules", "../node_modules"]
 }

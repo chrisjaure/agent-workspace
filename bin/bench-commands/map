@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// bench-description: Generate the workspace concept map HTML, or print its graph as JSON.
+// bench-requires: node
+// Thin bench entry: graph/build logic lives in surfaces/concept-map/
+// (extract.mjs/build.mjs); this entry only handles argv, root
+// resolution, HTML generation via build.mjs, and optional opening.
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+	buildGraph,
+	WORKSPACE_ROOT,
+} from "../../surfaces/concept-map/extract.mjs";
+
+const SHIM_DIR = path.dirname(fileURLToPath(import.meta.url));
+// Boundary: HTML mode builds this shim's own checkout via build.mjs (which resolves its own root); --json honors AGENT_WORKSPACE_DIR. They coincide under bin/bench dispatch.
+const BUILD_PATH = path.join(
+	WORKSPACE_ROOT,
+	"surfaces/concept-map/build.mjs",
+);
+const DEFAULT_OUT = path.join(
+	WORKSPACE_ROOT,
+	"surfaces/concept-map/output/workspace-concept-map.html",
+);
+
+function usage(stream) {
+	stream.write(
+		"Usage: bench map [--out PATH] [--open] [--json]\n" +
+			"  Generate the workspace concept map HTML (default:\n" +
+			"  surfaces/concept-map/output/workspace-concept-map.html).\n" +
+			"  --out PATH  Write HTML to PATH instead of the default.\n" +
+			"  --open      Open the generated HTML in a browser (HTML mode only).\n" +
+			"  --json      Print the concept graph as JSON to stdout; no HTML is generated.\n",
+	);
+}
+
+function failUsage(message) {
+	console.error(`map: ${message}`);
+	usage(process.stderr);
+	process.exit(2);
+}
+
+function parseArgs(argv) {
+	const opts = { out: undefined, open: false, json: false };
+	for (let i = 0; i < argv.length; i++) {
+		const arg = argv[i];
+		if (arg === "-h" || arg === "--help") {
+			usage(process.stdout);
+			process.exit(0);
+		} else if (arg === "--json") {
+			opts.json = true;
+		} else if (arg === "--open") {
+			opts.open = true;
+		} else if (arg === "--out" || arg.startsWith("--out=")) {
+			let value;
+			if (arg === "--out") {
+				value = argv[++i];
+				if (value === undefined)
+					failUsage("--out requires a PATH argument");
+			} else {
+				value = arg.slice("--out=".length);
+				if (!value) failUsage("--out requires a PATH argument");
+			}
+			opts.out = value;
+		} else {
+			failUsage(`unknown argument: ${arg}`);
+		}
+	}
+	if (opts.json && opts.open)
+		failUsage("--open is only valid in HTML mode (not with --json)");
+	if (opts.json && opts.out !== undefined)
+		failUsage("--out is only valid in HTML mode (not with --json)");
+	return opts;
+}
+
+// Root for graph extraction: AGENT_WORKSPACE_DIR (set by the bench
+// dispatcher, and overridable in tests) wins; otherwise derive the
+// workspace root from this shim's location (bin/bench-commands/).
+function resolveWorkspaceRoot() {
+	const fromEnv = process.env.AGENT_WORKSPACE_DIR;
+	if (fromEnv) return path.resolve(fromEnv);
+	const derived = path.resolve(SHIM_DIR, "../..");
+	if (
+		existsSync(path.join(derived, "surfaces/concept-map/build.mjs")) &&
+		existsSync(path.join(derived, "pi/settings.json"))
+	) {
+		return derived;
+	}
+	console.error(
+		"map: cannot resolve the workspace root: AGENT_WORKSPACE_DIR is not set " +
+			`and no workspace was found derived from this shim's location (${derived}); ` +
+			"run through bench or set AGENT_WORKSPACE_DIR",
+	);
+	process.exit(1);
+}
+
+function openInBrowser(filePath) {
+	const browser = process.env.BROWSER?.trim();
+	const browserArgs = browser ? browser.split(/\s+/) : undefined;
+	const opener = browserArgs
+		? browserArgs[0]
+		: process.platform === "darwin"
+			? "open"
+			: process.platform === "linux"
+				? "xdg-open"
+				: undefined;
+	const openerArgs = browserArgs ? [...browserArgs.slice(1), filePath] : [filePath];
+	if (!opener) {
+		console.error(
+			`map: generated ${filePath}, but no opener is known for platform ${process.platform}`,
+		);
+		process.exit(1);
+	}
+	const result = spawnSync(opener, openerArgs, { stdio: "inherit" });
+	if (result.error) {
+		console.error(
+			`map: generated ${filePath}, but opener '${opener}' could not be run: ${result.error.message}`,
+		);
+		process.exit(1);
+	}
+	if (result.status !== 0) {
+		console.error(
+			`map: generated ${filePath}, but opener '${opener}' exited with status ${result.status}`,
+		);
+		process.exit(result.status ?? 1);
+	}
+}
+
+function main() {
+	const opts = parseArgs(process.argv.slice(2));
+
+	if (opts.json) {
+		const graph = buildGraph(resolveWorkspaceRoot());
+		process.stdout.write(JSON.stringify(graph) + "\n");
+		return;
+	}
+
+	const buildArgs = [BUILD_PATH];
+	if (opts.out !== undefined) buildArgs.push("--out", opts.out);
+	const result = spawnSync(process.execPath, buildArgs, {
+		stdio: "inherit",
+	});
+	if (result.error) {
+		console.error(`map: could not run build.mjs: ${result.error.message}`);
+		process.exit(1);
+	}
+	if (result.status !== 0) process.exit(result.status ?? 1);
+
+	if (opts.open) {
+		const outPath =
+			opts.out !== undefined
+				? path.resolve(process.cwd(), opts.out)
+				: DEFAULT_OUT;
+		openInBrowser(outPath);
+	}
+}
+
+main();

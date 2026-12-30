@@ -16,20 +16,24 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Permission-system allowlist config; no leaf validates it, and its
 	// behavior is exercised live in sessions (see ADR-0018's live test).
 	"pi/extensions/pi-permission-system/config.json",
-	// Generated self-contained HTML map snapshot; oxfmt ignores *.html
-	// and no leaf check renders HTML.
+	// Tracked HTML snapshot deleted in CP3; generated output is now
+	// gitignored under surfaces/concept-map/output/. Retained so the
+	// pre-commit deletion is claimed; dead once the checkpoint commits.
 	"docs/research/workspace-concept-map.html",
-	// Concept-map generator sources; exercised by regenerating the HTML
-	// above and checking it in a headless browser. No existing leaf check
-	// covers .mjs or asset inputs here.
-	"docs/research/concept-map/build.mjs",
-	"docs/research/concept-map/extract.mjs",
-	"docs/research/concept-map/style.css",
-	"docs/research/concept-map/concept-data.json",
-	"docs/research/concept-map/client.js",
-	"docs/research/concept-map/verify.mjs",
-	"docs/research/concept-map/test-extract.mjs",
-	"docs/research/concept-map/README.md",
+	// Concept-map generator sources with no Node-test coverage; exercised
+	// by regenerating the output HTML and checking it in a headless browser.
+	// The pure modules (extract/prompts/skills/hop2 .mjs) are claimed by
+	// check:extension instead; README.md is claimed by check:docs (**/*.md).
+	"surfaces/concept-map/build.mjs",
+	"surfaces/concept-map/style.css",
+	"surfaces/concept-map/concept-data.json",
+	"surfaces/concept-map/client.js",
+	"surfaces/concept-map/verify.mjs",
+	"surfaces/concept-map/test-extract.mjs",
+	// Concept-map promotion plan; the surface home under surfaces/ does not
+	// exist yet, so no check component claims this path.
+	"surfaces/concept-map/PLAN.md",
+	"surfaces/concept-map/WORKFLOW.md",
 ]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against

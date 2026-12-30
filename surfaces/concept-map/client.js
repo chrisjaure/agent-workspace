@@ -1,6 +1,6 @@
 // Workspace concept map client: layout, focus links, inspector, pan/zoom.
 // Provisional POC code: inlined into the generated HTML by build.mjs.
-// Edit here, then run: node docs/research/concept-map/build.mjs
+// Edit here, then run: node surfaces/concept-map/build.mjs
 (function () {
 	"use strict";
 	var SVGNS = "http://www.w3.org/2000/svg";
@@ -15,9 +15,14 @@
 		STATIC_SPECS = conceptData.staticSpecs;
 	var OWNER_CONCEPT = conceptData.ownerConcept,
 		CARD_DIM = instanceData.cardDim;
-	var MCP_EXPOSED = instanceData.mcpExposed || [];
-	var MCP_TOOL_IDS = MCP_EXPOSED.map(function (t) {
-		return "tool:" + t.piTool;
+	function isMcpTool(n) {
+		return (
+			n.type === "tool" &&
+			(n.origin === "mcp" || (n.detail && n.detail.mcpServer))
+		);
+	}
+	var MCP_TOOL_IDS = graph.nodes.filter(isMcpTool).map(function (n) {
+		return n.id;
 	});
 	var nodeById = {},
 		conceptById = {},
@@ -28,6 +33,29 @@
 	});
 	concepts.forEach(function (c) {
 		conceptById[c.id] = c;
+	});
+	// Each MCP server node is followed immediately by its exposed tools (graph order).
+	var MCP_PLACEMENT_IDS = [];
+	graph.nodes
+		.filter(function (n) {
+			return n.type === "mcp";
+		})
+		.forEach(function (serverNode) {
+			var serverName =
+				(serverNode.detail && serverNode.detail.serverName) || serverNode.name;
+			MCP_PLACEMENT_IDS.push(serverNode.id);
+			graph.nodes
+				.filter(function (n) {
+					return (
+						n.type === "tool" && n.detail && n.detail.mcpServer === serverName
+					);
+				})
+				.forEach(function (n) {
+					MCP_PLACEMENT_IDS.push(n.id);
+				});
+		});
+	MCP_TOOL_IDS.forEach(function (id) {
+		if (MCP_PLACEMENT_IDS.indexOf(id) < 0) MCP_PLACEMENT_IDS.push(id);
 	});
 
 	var COL_X = { 1: 24, 2: 392, 3: 760, 4: 1128 };
@@ -84,7 +112,7 @@
 			}),
 		tool: graph.nodes
 			.filter(function (n) {
-				return n.type === "tool" && MCP_TOOL_IDS.indexOf(n.id) < 0;
+				return n.type === "tool" && !isMcpTool(n);
 			})
 			.sort(function (a, b) {
 				return (
@@ -95,8 +123,7 @@
 			.map(function (n) {
 				return n.id;
 			})
-			.concat(["mcp:parallel-mcp-custom"])
-			.concat(MCP_TOOL_IDS),
+			.concat(MCP_PLACEMENT_IDS),
 		command: graph.nodes
 			.filter(function (n) {
 				return n.type === "command";
@@ -124,34 +151,70 @@
 					}),
 			),
 	};
+	// Model headline uses build.mjs's definition: scoped = scopedInSettings,
+	// used = referencedCount > 0 or any blackholeRoles (graph model nodes
+	// also include referenced non-scoped models, counted in model cards).
+	var nodesOfType = function (t) {
+		return graph.nodes.filter(function (n) {
+			return n.type === t;
+		});
+	};
+	var definitionCount = nodesOfType("definition").length;
+	var rootCount = nodesOfType("root").length;
+	var workspaceSkillCount = nodesOfType("skill").filter(function (n) {
+		return n.detail.origin === "workspace";
+	}).length;
+	var privateSkillCount = nodesOfType("skill").filter(function (n) {
+		return n.detail.origin === "private";
+	}).length;
+	var modelNodes = nodesOfType("model");
+	var scopedModelCount = modelNodes.filter(function (n) {
+		return n.detail.scopedInSettings;
+	}).length;
+	var usedModelCount = modelNodes.filter(function (n) {
+		return (
+			(n.detail.referencedCount || 0) > 0 ||
+			(n.detail.blackholeRoles || []).length > 0
+		);
+	}).length;
+	var toolNodes = nodesOfType("tool");
+	var mcpToolCount = toolNodes.filter(isMcpTool).length;
+	var mcpServerCount = nodesOfType("mcp").length;
+	var toolLabel =
+		toolNodes.length +
+		" tools (" +
+		mcpToolCount +
+		" via MCP) + " +
+		mcpServerCount +
+		" MCP server" +
+		(mcpServerCount === 1 ? "" : "s");
 	var BAR_LABELS = {
-		"agent-definition": [
-			"6 definitions + root agent",
-			"6 definitions + root agent",
-		],
-		skill: ["7 workspace + 1 private skills", "8 skill cards"],
-		model: ["13 models (6 in use)", "13 model cards"],
-		tool: [
-			"12 tools (3 via MCP) + 1 MCP server",
-			"12 tools (3 via MCP) + 1 MCP server",
-		],
-		command: [
+		"agent-definition":
+			definitionCount +
+			" definitions + " +
+			rootCount +
+			" root agent" +
+			(rootCount === 1 ? "" : "s"),
+		skill:
+			workspaceSkillCount +
+			" workspace + " +
+			privateSkillCount +
+			" private skills",
+		model: scopedModelCount + " scoped models (" + usedModelCount + " in use)",
+		tool: toolLabel,
+		command:
 			graph.nodes.filter(function (n) {
 				return n.type === "command";
 			}).length + " commands",
-			"command cards",
-		],
-		harness: [
+		harness:
 			graph.nodes.filter(function (n) {
 				return n.type === "extension";
 			}).length +
-				" extensions + " +
-				graph.nodes.filter(function (n) {
-					return n.type === "package";
-				}).length +
-				" packages",
-			"harness cards",
-		],
+			" extensions + " +
+			graph.nodes.filter(function (n) {
+				return n.type === "package";
+			}).length +
+			" packages",
 	};
 
 	var WS_SKILL_IDS = CHILDREN_OF.skill.filter(function (id) {
@@ -177,20 +240,6 @@
 		.map(function (n) {
 			return n.detail.serverName;
 		});
-	function resolveWsSkillName(raw) {
-		for (var i = 0; i < WS_SKILLS.length; i++) {
-			var nm = WS_SKILLS[i].name;
-			if (raw === nm || raw.endsWith("/" + nm)) return nm;
-		}
-		return null;
-	}
-	function effectiveSkillNames(d) {
-		if (!d.skillsPresent)
-			return WS_SKILLS.map(function (s) {
-				return s.name;
-			});
-		return (d.skills || []).map(resolveWsSkillName).filter(Boolean);
-	}
 	var promptByDef = {};
 	function promptStateFor(node) {
 		var ps = promptByDef[node.id];
@@ -198,7 +247,7 @@
 			var d = node.detail;
 			ps = promptByDef[node.id] = {
 				action: "skills",
-				skills: effectiveSkillNames(d),
+				skills: effectiveSkillNames(d, WS_SKILLS),
 				model: d.model,
 				mcp: (d.mcp || []).slice(),
 			};
@@ -210,7 +259,10 @@
 		var node = nodeById[defId];
 		if (!node || node.type !== "definition") return false;
 		var a = promptStateFor(node).skills.slice().sort().join("\n");
-		var b = effectiveSkillNames(node.detail).slice().sort().join("\n");
+		var b = effectiveSkillNames(node.detail, WS_SKILLS)
+			.slice()
+			.sort()
+			.join("\n");
 		return a !== b;
 	}
 	function simSkillIds(defId) {
@@ -271,37 +323,10 @@
 			return e.source === id || e.target === id;
 		});
 	}
-	// Two-hop focus paths, tools only: continue one edge past an extension or
-	// MCP intermediate in the same direction of travel (root -> extension ->
-	// tool, researcher -> MCP server -> exposed tool, and the reverses).
-	// provides-command second hops are excluded; commands stay one hop away
-	// from their registering extension.
-	function hop2Edges(id) {
-		var out = [];
-		incidentEdges(id).forEach(function (e1) {
-			if (!focusEdgePasses(e1, id)) return;
-			var fwd = e1.source === id;
-			var mid = fwd ? e1.target : e1.source;
-			var midNode = nodeById[mid];
-			if (!midNode || (midNode.type !== "extension" && midNode.type !== "mcp"))
-				return;
-			incidentEdges(mid).forEach(function (e2) {
-				if (e2 === e1 || !e2.explicit || e2.kind === "provides-command") return;
-				var far;
-				if (fwd) {
-					if (e2.source !== mid) return;
-					far = e2.target;
-				} else {
-					if (e2.target !== mid) return;
-					far = e2.source;
-				}
-				if (far === id) return;
-				var farNode = nodeById[far];
-				if (!farNode || farNode.type === "package") return;
-				out.push({ edge: e2, via: mid, far: far });
-			});
+	function hop2EdgesFor(id) {
+		return hop2Edges(id, nodeById, graph.edges, function (e) {
+			return focusEdgePasses(e, id);
 		});
-		return out;
 	}
 	function shortPkg(id) {
 		var s = id.replace(/^package:/, "").replace(/^npm:/, "");
@@ -360,9 +385,9 @@
 					bg.style.display = "";
 					var lbl = bg.querySelector(".bar-label");
 					if (open) {
-						lbl.textContent = "▾ " + BAR_LABELS[cid][0];
+						lbl.textContent = "▾ " + BAR_LABELS[cid];
 					} else {
-						lbl.textContent = "▸ Show " + BAR_LABELS[cid][0];
+						lbl.textContent = "▸ Show " + BAR_LABELS[cid];
 					}
 					cursor = barRect.y + 28;
 
@@ -761,7 +786,7 @@
 				.forEach(function (e) {
 					draw(e);
 				});
-			hop2Edges(sel).forEach(function (h) {
+			hop2EdgesFor(sel).forEach(function (h) {
 				draw(h.edge, h.via);
 			});
 		}
@@ -841,7 +866,7 @@
 				related[e.source] = true;
 				related[e.target] = true;
 			});
-			hop2Edges(state.selId).forEach(function (h) {
+			hop2EdgesFor(state.selId).forEach(function (h) {
 				related[h.via] = true;
 				related[h.far] = true;
 			});
@@ -885,230 +910,8 @@
 		updateClasses();
 	}
 
-	// ---------- prompt templates (browser-only generation from embedded graph) ----------
-	function thinkingNote(d) {
-		return d.thinking
-			? "`" + d.thinking + "`"
-			: "unset (no thinking: line; do not add one)";
-	}
-	function currentSkillsState(d) {
-		if (!d.skillsPresent)
-			return (
-				"skills is currently omitted, so this definition inherits workspace skill discovery (all " +
-				WS_SKILLS.length +
-				" workspace skills in pi/skills/)"
-			);
-		if (!d.skills || d.skills.length === 0)
-			return "skills is currently explicitly set to [] (no workspace skills; discovery is off)";
-		return "skills is currently explicitly set to: " + d.skills.join(", ");
-	}
-	function privateNote(d) {
-		var priv = d.privateSkills || [];
-		if (priv.length)
-			return (
-				"Private skills for this definition (" +
-				priv
-					.map(function (s) {
-						return "`" + s + "`";
-					})
-					.join(", ") +
-				") are passed via --skill and always load regardless of the skills: setting; they are not part of the workspace skills list you write."
-			);
-		return "This definition has no private skills; private skills, when present, always load via --skill regardless of the skills: setting.";
-	}
-	function scopeSkillsPrompt(node, targets) {
-		var d = node.detail,
-			defName = node.name,
-			filePath = d.absPath || node.filePath || "";
-		var yaml = targets.length
-			? "skills:\n" +
-				targets
-					.map(function (s) {
-						return "  - " + s;
-					})
-					.join("\n")
-			: "skills: []";
-		return [
-			"I'd like to narrow down which workspace skills " +
-				defName +
-				" loads. Please edit the frontmatter of " +
-				filePath +
-				" for me.",
-			"Right now " +
-				currentSkillsState(d) +
-				". Its current model is `" +
-				d.model +
-				"` and thinking is " +
-				thinkingNote(d) +
-				(d.privateSkills && d.privateSkills.length
-					? "; " + privateNote(d)
-					: ""),
-			"Here is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so " +
-				(d.privateSkills && d.privateSkills.length
-					? d.privateSkills
-							.map(function (s) {
-								return "`" + s + "`";
-							})
-							.join(", ") + " will still load"
-					: "any private skills will still load") +
-				".",
-			targets.length
-				? "Please write exactly this skills list in the frontmatter (under the top-level keys, before subagent:):\n\n" +
-					yaml +
-					"\n\nThat should leave " +
-					defName +
-					" loading only " +
-					targets
-						.map(function (s) {
-							return "`" + s + "`";
-						})
-						.join(", ") +
-					" from workspace skills, plus its private skills."
-				: "Please write exactly `skills: []` in the frontmatter. That should leave " +
-					defName +
-					" loading no workspace skills at all, plus any private skills.",
-			"Scope to keep in mind when you edit: model, thinking, and skills affect both talk_to_agent launches and peer `bench agent " +
-				defName +
-				"` launches; subagent.* (max_turns, tools, mcp) affects only talk_to_agent launches, so leave those alone here.",
-			"Please preserve everything else exactly as it is: model (`" +
-				d.model +
-				"`), thinking (" +
-				thinkingNote(d) +
-				"), " +
-				(d.maxTurns ? "subagent.max_turns: " + d.maxTurns + ", " : "") +
-				"subagent.tools (" +
-				((d.declaredTools || []).join(", ") || "unset") +
-				"), and subagent.mcp (" +
-				((d.mcp || []).join(", ") || "[]") +
-				"). Edit ONLY the frontmatter in that one file (" +
-				filePath +
-				"): do not touch the body below the closing ---, and do not touch any other file.",
-			"When you are done, briefly report what you changed (the new skills list) and confirm the preserved fields above were left unchanged.",
-		].join("\n\n");
-	}
-	function changeModelPrompt(node, targetModel) {
-		var d = node.detail,
-			defName = node.name,
-			filePath = d.absPath || node.filePath || "";
-		return [
-			"Could you switch " +
-				defName +
-				" to a different model? Please edit the frontmatter of " +
-				filePath +
-				".",
-			"It currently uses `" +
-				d.model +
-				"`; I'd like it to use `" +
-				targetModel +
-				"` (full provider-qualified id). The top-level `model:` field applies to both launch modes (talk_to_agent and peer `bench agent " +
-				defName +
-				"`), so this one change covers both.",
-			"Please change only the model line to:\n\nmodel: " +
-				targetModel +
-				"\n\nPreserve everything else exactly: thinking (" +
-				thinkingNote(d) +
-				"), skills (" +
-				(d.skillsPresent
-					? d.skills.length
-						? d.skills.join(", ")
-						: "[]"
-					: "omitted, inheriting workspace discovery") +
-				"), subagent.max_turns (" +
-				(d.maxTurns || "unset") +
-				"), subagent.tools (" +
-				((d.declaredTools || []).join(", ") || "unset") +
-				"), subagent.mcp (" +
-				((d.mcp || []).join(", ") || "[]") +
-				"), and the body below the closing ---. Edit ONLY the frontmatter in that one file and do not touch any other file.",
-			"Briefly report the old and new model when you are done.",
-		].join("\n\n");
-	}
-	function restrictMcpPrompt(node, targets) {
-		var d = node.detail,
-			defName = node.name,
-			filePath = d.absPath || node.filePath || "";
-		var yaml = targets.length
-			? "subagent:\n  mcp:\n" +
-				targets
-					.map(function (s) {
-						return "    - " + s;
-					})
-					.join("\n")
-			: "subagent:\n  mcp: []";
-		var normWild = targets.map(function (s) {
-			return "mcp__" + s.replace(/-/g, "_") + "__*";
-		});
-		var privTools = d.privateTools || [];
-		return [
-			"I'd like to adjust which MCP servers " +
-				defName +
-				" can use in subagent launches. Please edit the frontmatter of " +
-				filePath +
-				".",
-			"It currently declares subagent.mcp as " +
-				(d.mcpPresent ? (d.mcp.length ? d.mcp.join(", ") : "[]") : "unset") +
-				" and subagent.tools as " +
-				((d.declaredTools || []).join(", ") || "unset") +
-				(privTools.length
-					? "; it also has private tool" +
-						(privTools.length > 1 ? "s" : "") +
-						" (" +
-						privTools.join(", ") +
-						") which still load via -e (private tool files) regardless of this change"
-					: "") +
-				". Its model is `" +
-				d.model +
-				"` and thinking is " +
-				thinkingNote(d) +
-				".",
-			"Please write exactly this under subagent: in the frontmatter:\n\n" +
-				yaml +
-				"\n\n" +
-				(targets.length
-					? "With a non-empty list, MCP is scoped to " +
-						targets.join(", ") +
-						" for talk_to_agent launches, and when subagent.tools is non-empty the launcher auto-adds " +
-						normWild
-							.map(function (s) {
-								return "`" + s + "`";
-							})
-							.join(", ") +
-						" wildcard(s) to the compiled tool allowlist unless an exact mcp__" +
-						targets
-							.map(function (s) {
-								return s.replace(/-/g, "_");
-							})
-							.join(", mcp__") +
-						"__... entry is already present in subagent.tools."
-					: "Writing mcp: [] disables MCP for talk_to_agent launches (--no-mcp in subagent mode); there will be no mcp__ tools in the compiled allowlist."),
-			"Two rules worth noting: subagent.mcp (and subagent.tools) apply ONLY to talk_to_agent launches; peer root launches (`bench agent " +
-				defName +
-				'`) ignore them entirely (root argv omits --tools and --no-mcp). And a non-empty mcp together with subagent.tools: [] fails launch compile ("no tools can load them"), so do NOT set subagent.tools: [] as part of this change.',
-			"Preserve everything else exactly: model (`" +
-				d.model +
-				"`), thinking (" +
-				thinkingNote(d) +
-				"), skills (" +
-				(d.skillsPresent
-					? d.skills.length
-						? d.skills.join(", ")
-						: "[]"
-					: "omitted, inheriting workspace discovery") +
-				"), subagent.max_turns (" +
-				(d.maxTurns || "unset") +
-				"), subagent.tools (" +
-				((d.declaredTools || []).join(", ") || "unset") +
-				") unchanged (note the wildcard behaviour above in your reply instead of editing tools), and the body below the closing ---. Edit ONLY the frontmatter in that one file (" +
-				filePath +
-				") and do not touch any other file.",
-			"Briefly report the new subagent.mcp list, whether a wildcard was/is expected to be auto-added, and confirm the preserved fields were left unchanged.",
-		].join("\n\n");
-	}
-	function generatePrompt(node) {
-		var ps = promptStateFor(node);
-		if (ps.action === "model") return changeModelPrompt(node, ps.model);
-		if (ps.action === "mcp") return restrictMcpPrompt(node, ps.mcp);
-		return scopeSkillsPrompt(node, ps.skills);
+	function promptForNode(node) {
+		return generatePrompt(node, promptStateFor(node), WS_SKILLS);
 	}
 
 	// ---------- inspector ----------
@@ -1164,7 +967,9 @@
 				? "Explicit skills: " +
 					((d.skills || []).join(", ") || "[] (none)") +
 					" — workspace discovery off (--no-skills)."
-				: "Inherits all 7 workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
+				: "Inherits all " +
+					workspaceSkillCount +
+					" workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
 		var rows = [
 			["model", '<span class="mtag both">both modes</span>', d.model || ""],
 			[
@@ -1304,7 +1109,7 @@
 			'<details class="prompt-box" open><summary>Generated prompt (copy-paste handoff)</summary>' +
 			promptControlsHtml(n) +
 			'<textarea class="prompt" id="prompt-preview" readonly>' +
-			esc(generatePrompt(n)) +
+			esc(promptForNode(n)) +
 			"</textarea>" +
 			'<div style="margin-top:8px"><button type="button" class="btn" id="copy-prompt">Copy prompt</button><span class="copy-status" id="copy-status"></span></div></details>';
 		return html;
@@ -1350,38 +1155,92 @@
 			chips = chips.concat(inh);
 			if (d.ownerDefinition) chips.push("definition:" + d.ownerDefinition);
 		} else if (n.type === "tool") {
-			if (n.origin === "mcp")
+			if (isMcpTool(n)) {
 				lines.push(
-					"<p>Exposed by MCP server <code>parallel-mcp-custom</code> as <code>" +
+					"<p>Exposed by MCP server <code>" +
+						esc(d.mcpServer || "unknown") +
+						"</code> as <code>" +
 						esc(d.piToolName || n.name) +
 						"</code> (via <code>pi/mcp.json</code>).</p>",
 				);
-			var decl = (d.declaredByDefinitions || []).map(function (x) {
-				return x.indexOf(":") >= 0 ? x : "definition:" + x;
-			});
-			lines.push(
-				decl.length
-					? "<p>Declared in <code>subagent.tools</code> (subagent launches only) by:</p>"
-					: "<p>Private tool loaded via <code>-e</code> file path.</p>",
-			);
-			chips = chips.concat(decl);
+			} else {
+				var decl = (d.declaredByDefinitions || []).map(function (x) {
+					return x.indexOf(":") >= 0 ? x : "definition:" + x;
+				});
+				lines.push(
+					decl.length
+						? "<p>Declared in <code>subagent.tools</code> (subagent launches only) by:</p>"
+						: "<p>Private tool loaded via <code>-e</code> file path.</p>",
+				);
+				chips = chips.concat(decl);
+			}
 		} else if (n.type === "mcp") {
 			chips = (d.declaredByDefinitions || []).map(function (x) {
 				return "definition:" + x;
 			});
-			var toolLines = MCP_EXPOSED.map(function (t) {
-				return "<code>" + esc(t.piTool) + "</code>";
-			}).join("<br>");
-			lines.push("<h3>Exposed tools (3)</h3>" + toolLines);
+			var serverName = d.serverName || n.name;
+			var exposedTools = graph.nodes.filter(function (t) {
+				return (
+					t.type === "tool" && t.detail && t.detail.mcpServer === serverName
+				);
+			});
+			var derivedNames =
+				d.exposedToolNames ||
+				exposedTools.map(function (t) {
+					return t.label;
+				});
+			var toolLines = exposedTools
+				.map(function (t) {
+					return (
+						"<code>" +
+						esc((t.detail && t.detail.piToolName) || t.name) +
+						"</code>"
+					);
+				})
+				.join("<br>");
 			lines.push(
-				"<p>Wildcard allowlist pattern: <code>" +
-					esc(d.toolPattern || "mcp__parallel_mcp_custom__*") +
-					"</code>. Exposed via <code>pi/mcp.json</code> URL <code>tools=</code> param (web_search, web_fetch, web_decisions).</p>",
+				"<h3>Exposed tools (" +
+					exposedTools.length +
+					")</h3>" +
+					(toolLines ? toolLines : "(none derived)"),
 			);
 			lines.push(
-				"<p>Declared by <code>researcher</code> via <code>subagent.mcp</code> " +
-					'<span class="mtag sub">subagent only</span>' +
-					" (ignored by peer root). The other 5 definitions pass <code>--no-mcp</code> in subagent mode.</p>",
+				"<p>Wildcard allowlist pattern: <code>" +
+					esc(d.toolPattern || "unset") +
+					"</code>. " +
+					(derivedNames.length
+						? "Exposed via <code>pi/mcp.json</code> URL <code>tools=</code> param (" +
+							derivedNames
+								.map(function (x) {
+									return esc(x);
+								})
+								.join(", ") +
+							")."
+						: "No tools are derived from a URL <code>tools=</code> param for this server.") +
+					"</p>",
+			);
+			var declaredBy = d.declaredByDefinitions || [];
+			var disabledBy = d.disabledBySubagentNoMcpDefinitions || [];
+			lines.push(
+				"<p>" +
+					(declaredBy.length
+						? "Declared by " +
+							declaredBy
+								.map(function (x) {
+									return "<code>" + esc(x) + "</code>";
+								})
+								.join(", ") +
+							" via <code>subagent.mcp</code> " +
+							'<span class="mtag sub">subagent only</span>' +
+							" (ignored by peer root). "
+						: "Declared by no definition. ") +
+					(disabledBy.length
+						? disabledBy.length +
+							" definition" +
+							(disabledBy.length === 1 ? " passes" : "s pass") +
+							" <code>--no-mcp</code> in subagent mode."
+						: "No definition passes <code>--no-mcp</code> in subagent mode.") +
+					"</p>",
 			);
 		} else if (n.type === "command") {
 			lines.push(
@@ -1396,9 +1255,9 @@
 				kv([
 					[
 						"default model",
-						(d.defaultModelRaw || "muse-ember-1.1") +
+						(d.defaultModelRaw || "unset") +
 							" (resolved " +
-							(d.defaultModelResolved || "opencode-go/muse-ember-1.1") +
+							(d.defaultModelResolved || "unset") +
 							")",
 					],
 					["thinking", d.defaultThinkingLevel || "medium"],
@@ -1410,7 +1269,10 @@
 							")",
 					],
 					["packages", (d.packageSpecs || []).map(shortPkg).join(", ")],
-					["skill discovery", "7 workspace skills (default, via pi/skills)"],
+					[
+						"skill discovery",
+						workspaceSkillCount + " workspace skills (default, via pi/skills)",
+					],
 				]),
 			);
 			lines.push(
@@ -1424,7 +1286,7 @@
 			var o = e.source === n.id ? e.target : e.source;
 			if (chips.indexOf(o) < 0) chips.push(o);
 		});
-		hop2Edges(n.id).forEach(function (h) {
+		hop2EdgesFor(n.id).forEach(function (h) {
 			if (chips.indexOf(h.far) < 0) chips.push(h.far);
 		});
 		html +=
@@ -1502,10 +1364,26 @@
 			"<h2>Inspector</h2>" +
 			"<p>Click any card to draw links to its dependency cards (models, skills, tools, MCP servers, packages). Stack bars open a concept's full card stack.</p>" +
 			kv([
-				["definitions", "6 AGENT.md + 1 root agent"],
-				["skills", "7 workspace + 1 private"],
-				["models", "12 scoped · 6 in use"],
-				["tools", "12 tools (3 via MCP) + 1 MCP server"],
+				[
+					"definitions",
+					definitionCount +
+						" AGENT.md + " +
+						rootCount +
+						" root agent" +
+						(rootCount === 1 ? "" : "s"),
+				],
+				[
+					"skills",
+					workspaceSkillCount +
+						" workspace + " +
+						privateSkillCount +
+						" private",
+				],
+				[
+					"models",
+					scopedModelCount + " scoped · " + usedModelCount + " in use",
+				],
+				["tools", toolLabel],
 				[
 					"local extensions",
 					graph.nodes.filter(function (n) {
@@ -1518,9 +1396,11 @@
 						return n.type === "package";
 					}).length,
 				],
-				["mcp servers", 1],
+				["mcp servers", mcpServerCount],
 			]) +
-			'<p class="note">All 6 structural concepts are on the canvas; stacks stay collapsed until you expand them or follow a focus link into them. Use <b>Collapse all</b> for the pure concept map.</p>';
+			'<p class="note">All ' +
+			concepts.length +
+			" structural concepts are on the canvas; stacks stay collapsed until you expand them or follow a focus link into them. Use <b>Collapse all</b> for the pure concept map.</p>";
 	}
 
 	function ensureDepStacksOpen(id) {
@@ -1533,7 +1413,7 @@
 			if (ownerConceptOf[e.target])
 				state.expandedConcepts[ownerConceptOf[e.target]] = true;
 		});
-		hop2Edges(id).forEach(function (h) {
+		hop2EdgesFor(id).forEach(function (h) {
 			if (ownerConceptOf[h.via])
 				state.expandedConcepts[ownerConceptOf[h.via]] = true;
 			if (ownerConceptOf[h.far])
@@ -1564,7 +1444,7 @@
 	function resetPromptSkills() {
 		var node = nodeById[state.selId];
 		if (!node || node.type !== "definition") return;
-		promptStateFor(node).skills = effectiveSkillNames(node.detail);
+		promptStateFor(node).skills = effectiveSkillNames(node.detail, WS_SKILLS);
 		refresh();
 		renderInspector();
 	}

@@ -1,0 +1,454 @@
+// Concept-map pure modules and extractor contract against synthetic
+// fixture workspaces only: no live workspace, settings, or skill names,
+// so adding a workspace skill cannot break this suite.
+//
+// Run: node --test tests/concept-map.test.ts
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, describe, test } from "node:test";
+import { buildGraph } from "../surfaces/concept-map/extract.mjs";
+import type { ConceptGraph } from "../surfaces/concept-map/extract.mjs";
+import { hop2Edges } from "../surfaces/concept-map/hop2.mjs";
+import type {
+	Hop2Edge,
+	Hop2FirstEdgePasses,
+	Hop2Node,
+} from "../surfaces/concept-map/hop2.mjs";
+import {
+	changeModelPrompt,
+	currentSkillsState,
+	restrictMcpPrompt,
+	scopeSkillsPrompt,
+	thinkingNote,
+} from "../surfaces/concept-map/prompts.mjs";
+import type { PromptNode } from "../surfaces/concept-map/prompts.mjs";
+import {
+	effectiveSkillNames,
+	resolveWsSkillName,
+} from "../surfaces/concept-map/skills.mjs";
+
+const dirs: Array<string> = [];
+after(() => {
+	for (const dir of dirs) {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+function hopEdge(
+	source: string,
+	target: string,
+	kind: string,
+	explicit = true,
+): Hop2Edge {
+	return { source, target, kind, explicit };
+}
+
+const allowAll: Hop2FirstEdgePasses = () => true;
+const rejectLoadsExtension: Hop2FirstEdgePasses = (e) =>
+	e.kind !== "loads-extension";
+
+describe("hop2Edges", () => {
+	const nodes: Array<Hop2Node> = [
+		{ id: "root:agent", type: "root" },
+		{ id: "extension:ext-a", type: "extension" },
+		{ id: "mcp:srv-one", type: "mcp" },
+		{ id: "tool:ext-tool", type: "tool" },
+		{ id: "tool:mcp-tool", type: "tool" },
+		{ id: "tool:plain", type: "tool" },
+		{ id: "command:cmd-one", type: "command" },
+		{ id: "package:pkg-one", type: "package" },
+		{ id: "definition:agent-a", type: "definition" },
+	];
+	const edge = hopEdge;
+
+	test("extends forward through an extension to its tool", () => {
+		const edges = [
+			edge("root:agent", "extension:ext-a", "loads-extension"),
+			edge("extension:ext-a", "tool:ext-tool", "provides-tool"),
+		];
+		const out = hop2Edges("root:agent", nodes, edges, allowAll);
+		assert.equal(out.length, 1);
+		assert.equal(out[0].via, "extension:ext-a");
+		assert.equal(out[0].far, "tool:ext-tool");
+		assert.equal(out[0].edge.kind, "provides-tool");
+	});
+
+	test("extends forward through an MCP server to its exposed tool", () => {
+		const edges = [
+			edge("definition:agent-a", "mcp:srv-one", "declares-mcp"),
+			edge("mcp:srv-one", "tool:mcp-tool", "mcp-exposes-tool"),
+		];
+		const out = hop2Edges("definition:agent-a", nodes, edges, allowAll);
+		assert.deepEqual(
+			out.map((r) => [r.via, r.far]),
+			[["mcp:srv-one", "tool:mcp-tool"]],
+		);
+	});
+
+	test("extends in reverse from a tool through its extension to root", () => {
+		const edges = [
+			edge("root:agent", "extension:ext-a", "loads-extension"),
+			edge("extension:ext-a", "tool:ext-tool", "provides-tool"),
+		];
+		const out = hop2Edges("tool:ext-tool", nodes, edges, allowAll);
+		assert.deepEqual(
+			out.map((r) => [r.via, r.far]),
+			[["extension:ext-a", "root:agent"]],
+		);
+	});
+
+	test("excludes a provides-command second hop", () => {
+		const edges = [
+			edge("root:agent", "extension:ext-a", "loads-extension"),
+			edge("extension:ext-a", "command:cmd-one", "provides-command"),
+		];
+		assert.deepEqual(hop2Edges("root:agent", nodes, edges, allowAll), []);
+	});
+
+	test("terminates at a package node", () => {
+		const edges = [
+			edge("root:agent", "extension:ext-a", "loads-extension"),
+			edge("extension:ext-a", "package:pkg-one", "uses-model"),
+		];
+		assert.deepEqual(hop2Edges("root:agent", nodes, edges, allowAll), []);
+	});
+
+	test("excludes a non-explicit second hop", () => {
+		const edges = [
+			edge("root:agent", "extension:ext-a", "loads-extension"),
+			edge("extension:ext-a", "tool:ext-tool", "provides-tool", false),
+		];
+		assert.deepEqual(hop2Edges("root:agent", nodes, edges, allowAll), []);
+	});
+
+	test("respects the first-edge predicate", () => {
+		const edges = [
+			edge("root:agent", "extension:ext-a", "loads-extension"),
+			edge("extension:ext-a", "tool:ext-tool", "provides-tool"),
+		];
+		assert.deepEqual(
+			hop2Edges("root:agent", nodes, edges, rejectLoadsExtension),
+			[],
+		);
+	});
+
+	test("requires the first-edge predicate", () => {
+		assert.throws(
+			() => hop2Edges("root:agent", nodes, []),
+			/hop2Edges requires a firstEdgePasses predicate/,
+		);
+	});
+});
+
+function promptNode(detail: PromptNode["detail"]): PromptNode {
+	return {
+		name: "fixture-agent",
+		detail: {
+			absPath: "agents/fixture-agent/AGENT.md",
+			model: "prov/fixture-model",
+			thinking: "",
+			skillsPresent: false,
+			skills: [],
+			privateSkills: [],
+			privateTools: [],
+			declaredTools: ["read"],
+			mcp: [],
+			mcpPresent: false,
+			...detail,
+		},
+	};
+}
+
+describe("prompts.mjs", () => {
+	test("scopeSkillsPrompt writes skills: [] for empty targets", () => {
+		const out = scopeSkillsPrompt(promptNode({}), [], ["alpha", "beta"]);
+		assert.ok(out.includes("skills: []"));
+		assert.ok(out.includes("no workspace skills at all"));
+	});
+
+	test("scopeSkillsPrompt writes a YAML list for non-empty targets", () => {
+		const out = scopeSkillsPrompt(
+			promptNode({}),
+			["alpha", "beta"],
+			["alpha", "beta"],
+		);
+		assert.ok(out.includes("skills:\n  - alpha\n  - beta"));
+	});
+
+	test("changeModelPrompt names old and new models", () => {
+		const out = changeModelPrompt(promptNode({}), "prov/new-model");
+		assert.ok(out.includes("`prov/fixture-model`"));
+		assert.ok(out.includes("model: prov/new-model"));
+	});
+
+	test("restrictMcpPrompt writes the mcp list and wildcard pattern", () => {
+		const out = restrictMcpPrompt(promptNode({}), ["srv-one"]);
+		assert.ok(out.includes("subagent:\n  mcp:\n    - srv-one"));
+		assert.ok(out.includes("mcp__srv_one__*"));
+	});
+
+	test("restrictMcpPrompt writes mcp: [] for empty targets", () => {
+		const out = restrictMcpPrompt(promptNode({}), []);
+		assert.ok(out.includes("subagent:\n  mcp: []"));
+	});
+
+	test("currentSkillsState covers omitted, explicit-empty, explicit", () => {
+		const ws = ["alpha", "beta"];
+		assert.ok(
+			currentSkillsState({ skillsPresent: false }, ws).includes(
+				"currently omitted",
+			),
+		);
+		assert.ok(
+			currentSkillsState({ skillsPresent: false }, ws).includes(
+				"all 2 workspace skills",
+			),
+		);
+		assert.equal(
+			currentSkillsState({ skillsPresent: true, skills: [] }, ws),
+			"skills is currently explicitly set to [] (no workspace skills; discovery is off)",
+		);
+		assert.equal(
+			currentSkillsState({ skillsPresent: true, skills: ["alpha"] }, ws),
+			"skills is currently explicitly set to: alpha",
+		);
+	});
+
+	test("thinkingNote covers set and unset", () => {
+		assert.equal(thinkingNote({ thinking: "high" }), "`high`");
+		assert.equal(
+			thinkingNote({ thinking: "" }),
+			"unset (no thinking: line; do not add one)",
+		);
+		assert.equal(thinkingNote({}), "unset (no thinking: line; do not add one)");
+	});
+});
+
+describe("skills.mjs", () => {
+	const ws = [{ name: "alpha" }, { name: "beta" }];
+
+	test("omitted skills resolve to all workspace names", () => {
+		assert.deepEqual(effectiveSkillNames({ skillsPresent: false }, ws), [
+			"alpha",
+			"beta",
+		]);
+	});
+
+	test("explicit skills resolve bare names and path forms", () => {
+		assert.deepEqual(
+			effectiveSkillNames(
+				{ skillsPresent: true, skills: ["alpha", "pi/skills/beta"] },
+				ws,
+			),
+			["alpha", "beta"],
+		);
+	});
+
+	test("unresolvable explicit skills are filtered out", () => {
+		assert.deepEqual(
+			effectiveSkillNames(
+				{ skillsPresent: true, skills: ["nope", "alpha"] },
+				ws,
+			),
+			["alpha"],
+		);
+		assert.deepEqual(
+			effectiveSkillNames({ skillsPresent: true, skills: [] }, ws),
+			[],
+		);
+	});
+
+	test("resolveWsSkillName suffix-matches and returns null otherwise", () => {
+		assert.equal(resolveWsSkillName("alpha", ws), "alpha");
+		assert.equal(resolveWsSkillName("pi/skills/alpha", ws), "alpha");
+		assert.equal(resolveWsSkillName("xalpha", ws), null);
+		assert.equal(resolveWsSkillName("nope", ws), null);
+	});
+});
+
+function makeFixtureWorkspace(): string {
+	const root = mkdtempSync(path.join(tmpdir(), "ws-map-fixture-"));
+	dirs.push(root);
+	for (const s of ["alpha", "beta"]) {
+		mkdirSync(path.join(root, `pi/skills/${s}`), { recursive: true });
+		writeFileSync(
+			path.join(root, `pi/skills/${s}/SKILL.md`),
+			`---\nname: ${s}\ndescription: ${s} skill\n---\nBody\n`,
+		);
+	}
+	writeFileSync(
+		path.join(root, "pi/settings.json"),
+		JSON.stringify({
+			defaultModel: "prov/model-a",
+			enabledModels: ["prov/model-a"],
+			packages: [],
+		}),
+	);
+	writeFileSync(
+		path.join(root, "pi/mcp.json"),
+		JSON.stringify({
+			mcpServers: {
+				"srv-one": {
+					url: "https://example.com/mcp?tools=alpha_tool,alpha_tool,beta_tool",
+				},
+				"srv-stdio": { command: "node", args: ["server.js"] },
+				"srv-orphan": {
+					url: "https://example.com/orphan?tools=orphan_tool",
+				},
+			},
+		}),
+	);
+	const agentDir = path.join(root, "agents/agent-explicit");
+	mkdirSync(path.join(agentDir, "skills/priv-skill"), { recursive: true });
+	mkdirSync(path.join(agentDir, "tools"), { recursive: true });
+	writeFileSync(
+		path.join(agentDir, "tools/my_tool.ts"),
+		"export default {};\n",
+	);
+	writeFileSync(
+		path.join(agentDir, "skills/priv-skill/SKILL.md"),
+		"---\nname: priv-skill\ndescription: private\n---\n",
+	);
+	writeFileSync(
+		path.join(agentDir, "AGENT.md"),
+		[
+			"---",
+			"name: agent-explicit",
+			"description: test agent-explicit",
+			"model: prov/model-a",
+			"skills:",
+			"  - alpha",
+			"subagent:",
+			"  tools: [read]",
+			"  mcp: [srv-one, srv-stdio]",
+			"  max_turns: 7",
+			"---",
+			"You are a test agent.",
+			"",
+		].join("\n"),
+	);
+	return root;
+}
+
+function nodeById(graph: ConceptGraph, id: string) {
+	const node = graph.nodes.find((n) => n.id === id);
+	assert.ok(node, `node exists: ${id}`);
+	return node;
+}
+
+describe("extract buildGraph (fixture workspace)", () => {
+	const graph = buildGraph(makeFixtureWorkspace());
+
+	test("creates an MCP node for every server, tools only from URL", () => {
+		for (const server of ["srv-one", "srv-stdio", "srv-orphan"]) {
+			assert.ok(nodeById(graph, `mcp:${server}`), `mcp node ${server}`);
+		}
+		assert.deepEqual(
+			nodeById(graph, "mcp:srv-one").detail.exposedToolNames,
+			["alpha_tool", "beta_tool"],
+			"duplicate tools= entries deduped",
+		);
+		assert.deepEqual(
+			nodeById(graph, "mcp:srv-stdio").detail.exposedToolNames,
+			[],
+			"stdio server exposes no derived tools",
+		);
+		assert.deepEqual(
+			nodeById(graph, "mcp:srv-orphan").detail.exposedToolNames,
+			["orphan_tool"],
+		);
+		assert.equal(
+			graph.nodes.filter(
+				(n) => n.type === "tool" && n.detail.mcpServer === "srv-stdio",
+			).length,
+			0,
+			"stdio server has zero tool nodes",
+		);
+		assert.equal(
+			graph.edges.filter(
+				(e) => e.source === "mcp:srv-one" && e.kind === "mcp-exposes-tool",
+			).length,
+			2,
+			"deduped tools= yields two exposes edges",
+		);
+	});
+
+	test("counts include MCP tools and match present types only", () => {
+		assert.equal(graph.counts.nodes, graph.nodes.length);
+		assert.equal(graph.counts.edges, graph.edges.length);
+		const mcpTools = graph.nodes.filter(
+			(n) => n.type === "tool" && n.detail.mcpServer !== undefined,
+		);
+		assert.equal(mcpTools.length, 3, "2 srv-one tools + 1 orphan tool");
+		assert.equal(
+			graph.counts.byType.tool,
+			graph.nodes.filter((n) => n.type === "tool").length,
+			"tool count includes MCP tools",
+		);
+		// Only present types are pinned: the extractor makes no
+		// zero-count guarantee for absent types.
+		for (const [type, count] of Object.entries(graph.counts.byType)) {
+			assert.ok(count > 0, `byType.${type} is positive when present`);
+			assert.equal(count, graph.nodes.filter((n) => n.type === type).length);
+		}
+	});
+
+	test("graph has no types field", () => {
+		assert.equal("types" in graph, false);
+	});
+
+	test("bench map --json shim emits only the fixture graph JSON", () => {
+		const root = makeFixtureWorkspace();
+		const shimPath = path.resolve(
+			import.meta.dirname,
+			"../bin/bench-commands/map",
+		);
+		const result = spawnSync(process.execPath, [shimPath, "--json"], {
+			encoding: "utf8",
+			env: { ...process.env, AGENT_WORKSPACE_DIR: root },
+			timeout: 30_000,
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stderr, "");
+		const parsed: ConceptGraph = JSON.parse(result.stdout);
+		assert.equal(parsed.workspaceRoot, root);
+		assert.equal(parsed.counts.nodes, parsed.nodes.length);
+		assert.equal(parsed.counts.byType.mcp, 3);
+		assert.deepEqual(parsed.counts, buildGraph(root).counts);
+	});
+
+	test("cross-server MCP tool collision throws a targeted error", () => {
+		const root = mkdtempSync(path.join(tmpdir(), "ws-map-fixture-collide-"));
+		dirs.push(root);
+		mkdirSync(path.join(root, "pi/skills"), { recursive: true });
+		mkdirSync(path.join(root, "agents"), { recursive: true });
+		writeFileSync(
+			path.join(root, "pi/settings.json"),
+			JSON.stringify({
+				defaultModel: "prov/model-a",
+				enabledModels: ["prov/model-a"],
+				packages: [],
+			}),
+		);
+		writeFileSync(
+			path.join(root, "pi/mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					"foo-bar": {
+						url: "https://a.example/mcp?tools=same_tool",
+					},
+					foo_bar: {
+						url: "https://b.example/mcp?tools=same_tool",
+					},
+				},
+			}),
+		);
+		assert.throws(
+			() => buildGraph(root),
+			/duplicate MCP tool mcp__foo_bar__same_tool.*foo-bar.*foo_bar/,
+		);
+	});
+});

@@ -99,19 +99,14 @@ for (const n of real.nodes) {
 }
 assert.equal(
 	real.edges.filter(
-		(e) =>
-			e.target === "skill:context-audit" || e.target === "skill:transfect",
+		(e) => e.target === "skill:context-audit" || e.target === "skill:transfect",
 	).length,
 	0,
 	"context-audit/transfect unlinked in real workspace",
 );
 // Skill nodes grouped: invocable workspace, private, non-invocable.
 const skillRank = (n) =>
-	n.detail.origin === "private"
-		? 1
-		: n.detail.disableModelInvocation
-			? 2
-			: 0;
+	n.detail.origin === "private" ? 1 : n.detail.disableModelInvocation ? 2 : 0;
 const realSkillRanks = real.nodes
 	.filter((n) => n.type === "skill")
 	.map(skillRank);

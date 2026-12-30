@@ -433,7 +433,11 @@ try {
 	assert.equal(harnessFocus.staticEdges, 0, "harness focus: no concept arrows");
 	assert.equal(harnessFocus.dimmed, 0, "harness focus: nothing dimmed");
 	assert.equal(harnessFocus.selected, true, "harness focus: box selected");
-	assert.equal(harnessFocus.chips, 0, "harness focus: no related-concept chips");
+	assert.equal(
+		harnessFocus.chips,
+		0,
+		"harness focus: no related-concept chips",
+	);
 	console.log("PASS harness concept focus: no arrows, no dimming, no chips");
 	shot("shot-focus-harness.png");
 
@@ -445,9 +449,17 @@ try {
     dimmed: document.querySelectorAll('#concept-nodes .concept-box.dimmed').length,
     chips: document.querySelectorAll('.rel-chip[data-concept]').length,
   })`);
-	assert.equal(defFocus.staticEdges, 0, "agent-definition focus: no concept arrows");
+	assert.equal(
+		defFocus.staticEdges,
+		0,
+		"agent-definition focus: no concept arrows",
+	);
 	assert.equal(defFocus.dimmed, 0, "agent-definition focus: nothing dimmed");
-	assert.equal(defFocus.chips, 0, "agent-definition focus: no related-concept chips");
+	assert.equal(
+		defFocus.chips,
+		0,
+		"agent-definition focus: no related-concept chips",
+	);
 	console.log("PASS agent-definition concept focus: no arrows, no chips");
 
 	const errors = run("errors").trim();

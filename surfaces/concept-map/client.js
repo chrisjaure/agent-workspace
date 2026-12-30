@@ -245,8 +245,7 @@
 		return {
 			id: id,
 			name: wsSkillName(nodeById[id]),
-			disableModelInvocation:
-				!!nodeById[id].detail.disableModelInvocation,
+			disableModelInvocation: !!nodeById[id].detail.disableModelInvocation,
 		};
 	});
 	var invocableWorkspaceSkillCount = WS_SKILLS.filter(function (s) {

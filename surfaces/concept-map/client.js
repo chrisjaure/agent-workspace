@@ -57,13 +57,13 @@
 		if (MCP_PLACEMENT_IDS.indexOf(id) < 0) MCP_PLACEMENT_IDS.push(id);
 	});
 
-	var COL_X = { 1: 24, 2: 392, 3: 760, 4: 1128 };
+	var COL_X = { 1: 24, 2: 392, 3: 760 };
 	var COL_ORDER = {
 		1: ["agent-definition"],
 		2: ["skill", "model"],
 		3: ["tool", "command", "harness"],
-		4: [],
 	};
+	var COL_COUNT = 3;
 	var CHILDREN_OF = {
 		"agent-definition": ["root:agent"].concat(
 			graph.nodes
@@ -323,7 +323,6 @@
 		BAR_POS = {};
 	var MAP_W = 1120;
 	var svg = document.getElementById("concept-svg");
-	var edgesDynamic = document.getElementById("edges-dynamic");
 	var instEdges = document.getElementById("instance-edges");
 	var inspector = document.getElementById("inspector");
 
@@ -381,7 +380,7 @@
 
 		var maxBottom = 800;
 		var colBottoms = {};
-		for (var col = 1; col <= 4; col++) {
+		for (var col = 1; col <= COL_COUNT; col++) {
 			var cursor = 24;
 			COL_ORDER[col].forEach(function (cid) {
 				var cg0 = document.querySelector(
@@ -692,12 +691,6 @@
 		}
 	}
 
-	function renderDynamicEdges() {
-		// No dynamic layer: concept focus draws no arrows.
-		while (edgesDynamic.firstChild)
-			edgesDynamic.removeChild(edgesDynamic.firstChild);
-	}
-
 	function updateClasses() {
 		document.querySelectorAll("#concept-nodes .node").forEach(function (g) {
 			var id = g.getAttribute("data-id");
@@ -753,7 +746,6 @@
 	function refresh() {
 		computeLayout();
 		renderInstanceEdges();
-		renderDynamicEdges();
 		updateClasses();
 	}
 

@@ -129,7 +129,10 @@ try {
 		const dir = path.join(fx, "agents", name);
 		mkdirSync(path.join(dir, "skills/priv-skill"), { recursive: true });
 		mkdirSync(path.join(dir, "tools"), { recursive: true });
-		writeFileSync(path.join(dir, "tools/my_tool.ts"), "export default {};\n");
+		writeFileSync(
+			path.join(dir, "tools/my_tool.ts"),
+			`export default (pi: any) => { pi.registerTool({ name: "my_tool", parameters: { type: "object", properties: {} }, execute: async () => {} }); };\n`,
+		);
 		writeFileSync(
 			path.join(dir, "skills/priv-skill/SKILL.md"),
 			"---\nname: priv-skill\ndescription: private\n---\n",

@@ -305,7 +305,7 @@ function makeFixtureWorkspace(): string {
 	mkdirSync(path.join(agentDir, "tools"), { recursive: true });
 	writeFileSync(
 		path.join(agentDir, "tools/my_tool.ts"),
-		"export default {};\n",
+		`export default (pi: any) => { pi.registerTool({ name: "my_tool", parameters: { type: "object", properties: {} }, execute: async () => {} }); };\n`,
 	);
 	writeFileSync(
 		path.join(agentDir, "skills/priv-skill/SKILL.md"),

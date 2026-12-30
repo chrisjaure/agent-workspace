@@ -21,7 +21,7 @@ import type {
 	LaunchMode,
 } from "./schema.ts";
 import { discoverActivations } from "./activations.ts";
-import { loadInventory } from "./inventory.ts";
+import { loadInventory, loadScopedToolInventory } from "./inventory.ts";
 import type { ExtensionInventory } from "./inventory.ts";
 import { loadLiveMcpTools } from "./live.ts";
 import { parseConceptGraph } from "./schema.ts";
@@ -63,6 +63,7 @@ interface DefRecord {
 	privateSkills: Array<string>;
 	explicitSkillPaths: Array<string>;
 	privateTools: Array<string>;
+	privateToolPaths: Array<string>;
 	noSkills: boolean;
 	noMcp: boolean;
 }
@@ -481,9 +482,12 @@ export async function buildGraph(
 					),
 				)
 			: [];
-		const privateTools = sub.argv
+		const privateToolPaths = sub.argv
 			.map((a, i) => (a === "-e" ? sub.argv[i + 1] : null))
-			.filter((x): x is string => Boolean(x))
+			.filter((x): x is string => Boolean(x));
+		// Stem names until the scoped-tool loader pass below replaces them
+		// with the names the files actually register.
+		const privateTools = privateToolPaths
 			.map((p) => path.basename(p, ".ts"))
 			.sort();
 
@@ -497,9 +501,44 @@ export async function buildGraph(
 			privateSkills,
 			explicitSkillPaths,
 			privateTools,
+			privateToolPaths,
 			noSkills: sub.argv.includes("--no-skills"),
 			noMcp: sub.argv.includes("--no-mcp"),
 		});
+	}
+
+	// Scoped-tool names come from pi's loader, not filename stems: a file
+	// that registers a differently-named (or no) tool charts as loaded.
+	// One load per agent, mirroring the per-agent pi processes that launch
+	// with these -e paths (same-named tools across agents would conflict
+	// in a single loader but never coexist in one process). compileDefinition
+	// emits -e only for agents/<name>/tools/*.ts today; every -e argv entry
+	// is treated as a scoped-tool file. Names are pre-session-filtering:
+	// --tools/--exclude-tools apply later in the pi session, not the loader.
+	const scopedPathsByTool = new Map<string, Set<string>>();
+	for (const r of defRecords) {
+		if (r.privateToolPaths.length === 0) continue;
+		const scopedInventory = await loadScopedToolInventory(
+			workspaceRoot,
+			r.privateToolPaths,
+		);
+		if (scopedInventory.errors.length > 0) {
+			throw new Error(
+				`scoped tool inventory failed for agent ${r.def.name}:\n${scopedInventory.errors
+					.map((e) => `  ${e.path}: ${e.error}`)
+					.join("\n")}`,
+			);
+		}
+		for (const ext of scopedInventory.extensions) {
+			for (const t of ext.tools) {
+				const set = scopedPathsByTool.get(t.name) ?? new Set<string>();
+				set.add(ext.entryPath);
+				scopedPathsByTool.set(t.name, set);
+			}
+		}
+		r.privateTools = scopedInventory.extensions
+			.flatMap((e) => e.tools.map((t) => t.name))
+			.sort();
 	}
 
 	const modelIds = new Set(enabledModels);
@@ -848,6 +887,11 @@ export async function buildGraph(
 			.filter((r) => r.def.tools.includes(toolName))
 			.map((r) => r.def.name);
 		const id = `tool:${toolName}`;
+		const privatePaths = isPrivate
+			? [...(scopedPathsByTool.get(toolName) ?? [])].sort()
+			: [];
+		const alsoKnownTool =
+			isPrivate && (rootPlainTools.includes(toolName) || declaredBy.length > 0);
 		pushNode({
 			id,
 			type: "tool",
@@ -862,11 +906,13 @@ export async function buildGraph(
 					? "codemode tool"
 					: "tool name in subagent.tools / defaults",
 			origin: isPrivate ? "private" : "builtin",
-			filePath: isPrivate
-				? `agents/${defRecords.find((r) => r.privateTools.includes(toolName))!.def.name}/tools/${toolName}.ts`
-				: null,
+			filePath: privatePaths.length === 1 ? privatePaths[0]! : null,
 			badges: isPrivate
-				? ["private tool file (-e)"]
+				? [
+						"private tool file (-e)",
+						...(privatePaths.length > 1 ? privatePaths : []),
+						...(alsoKnownTool ? ["also a builtin/known tool name"] : []),
+					]
 				: declaredBy.length
 					? [`declared by ${declaredBy.length}`]
 					: ["root default modifier"],

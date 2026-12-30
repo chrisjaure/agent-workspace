@@ -104,30 +104,60 @@ function relTo(root: string, p: string): string {
 	return r.startsWith("..") ? p : r.split(path.sep).join("/");
 }
 
-export async function loadInventory(
+type LoaderOptions = ConstructorParameters<typeof DefaultResourceLoader>[0];
+
+async function runLoader(workspaceRoot: string, options: LoaderOptions) {
+	const loader = new DefaultResourceLoader(options);
+	return withScrubbedEnv(async () => {
+		await loader.reload({ resolveProjectTrust: async () => false });
+		const ext = loader.getExtensions();
+		const loaded = loader.getSkills();
+		return {
+			extensions: ext.extensions,
+			errors: ext.errors,
+			skills: loaded.skills,
+			skillDiagnostics: loaded.diagnostics,
+		};
+	});
+}
+
+function mapExtensions(
 	workspaceRoot: string,
-): Promise<ExtensionInventory> {
-	const agentDir = path.join(workspaceRoot, "pi");
-	const loader = new DefaultResourceLoader({
+	extensions: Awaited<ReturnType<typeof runLoader>>["extensions"],
+): Array<InventoryExtension> {
+	return extensions
+		.map((ext) => ({
+			name: extensionName(ext.resolvedPath),
+			entryPath: relTo(workspaceRoot, ext.resolvedPath),
+			tools: [...ext.tools.values()]
+				.map((t) => ({
+					name: t.definition.name,
+					defaultActive: t.definition.defaultActive !== false,
+				}))
+				.sort((x, y) => cmp(x.name, y.name)),
+			commands: [...ext.commands.keys()].sort(cmp),
+		}))
+		.sort((x, y) => cmp(x.name, y.name));
+}
+
+function hermeticOptions(workspaceRoot: string): LoaderOptions {
+	return {
 		cwd: workspaceRoot,
-		agentDir,
+		agentDir: path.join(workspaceRoot, "pi"),
 		settingsManager: SettingsManager.inMemory(),
 		noPromptTemplates: true,
 		noThemes: true,
 		noContextFiles: true,
-	});
-	const { extensions, errors, skills, skillDiagnostics } =
-		await withScrubbedEnv(async () => {
-			await loader.reload({ resolveProjectTrust: async () => false });
-			const ext = loader.getExtensions();
-			const loaded = loader.getSkills();
-			return {
-				extensions: ext.extensions,
-				errors: ext.errors,
-				skills: loaded.skills,
-				skillDiagnostics: loaded.diagnostics,
-			};
-		});
+	};
+}
+
+export async function loadInventory(
+	workspaceRoot: string,
+): Promise<ExtensionInventory> {
+	const { extensions, errors, skills, skillDiagnostics } = await runLoader(
+		workspaceRoot,
+		hermeticOptions(workspaceRoot),
+	);
 	// Skills are charted only as direct children of pi/skills (the declared
 	// baseline scope); anything pi loads from elsewhere fails loud below
 	// rather than silently widening scope. Warning diagnostics on skills pi
@@ -145,19 +175,7 @@ export async function loadInventory(
 	}
 	const loadedSkillPaths = new Set(skills.map((s) => s.filePath));
 	return {
-		extensions: extensions
-			.map((ext) => ({
-				name: extensionName(ext.resolvedPath),
-				entryPath: relTo(workspaceRoot, ext.resolvedPath),
-				tools: [...ext.tools.values()]
-					.map((t) => ({
-						name: t.definition.name,
-						defaultActive: t.definition.defaultActive !== false,
-					}))
-					.sort((x, y) => cmp(x.name, y.name)),
-				commands: [...ext.commands.keys()].sort(cmp),
-			}))
-			.sort((x, y) => cmp(x.name, y.name)),
+		extensions: mapExtensions(workspaceRoot, extensions),
 		skills: skills
 			.filter((s) => scopedSkills.has(path.resolve(s.baseDir)))
 			.map((s) => ({
@@ -193,5 +211,32 @@ export async function loadInventory(
 							: d.message,
 				})),
 		],
+	};
+}
+
+// Scoped per-agent tools (agents/<name>/tools/*.ts, launched via -e) are
+// not agent-dir extensions, so the main inventory never sees them. This
+// pass loads exactly those paths with extension discovery otherwise off:
+// registered tool names come from pi, not from filename stems.
+export async function loadScopedToolInventory(
+	workspaceRoot: string,
+	toolPaths: Array<string>,
+): Promise<ExtensionInventory> {
+	if (toolPaths.length === 0) {
+		return { extensions: [], skills: [], errors: [] };
+	}
+	const { extensions, errors } = await runLoader(workspaceRoot, {
+		...hermeticOptions(workspaceRoot),
+		noExtensions: true,
+		noSkills: true,
+		additionalExtensionPaths: toolPaths,
+	});
+	return {
+		extensions: mapExtensions(workspaceRoot, extensions),
+		skills: [],
+		errors: errors.map((e) => ({
+			path: relTo(workspaceRoot, e.path),
+			error: e.error,
+		})),
 	};
 }

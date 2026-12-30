@@ -8,7 +8,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { loadInventory } from "../surfaces/concept-map/inventory.ts";
+import {
+	loadInventory,
+	loadScopedToolInventory,
+} from "../surfaces/concept-map/inventory.ts";
 
 const dirs: Array<string> = [];
 after(() => {
@@ -25,6 +28,7 @@ function fixture(files: Record<string, string>): string {
 		mkdirSync(path.dirname(full), { recursive: true });
 		writeFileSync(full, src);
 	}
+	mkdirSync(path.join(dir, "pi"), { recursive: true });
 	writeFileSync(path.join(dir, "pi/settings.json"), "{}");
 	return dir;
 }
@@ -107,6 +111,25 @@ export default (pi: any) => {
 			inv.errors.some((e) => /collision/i.test(e.error)),
 			`collision in errors: ${JSON.stringify(inv.errors)}`,
 		);
+	});
+
+	test("scoped tool pass returns registered names, not file stems", async () => {
+		const root = fixture({
+			"agents/a/tools/stem_name.ts": `
+export default (pi: any) => {
+	${tool("actual_name")}
+};
+`,
+		});
+		const inv = await loadScopedToolInventory(root, [
+			path.join(root, "agents/a/tools/stem_name.ts"),
+		]);
+		assert.deepEqual(inv.errors, []);
+		assert.deepEqual(
+			inv.extensions[0]?.tools.map((t) => t.name),
+			["actual_name"],
+		);
+		assert.equal(inv.extensions[0]?.entryPath, "agents/a/tools/stem_name.ts");
 	});
 
 	test("agent env gates are scrubbed during load and restored after", async () => {

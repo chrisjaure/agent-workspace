@@ -53,7 +53,7 @@ function cmp(a: string, b: string): number {
 // overlapping loads must not interleave save/delete/restore sequences.
 let scrubChain: Promise<unknown> = Promise.resolve();
 
-function withScrubbedEnv<T>(fn: () => Promise<T>): Promise<T> {
+export function withScrubbedEnv<T>(fn: () => Promise<T>): Promise<T> {
 	const run = scrubChain.then(async () => {
 		const saved = new Map<string, string | undefined>();
 		for (const key of SCRUBBED_ENV) {

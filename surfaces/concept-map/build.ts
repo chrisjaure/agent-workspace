@@ -31,6 +31,7 @@ const argVal = (name: string, dflt: string): string => {
 	return i >= 0 && args[i + 1] ? args[i + 1] : dflt;
 };
 const graphPath = argVal("--graph", "");
+const live = args.includes("--live");
 const outPath = argVal(
 	"--out",
 	path.join(HERE, "output", "workspace-concept-map.html"),
@@ -65,7 +66,7 @@ const orig = parseConceptData(
 const graph: ConceptGraph = parseConceptGraph(
 	graphPath
 		? (JSON.parse(fs.readFileSync(graphPath, "utf8")) as unknown)
-		: await buildGraph(WORKSPACE_ROOT),
+		: await buildGraph(WORKSPACE_ROOT, { live }),
 	graphPath || "extract.buildGraph()",
 );
 

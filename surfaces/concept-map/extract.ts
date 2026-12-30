@@ -22,6 +22,7 @@ import type {
 } from "./schema.ts";
 import { discoverActivations } from "./activations.ts";
 import { loadInventory } from "./inventory.ts";
+import { loadLiveMcpTools } from "./live.ts";
 import { parseConceptGraph } from "./schema.ts";
 
 interface PiSettings {
@@ -117,6 +118,7 @@ function shortModelName(modelId: string): string {
 
 export async function buildGraph(
 	workspaceRoot: string = WORKSPACE_ROOT,
+	options?: { live?: boolean; liveTimeoutMs?: number },
 ): Promise<ConceptGraph> {
 	const settings = readJson<PiSettings>(
 		path.join(workspaceRoot, "pi/settings.json"),
@@ -1086,6 +1088,83 @@ export async function buildGraph(
 		}
 	}
 
+	// Opt-in live MCP overlay: connect to declared servers and mark the
+	// tools they actually expose. Additive only; the declared baseline
+	// above is unchanged when live is off.
+	if (options?.live) {
+		const report = await loadLiveMcpTools(workspaceRoot, {
+			timeoutMs: options.liveTimeoutMs,
+		});
+		if (report.error !== undefined) {
+			throw new Error(`live MCP overlay failed: ${report.error}`);
+		}
+		for (const server of mcpServers) {
+			const node = nodes.find((n) => n.id === `mcp:${server}`);
+			if (node && node.type === "mcp") {
+				node.detail.liveStatus = report.connectedServers.includes(server)
+					? "connected"
+					: "unconnected";
+				node.detail.liveToolNames = report.tools
+					.filter((t) => t.server === server)
+					.map((t) => t.tool);
+				node.badges.push(`live: ${node.detail.liveStatus}`);
+			}
+		}
+		for (const tool of report.tools) {
+			const toolId = `tool:${tool.piName}`;
+			const priorServer = mcpToolOwner.get(tool.piName);
+			if (priorServer && priorServer !== tool.server) {
+				throw new Error(
+					`duplicate MCP tool ${tool.piName} exposed by both ${priorServer} and ${tool.server}`,
+				);
+			}
+			mcpToolOwner.set(tool.piName, tool.server);
+			const existing = nodes.find((n) => n.id === toolId);
+			if (
+				existing &&
+				existing.type === "tool" &&
+				"mcpServer" in existing.detail
+			) {
+				existing.detail.liveVerified = true;
+				existing.detail.exposure = tool.exposure;
+				existing.detail.active = tool.active;
+				if (!existing.badges.includes("live")) existing.badges.push("live");
+			} else if (existing) {
+				throw new Error(
+					`live MCP tool ${tool.piName} collides with a non-MCP tool node`,
+				);
+			} else {
+				pushNode({
+					id: toolId,
+					type: "tool",
+					name: tool.piName,
+					label: tool.tool,
+					subtitle: `via ${tool.server} (MCP, live)`,
+					origin: "mcp",
+					filePath: "pi/mcp.json",
+					badges: ["MCP", "live"],
+					summary: {},
+					detail: {
+						mcpServer: tool.server,
+						piToolName: tool.piName,
+						declaredByDefinitions: [],
+						liveVerified: true,
+						exposure: tool.exposure,
+						active: tool.active,
+					},
+				});
+				pushEdge({
+					source: `mcp:${tool.server}`,
+					target: toolId,
+					kind: "mcp-exposes-tool",
+					explicit: true,
+					modes: ["subagent", "root"],
+					label: "live MCP",
+				});
+			}
+		}
+	}
+
 	// Sanity: no dangling edge endpoints, no duplicate node ids
 	const nodeIds = new Set(nodes.map((n) => n.id));
 	if (nodeIds.size !== nodes.length) throw new Error("duplicate node ids");
@@ -1100,7 +1179,10 @@ export async function buildGraph(
 			schemaVersion: 1,
 			workspaceRoot,
 			sourceNote:
-				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition, extension inventory via the Pi SDK loader, runtime activations via static analysis; not live session state.",
+				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition, extension inventory via the Pi SDK loader, runtime activations via static analysis; not live session state." +
+				(options?.live
+					? " Live MCP overlay enabled: MCP tools verified against running servers within a bounded wait; unconnected servers keep their declared entries."
+					: ""),
 			counts: {
 				nodes: nodes.length,
 				edges: edges.length,
@@ -1123,9 +1205,12 @@ if (
 	process.argv[1] &&
 	path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-	const outDir = process.argv[2] || path.join(HERE, "output");
+	const positional = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+	const outDir = positional[0] || path.join(HERE, "output");
 	mkdirSync(outDir, { recursive: true });
-	const graph = await buildGraph(WORKSPACE_ROOT);
+	const graph = await buildGraph(WORKSPACE_ROOT, {
+		live: process.argv.includes("--live"),
+	});
 	writeFileSync(
 		path.join(outDir, "graph.json"),
 		JSON.stringify(graph, null, 2) + "\n",

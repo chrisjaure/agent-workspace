@@ -151,6 +151,11 @@ const mcpToolNode = nodeSchema(
 		mcpServer: Type.String(),
 		piToolName: Type.String(),
 		declaredByDefinitions: strArr,
+		// Live overlay fields: present only when the opt-in live MCP
+		// overlay verified this tool against the running server.
+		liveVerified: Type.Optional(Type.Boolean()),
+		exposure: Type.Optional(Type.String()),
+		active: Type.Optional(Type.Boolean()),
 	}),
 );
 const extensionToolNode = nodeSchema(
@@ -173,6 +178,10 @@ const mcpNode = nodeSchema(
 		disabledBySubagentNoMcpDefinitions: strArr,
 		toolPattern: Type.String(),
 		exposedToolNames: strArr,
+		liveStatus: Type.Optional(
+			Type.Union([Type.Literal("connected"), Type.Literal("unconnected")]),
+		),
+		liveToolNames: Type.Optional(strArr),
 	}),
 );
 

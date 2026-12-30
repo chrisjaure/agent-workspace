@@ -56,6 +56,7 @@ const rootSummary = Type.Object({
 	scopedModels: Type.Number(),
 	packages: Type.Number(),
 	workspaceSkills: Type.String(),
+	mcpServers: Type.Optional(Type.String()),
 });
 const rootNode = nodeSchema("root", "config", rootSummary, rootDetail);
 

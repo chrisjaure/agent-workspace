@@ -304,8 +304,9 @@ try {
 		"root focus: no hop-2 commands (tools first)",
 	);
 	// Client draw() dedupes by source|target|kind: 4 provides-tool +
-	// 2 peer_send activation edges + 1 stop_agent activation edge.
-	assert.equal(rootFocus.hop2, 7, "root focus: exactly 7 dashed hop-2 edges");
+	// 2 peer_send activation edges + 1 stop_agent activation edge +
+	// 3 MCP-exposed tools via the root loads-mcp hop-1 edge.
+	assert.equal(rootFocus.hop2, 10, "root focus: exactly 10 dashed hop-2 edges");
 	console.log("PASS root focus reveals harness");
 	shot("shot-focus-root.png");
 

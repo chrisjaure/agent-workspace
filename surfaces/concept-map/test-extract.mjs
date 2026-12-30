@@ -270,6 +270,11 @@ try {
 		2,
 		"declares-mcp edges to srv-one + srv-stdio",
 	);
+	assert.equal(
+		fxEdges("root:agent", "loads-mcp").length,
+		3,
+		"root loads-mcp edges to all three servers",
+	);
 	const stdio = fxMap.get("mcp:srv-stdio");
 	assert.deepEqual(stdio.detail.exposedToolNames, [], "stdio exposes none");
 	assert.deepEqual(stdio.detail.declaredByDefinitions, ["agent-explicit"]);

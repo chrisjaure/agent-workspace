@@ -35,7 +35,10 @@ interface PiSettings {
 }
 
 interface McpConfig {
-	mcpServers?: Record<string, { url?: string; command?: string }>;
+	mcpServers?: Record<
+		string,
+		{ url?: string; command?: string; disabled?: boolean }
+	>;
 }
 
 interface ModelRef {
@@ -423,6 +426,11 @@ export async function buildGraph(
 		path.join(workspaceRoot, "pi/mcp.json"),
 	);
 	const mcpServers = Object.keys(mcpConfig.mcpServers ?? {}).sort();
+	// The root session loads every non-disabled server in pi/mcp.json;
+	// subagent scoping (compileDefinition) narrows per definition instead.
+	const enabledMcpServers = mcpServers.filter(
+		(s) => mcpConfig.mcpServers?.[s]?.disabled !== true,
+	);
 	const enabledModels = Array.isArray(settings.enabledModels)
 		? settings.enabledModels
 		: [];
@@ -657,6 +665,7 @@ export async function buildGraph(
 			scopedModels: enabledModels.length,
 			packages: packages.length,
 			workspaceSkills: `${workspaceSkills.length} (via discovery)`,
+			mcpServers: `${enabledMcpServers.length} (via pi/mcp.json)`,
 		},
 		detail: {
 			defaultModelRaw: rootDefaultModelRaw,
@@ -1180,6 +1189,17 @@ export async function buildGraph(
 				}
 			}
 		}
+	}
+
+	for (const server of enabledMcpServers) {
+		pushEdge({
+			source: "root:agent",
+			target: `mcp:${server}`,
+			kind: "loads-mcp",
+			explicit: true,
+			modes: ["root"],
+			label: "pi/mcp.json",
+		});
 	}
 
 	// Root edges to skills (implicit only; for inspector completeness, never canvas-drawn)

@@ -388,6 +388,14 @@ describe("extract buildGraph (fixture workspace)", () => {
 			2,
 			"deduped tools= yields two exposes edges",
 		);
+		assert.deepEqual(
+			graph.edges
+				.filter((e) => e.source === "root:agent" && e.kind === "loads-mcp")
+				.map((e) => e.target)
+				.sort(),
+			["mcp:srv-one", "mcp:srv-orphan", "mcp:srv-stdio"],
+			"root loads every enabled MCP server",
+		);
 	});
 
 	test("counts include MCP tools and match present types only", () => {

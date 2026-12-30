@@ -453,7 +453,14 @@ export async function buildGraph(
 		description: s.description,
 		absDir: s.absDir,
 		relDir: rel(workspaceRoot, s.absDir),
+		disableModelInvocation: s.disableModelInvocation,
 	}));
+	// Discovery inheritance (and every "inherits N" claim) reaches only
+	// model-invocable skills; explicitly named or private skills keep
+	// their --skill edges regardless.
+	const invocableSkills = workspaceSkills.filter(
+		(s) => !s.disableModelInvocation,
+	);
 
 	// Agent definitions
 	const summaries = listAgentDefinitions(workspaceRoot);
@@ -653,7 +660,7 @@ export async function buildGraph(
 		filePath: rel(workspaceRoot, path.join(workspaceRoot, "pi/settings.json")),
 		badges: [
 			"pi/settings.json",
-			`inherits ${workspaceSkills.length} workspace skills`,
+			`inherits ${invocableSkills.length} workspace skills`,
 		],
 		summary: {
 			defaultModel:
@@ -664,7 +671,7 @@ export async function buildGraph(
 			defaultTools: resolvedDefaultTools.join(", ") || "(none)",
 			scopedModels: enabledModels.length,
 			packages: packages.length,
-			workspaceSkills: `${workspaceSkills.length} (via discovery)`,
+			workspaceSkills: `${invocableSkills.length} (via discovery)`,
 			mcpServers: `${enabledMcpServers.length} (via pi/mcp.json)`,
 		},
 		detail: {
@@ -778,9 +785,9 @@ export async function buildGraph(
 		[];
 	for (const ws of workspaceSkills) {
 		const id = `skill:${ws.dirName}`;
-		const inheritedBy = defRecords
-			.filter((r) => !r.def.skillsPresent)
-			.map((r) => r.def.name);
+		const inheritedBy = ws.disableModelInvocation
+			? []
+			: defRecords.filter((r) => !r.def.skillsPresent).map((r) => r.def.name);
 		const explicitBy = defRecords
 			.filter(
 				(r) =>
@@ -801,10 +808,14 @@ export async function buildGraph(
 						: ws.description,
 				origin: "workspace",
 				filePath: `${ws.relDir}/SKILL.md`,
-				badges: [`inherited by ${inheritedBy.length} of ${defRecords.length}`],
+				badges: ws.disableModelInvocation
+					? ["not model-invocable"]
+					: [`inherited by ${inheritedBy.length} of ${defRecords.length}`],
 				summary: {
 					origin: "workspace",
-					inheritedBy: `${inheritedBy.length} of ${defRecords.length}`,
+					inheritedBy: ws.disableModelInvocation
+						? "n/a (not model-invocable)"
+						: `${inheritedBy.length} of ${defRecords.length}`,
 					explicitlyLoadedBy: explicitBy.length,
 				},
 				detail: {
@@ -815,6 +826,7 @@ export async function buildGraph(
 					ownerDefinition: null,
 					inheritedByDefinitions: inheritedBy,
 					explicitlyLoadedBy: explicitBy,
+					disableModelInvocation: ws.disableModelInvocation,
 				},
 			},
 			absDir: ws.absDir,
@@ -879,7 +891,18 @@ export async function buildGraph(
 			});
 		}
 	}
-	for (const s of skillNodesMeta) pushNode(s.node);
+	// Grouped in graph order: invocable workspace, private, non-invocable.
+	const skillGroup = (n: GraphNode): number => {
+		if (n.type !== "skill") return 0;
+		if (n.detail.origin === "private") return 1;
+		if ("disableModelInvocation" in n.detail && n.detail.disableModelInvocation)
+			return 2;
+		return 0;
+	};
+	const orderedSkillNodes = [...skillNodesMeta].sort(
+		(a, b) => skillGroup(a.node) - skillGroup(b.node),
+	);
+	for (const s of orderedSkillNodes) pushNode(s.node);
 
 	// Tool nodes (builtins, extension tool codemode, private scoped tools)
 	const toolNames = new Set<string>();
@@ -1022,7 +1045,7 @@ export async function buildGraph(
 		const badges = [];
 		badges.push(
 			skillDiscovery === "inherited"
-				? `inherits ${workspaceSkills.length} skills`
+				? `inherits ${invocableSkills.length} skills`
 				: skillDiscovery === "none"
 					? "skills: [] (--no-skills)"
 					: `skills: ${d.skills.join(", ")}`,
@@ -1054,7 +1077,7 @@ export async function buildGraph(
 					: "(unset)",
 				skills:
 					skillDiscovery === "inherited"
-						? `all ${workspaceSkills.length} (discovery)`
+						? `all ${invocableSkills.length} (discovery)`
 						: d.skills.join(", ") || "none",
 				"subagent.tools": d.toolsPresent
 					? d.tools.join(", ")
@@ -1106,7 +1129,7 @@ export async function buildGraph(
 		});
 
 		if (!d.skillsPresent) {
-			for (const ws of workspaceSkills) {
+			for (const ws of invocableSkills) {
 				pushEdge({
 					source: id,
 					target: `skill:${ws.dirName}`,
@@ -1203,7 +1226,7 @@ export async function buildGraph(
 	}
 
 	// Root edges to skills (implicit only; for inspector completeness, never canvas-drawn)
-	for (const ws of workspaceSkills) {
+	for (const ws of invocableSkills) {
 		pushEdge({
 			source: "root:agent",
 			target: `skill:${ws.dirName}`,

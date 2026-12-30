@@ -40,6 +40,9 @@ export interface InventorySkill {
 	description: string;
 	dirName: string;
 	absDir: string;
+	// Pi hides these from automatic model selection (only /skill:name
+	// reaches them), so they never count as inherited via discovery.
+	disableModelInvocation: boolean;
 }
 
 export interface ExtensionInventory {
@@ -183,6 +186,7 @@ export async function loadInventory(
 				description: s.description,
 				dirName: path.basename(s.baseDir),
 				absDir: s.baseDir,
+				disableModelInvocation: s.disableModelInvocation === true,
 			}))
 			.sort((x, y) => cmp(x.dirName, y.dirName)),
 		errors: [

@@ -102,6 +102,7 @@ const workspaceSkillNode = nodeSchema(
 		ownerDefinition: Type.Null(),
 		inheritedByDefinitions: strArr,
 		explicitlyLoadedBy: strArr,
+		disableModelInvocation: Type.Boolean(),
 	}),
 );
 const privateSkillNode = nodeSchema(

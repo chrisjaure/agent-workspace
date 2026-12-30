@@ -3,7 +3,9 @@
 // stripped) before client.js; client passes its workspace-skill list
 // explicitly. No globals, no DOM.
 
-export type WsSkillEntry = string | { name: string };
+export type WsSkillEntry =
+	| string
+	| { name: string; disableModelInvocation?: boolean };
 
 function wsSkillNameOf(entry: WsSkillEntry): string {
 	return typeof entry === "string" ? entry : entry.name;
@@ -24,7 +26,12 @@ function effectiveSkillNames(
 	d: { skillsPresent?: boolean; skills?: Array<string> },
 	wsSkills: Array<WsSkillEntry>,
 ): Array<string> {
-	if (!d.skillsPresent) return wsSkills.map((s) => wsSkillNameOf(s));
+	// Discovery inheritance reaches only model-invocable skills;
+	// explicitly named skills still resolve (including hidden ones).
+	if (!d.skillsPresent)
+		return wsSkills
+			.filter((s) => typeof s === "string" || !s.disableModelInvocation)
+			.map((s) => wsSkillNameOf(s));
 	return (d.skills || [])
 		.map((raw) => resolveWsSkillName(raw, wsSkills))
 		.filter((n): n is string => n !== null);

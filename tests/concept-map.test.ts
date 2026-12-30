@@ -203,8 +203,15 @@ describe("prompts.ts", () => {
 		);
 		assert.ok(
 			currentSkillsState({ skillsPresent: false }, ws).includes(
-				"all 2 workspace skills",
+				"all 2 model-invocable workspace skills",
 			),
+		);
+		assert.ok(
+			currentSkillsState({ skillsPresent: false }, [
+				{ name: "alpha" },
+				{ name: "beta", disableModelInvocation: true },
+			]).includes("all 1 model-invocable workspace skills"),
+			"hidden skills do not count as inherited",
 		);
 		assert.equal(
 			currentSkillsState({ skillsPresent: true, skills: [] }, ws),
@@ -227,13 +234,27 @@ describe("prompts.ts", () => {
 });
 
 describe("skills.ts", () => {
-	const ws = [{ name: "alpha" }, { name: "beta" }];
+	const ws = [
+		{ name: "alpha" },
+		{ name: "beta" },
+		{ name: "gamma-hidden", disableModelInvocation: true },
+	];
 
-	test("omitted skills resolve to all workspace names", () => {
+	test("omitted skills resolve to invocable workspace names only", () => {
 		assert.deepEqual(effectiveSkillNames({ skillsPresent: false }, ws), [
 			"alpha",
 			"beta",
 		]);
+	});
+
+	test("explicit skills still resolve hidden skills", () => {
+		assert.deepEqual(
+			effectiveSkillNames(
+				{ skillsPresent: true, skills: ["gamma-hidden"] },
+				ws,
+			),
+			["gamma-hidden"],
+		);
 	});
 
 	test("explicit skills resolve bare names and path forms", () => {
@@ -278,6 +299,11 @@ function makeFixtureWorkspace(): string {
 			`---\nname: ${s}\ndescription: ${s} skill\n---\nBody\n`,
 		);
 	}
+	mkdirSync(path.join(root, "pi/skills/gamma-hidden"), { recursive: true });
+	writeFileSync(
+		path.join(root, "pi/skills/gamma-hidden/SKILL.md"),
+		"---\nname: gamma-hidden\ndescription: hidden skill\ndisable-model-invocation: true\n---\nBody\n",
+	);
 	writeFileSync(
 		path.join(root, "pi/settings.json"),
 		JSON.stringify({
@@ -320,10 +346,25 @@ function makeFixtureWorkspace(): string {
 			"model: prov/model-a",
 			"skills:",
 			"  - alpha",
+			"  - gamma-hidden",
 			"subagent:",
 			"  tools: [read]",
 			"  mcp: [srv-one, srv-stdio]",
 			"  max_turns: 7",
+			"---",
+			"You are a test agent.",
+			"",
+		].join("\n"),
+	);
+	const inheritDir = path.join(root, "agents/agent-inherit");
+	mkdirSync(inheritDir, { recursive: true });
+	writeFileSync(
+		path.join(inheritDir, "AGENT.md"),
+		[
+			"---",
+			"name: agent-inherit",
+			"description: test agent-inherit",
+			"model: prov/model-a",
 			"---",
 			"You are a test agent.",
 			"",
@@ -420,6 +461,67 @@ describe("extract buildGraph (fixture workspace)", () => {
 
 	test("graph has no types field", () => {
 		assert.equal("types" in graph, false);
+	});
+
+	test("non-invocable skills get no discovery links but keep explicit/private ones", () => {
+		const gamma = nodeById(graph, "skill:gamma-hidden");
+		assert.equal(gamma.type, "skill");
+		if (gamma.type !== "skill" || gamma.detail.origin !== "workspace") {
+			throw new Error("unreachable");
+		}
+		assert.equal(gamma.detail.disableModelInvocation, true);
+		assert.deepEqual(gamma.detail.inheritedByDefinitions, []);
+		const inheritsTo = (target: string) =>
+			graph.edges.filter(
+				(e) => e.target === target && e.kind === "inherits-skill-discovery",
+			);
+		assert.equal(inheritsTo("skill:gamma-hidden").length, 0);
+		assert.deepEqual(
+			graph.edges
+				.filter(
+					(e) =>
+						e.source === "definition:agent-inherit" &&
+						e.kind === "inherits-skill-discovery",
+				)
+				.map((e) => e.target)
+				.sort(),
+			["skill:alpha", "skill:beta"],
+		);
+		assert.ok(
+			graph.edges.some(
+				(e) =>
+					e.source === "definition:agent-explicit" &&
+					e.target === "skill:gamma-hidden" &&
+					e.kind === "loads-skill-explicit",
+			),
+			"explicit --skill link to hidden skill kept",
+		);
+		assert.ok(
+			graph.edges.some(
+				(e) =>
+					e.source === "definition:agent-explicit" &&
+					e.kind === "loads-skill-private",
+			),
+			"private --skill link kept",
+		);
+		const inheritDef = nodeById(graph, "definition:agent-inherit");
+		assert.ok(
+			inheritDef.badges.includes("inherits 2 skills"),
+			"inherits count excludes hidden skills",
+		);
+		const skillIds = graph.nodes
+			.filter((n) => n.type === "skill")
+			.map((n) => n.id);
+		assert.deepEqual(
+			skillIds,
+			[
+				"skill:alpha",
+				"skill:beta",
+				"skill:private:agent-explicit/priv-skill",
+				"skill:gamma-hidden",
+			],
+			"grouped: invocable workspace, private, non-invocable",
+		);
 	});
 
 	test("bench map --json shim emits only the fixture graph JSON", async () => {

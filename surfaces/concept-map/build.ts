@@ -190,9 +190,12 @@ function instCardContent(n: GraphNode): string {
 				`<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">${esc(privTag)}</text>`
 			);
 		}
+		const wsTag = d.disableModelInvocation
+			? "not model-invocable"
+			: `×${(d.inheritedByDefinitions || []).length} inherit`;
 		return (
 			`<text class="inst-title" font-size="12" x="16" y="20.5">${esc(n.label)}</text>` +
-			`<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">×${(d.inheritedByDefinitions || []).length} inherit</text>`
+			`<text class="inst-tag" font-size="10" x="326" y="20.5" text-anchor="end">${esc(wsTag)}</text>`
 		);
 	}
 	if (n.type === "root") {

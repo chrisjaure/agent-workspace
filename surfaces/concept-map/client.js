@@ -78,9 +78,14 @@
 					return n.id;
 				}),
 		),
+		// Grouped: invocable workspace, then private, then non-invocable.
 		skill: graph.nodes
 			.filter(function (n) {
-				return n.type === "skill" && n.detail.origin === "workspace";
+				return (
+					n.type === "skill" &&
+					n.detail.origin === "workspace" &&
+					!n.detail.disableModelInvocation
+				);
 			})
 			.sort(function (a, b) {
 				return a.label.localeCompare(b.label);
@@ -92,6 +97,20 @@
 				graph.nodes
 					.filter(function (n) {
 						return n.type === "skill" && n.detail.origin !== "workspace";
+					})
+					.map(function (n) {
+						return n.id;
+					}),
+				graph.nodes
+					.filter(function (n) {
+						return (
+							n.type === "skill" &&
+							n.detail.origin === "workspace" &&
+							!!n.detail.disableModelInvocation
+						);
+					})
+					.sort(function (a, b) {
+						return a.label.localeCompare(b.label);
 					})
 					.map(function (n) {
 						return n.id;
@@ -224,8 +243,16 @@
 		return (n.detail && n.detail.skillName) || n.name;
 	}
 	var WS_SKILLS = WS_SKILL_IDS.map(function (id) {
-		return { id: id, name: wsSkillName(nodeById[id]) };
+		return {
+			id: id,
+			name: wsSkillName(nodeById[id]),
+			disableModelInvocation:
+				!!nodeById[id].detail.disableModelInvocation,
+		};
 	});
+	var invocableWorkspaceSkillCount = WS_SKILLS.filter(function (s) {
+		return !s.disableModelInvocation;
+	}).length;
 	var MODEL_IDS = graph.nodes
 		.filter(function (n) {
 			return n.type === "model";
@@ -968,8 +995,8 @@
 					((d.skills || []).join(", ") || "[] (none)") +
 					" — workspace discovery off (--no-skills)."
 				: "Inherits all " +
-					workspaceSkillCount +
-					" workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
+					invocableWorkspaceSkillCount +
+					" model-invocable workspace skills via pi/skills discovery (skills field omitted; --no-skills absent).";
 		var rows = [
 			["model", '<span class="mtag both">both modes</span>', d.model || ""],
 			[
@@ -1271,7 +1298,8 @@
 					["packages", (d.packageSpecs || []).map(shortPkg).join(", ")],
 					[
 						"skill discovery",
-						workspaceSkillCount + " workspace skills (default, via pi/skills)",
+						invocableWorkspaceSkillCount +
+							" model-invocable workspace skills (default, via pi/skills)",
 					],
 				]),
 			);

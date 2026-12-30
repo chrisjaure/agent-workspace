@@ -101,13 +101,13 @@ try {
   })`);
 	assert.equal(
 		focus.edges,
-		14,
-		"focus architect: 14 links (1 model, 8 skills, 5 tools)",
+		13,
+		"focus architect: 13 links (1 model, 6 invocable skills, 1 private skill, 5 tools)",
 	);
 	assert.equal(
 		focus.relatedCount,
-		14,
-		"focus architect: exactly the 14 linked cards are related",
+		13,
+		"focus architect: exactly the 13 linked cards are related",
 	);
 	assert.equal(
 		focus.relatedDimmedOverlap,
@@ -121,6 +121,31 @@ try {
 	);
 	console.log("PASS focus architect");
 	shot("shot-focus-architect.png");
+
+	// Skill stack grouping top-to-bottom: invocable, private, non-invocable.
+	const skillOrder = evalJson(`JSON.stringify(
+    Array.from(document.querySelectorAll('.inst-node.skill'))
+      .filter(g => g.style.display !== 'none')
+      .map(g => { const t = g.getAttribute('transform') || ''; return { id: g.getAttribute('data-id'), y: parseFloat(t.slice(t.indexOf(',') + 1)) || 0 }; })
+      .sort((a, b) => a.y - b.y)
+      .map(x => x.id)
+  )`);
+	assert.deepEqual(
+		skillOrder,
+		[
+			"skill:decompose-problem",
+			"skill:documentation",
+			"skill:mode-challenge",
+			"skill:mode-clarify",
+			"skill:mode-trace",
+			"skill:skill-writing",
+			"skill:private:architect/refactoring",
+			"skill:context-audit",
+			"skill:transfect",
+		],
+		"skill stack grouped: invocable, private, non-invocable",
+	);
+	console.log("PASS skill grouping");
 
 	// Skills picker drives the simulation: uncheck all but mode-clarify + skill-writing.
 	// Re-query per click: each change re-renders the inspector (detaches prior nodes).

@@ -83,6 +83,43 @@ assert.ok(
 const arch = nodeMap.get("definition:architect");
 assert.equal(arch.detail.skillDiscovery, "inherited");
 assert.equal(arch.detail.privateSkills.length, 1);
+// Non-model-invocable workspace skills get no discovery/inheritance
+// links from any definition or the root agent.
+for (const n of real.nodes) {
+	if (n.type !== "skill" || n.detail.origin !== "workspace") continue;
+	if (!n.detail.disableModelInvocation) continue;
+	assert.deepEqual(n.detail.inheritedByDefinitions, [], `${n.id} inheritedBy`);
+	assert.equal(
+		real.edges.filter(
+			(e) => e.target === n.id && e.kind === "inherits-skill-discovery",
+		).length,
+		0,
+		`${n.id} has no inherits edges`,
+	);
+}
+assert.equal(
+	real.edges.filter(
+		(e) =>
+			e.target === "skill:context-audit" || e.target === "skill:transfect",
+	).length,
+	0,
+	"context-audit/transfect unlinked in real workspace",
+);
+// Skill nodes grouped: invocable workspace, private, non-invocable.
+const skillRank = (n) =>
+	n.detail.origin === "private"
+		? 1
+		: n.detail.disableModelInvocation
+			? 2
+			: 0;
+const realSkillRanks = real.nodes
+	.filter((n) => n.type === "skill")
+	.map(skillRank);
+assert.deepEqual(
+	realSkillRanks,
+	[...realSkillRanks].sort((a, b) => a - b),
+	"real skill nodes grouped invocable/private/non-invocable",
+);
 console.log(
 	`real graph ok: ${real.nodes.length} nodes, ${real.edges.length} edges`,
 );
@@ -92,12 +129,17 @@ const fx = mkdtempSync(path.join(tmpdir(), "ws-map-fixture-"));
 try {
 	mkdirSync(path.join(fx, "pi/skills/alpha"), { recursive: true });
 	mkdirSync(path.join(fx, "pi/skills/beta"), { recursive: true });
+	mkdirSync(path.join(fx, "pi/skills/gamma-hidden"), { recursive: true });
 	for (const s of ["alpha", "beta"]) {
 		writeFileSync(
 			path.join(fx, `pi/skills/${s}/SKILL.md`),
 			`---\nname: ${s}\ndescription: ${s} skill\n---\nBody\n`,
 		);
 	}
+	writeFileSync(
+		path.join(fx, "pi/skills/gamma-hidden/SKILL.md"),
+		"---\nname: gamma-hidden\ndescription: hidden skill\ndisable-model-invocation: true\n---\nBody\n",
+	);
 	symlinkSync(
 		path.join(WORKSPACE_ROOT, "pi/skills/mode-trace"),
 		path.join(fx, "pi/skills/mode-trace"),
@@ -154,6 +196,7 @@ try {
 		"skills:",
 		"  - alpha",
 		"  - mode-trace",
+		"  - gamma-hidden",
 		"subagent:",
 		"  tools: [read]",
 		"  mcp: [srv-one, srv-stdio]",
@@ -172,11 +215,36 @@ try {
 	assert.equal(
 		fxEdges("definition:agent-inherit", "inherits-skill-discovery").length,
 		3,
+		"inherits alpha+beta+mode-trace, not gamma-hidden",
 	);
 	assert.equal(
 		fxEdges("definition:agent-inherit", "loads-skill-explicit").length,
 		0,
 	);
+	const gamma = fxMap.get("skill:gamma-hidden");
+	assert.equal(gamma.detail.disableModelInvocation, true);
+	assert.deepEqual(gamma.detail.inheritedByDefinitions, []);
+	assert.deepEqual(gamma.badges, ["not model-invocable"]);
+	assert.equal(
+		fxEdges("root:agent", "inherits-skill-discovery").filter(
+			(e) => e.target === "skill:gamma-hidden",
+		).length,
+		0,
+		"root has no discovery edge to gamma-hidden",
+	);
+	const fxSkillIds = fxGraph.nodes
+		.filter((n) => n.type === "skill")
+		.map((n) => n.id);
+	assert.deepEqual(fxSkillIds.slice(0, 3), [
+		"skill:alpha",
+		"skill:beta",
+		"skill:mode-trace",
+	]);
+	assert.ok(
+		fxSkillIds.slice(3, -1).every((id) => id.startsWith("skill:private:")),
+		"private skills grouped after invocable workspace skills",
+	);
+	assert.equal(fxSkillIds.at(-1), "skill:gamma-hidden", "hidden skill last");
 
 	const empty = fxMap.get("definition:agent-empty");
 	assert.equal(empty.detail.noSkillsFlag, true);
@@ -198,7 +266,13 @@ try {
 	assert.equal(expl.detail.noSkillsFlag, true);
 	assert.equal(
 		fxEdges("definition:agent-explicit", "loads-skill-explicit").length,
-		2,
+		3,
+		"explicit alpha+mode-trace+gamma-hidden (explicit links kept)",
+	);
+	assert.ok(
+		fxEdges("definition:agent-explicit", "loads-skill-explicit").some(
+			(e) => e.target === "skill:gamma-hidden",
+		),
 	);
 	assert.equal(
 		fxEdges("definition:agent-explicit", "inherits-skill-discovery").length,
@@ -226,8 +300,8 @@ try {
 		true,
 	);
 	assert.ok(
-		expl.detail.skillPaths.length === 3,
-		"alpha + mode-trace + private skill",
+		expl.detail.skillPaths.length === 4,
+		"alpha + mode-trace + gamma-hidden + private skill",
 	);
 
 	// Root agent (fixture settings have no defaultTools): Pi's inherited

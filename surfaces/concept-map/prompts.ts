@@ -31,9 +31,16 @@ export interface PromptState {
 	mcp?: Array<string>;
 }
 
-export type WsSkills = Array<string | { name: string }> | number | undefined;
+export type WsSkills =
+	| Array<string | { name: string; disableModelInvocation?: boolean }>
+	| number
+	| undefined;
 function workspaceSkillCount(wsSkills: WsSkills): number {
-	if (Array.isArray(wsSkills)) return wsSkills.length;
+	// Count only model-invocable skills: discovery never reaches the rest.
+	if (Array.isArray(wsSkills))
+		return wsSkills.filter(
+			(s) => typeof s === "string" || !s.disableModelInvocation,
+		).length;
 	return typeof wsSkills === "number" ? wsSkills : 0;
 }
 function thinkingNote(d: { thinking?: string }): string {
@@ -46,7 +53,7 @@ function currentSkillsState(d: PromptDetail, wsSkills: WsSkills): string {
 		return (
 			"skills is currently omitted, so this definition inherits workspace skill discovery (all " +
 			workspaceSkillCount(wsSkills) +
-			" workspace skills in pi/skills/)"
+			" model-invocable workspace skills in pi/skills/)"
 		);
 	if (!d.skills || d.skills.length === 0)
 		return "skills is currently explicitly set to [] (no workspace skills; discovery is off)";
@@ -95,7 +102,7 @@ function scopeSkillsPrompt(
 			"` and thinking is " +
 			thinkingNote(d) +
 			(d.privateSkills && d.privateSkills.length ? "; " + privateNote(d) : ""),
-		"Here is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every workspace skill. Private skills always load via --skill regardless of this setting, so " +
+		"Here is the thing to get right: writing any `skills:` list (even `skills: []`) turns on --no-skills and disables workspace skill discovery, so only the listed workspace skills plus private skills load. Leaving `skills` omitted instead keeps discovery on and loads every model-invocable workspace skill. Private skills always load via --skill regardless of this setting, so " +
 			(d.privateSkills && d.privateSkills.length
 				? d.privateSkills
 						.map(function (s) {

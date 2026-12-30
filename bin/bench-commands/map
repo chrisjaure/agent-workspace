@@ -2,8 +2,8 @@
 // bench-description: Generate the workspace concept map HTML, or print its graph as JSON.
 // bench-requires: node
 // Thin bench entry: graph/build logic lives in surfaces/concept-map/
-// (extract.mjs/build.mjs); this entry only handles argv, root
-// resolution, HTML generation via build.mjs, and optional opening.
+// (extract.ts/build.ts); this entry only handles argv, root
+// resolution, HTML generation via build.ts, and optional opening.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -11,13 +11,13 @@ import { fileURLToPath } from "node:url";
 import {
 	buildGraph,
 	WORKSPACE_ROOT,
-} from "../../surfaces/concept-map/extract.mjs";
+} from "../../surfaces/concept-map/extract.ts";
 
 const SHIM_DIR = path.dirname(fileURLToPath(import.meta.url));
-// Boundary: HTML mode builds this shim's own checkout via build.mjs (which resolves its own root); --json honors AGENT_WORKSPACE_DIR. They coincide under bin/bench dispatch.
+// Boundary: HTML mode builds this shim's own checkout via build.ts (which resolves its own root); --json honors AGENT_WORKSPACE_DIR. They coincide under bin/bench dispatch.
 const BUILD_PATH = path.join(
 	WORKSPACE_ROOT,
-	"surfaces/concept-map/build.mjs",
+	"surfaces/concept-map/build.ts",
 );
 const DEFAULT_OUT = path.join(
 	WORKSPACE_ROOT,
@@ -82,7 +82,7 @@ function resolveWorkspaceRoot() {
 	if (fromEnv) return path.resolve(fromEnv);
 	const derived = path.resolve(SHIM_DIR, "../..");
 	if (
-		existsSync(path.join(derived, "surfaces/concept-map/build.mjs")) &&
+		existsSync(path.join(derived, "surfaces/concept-map/build.ts")) &&
 		existsSync(path.join(derived, "pi/settings.json"))
 	) {
 		return derived;
@@ -138,11 +138,15 @@ function main() {
 
 	const buildArgs = [BUILD_PATH];
 	if (opts.out !== undefined) buildArgs.push("--out", opts.out);
-	const result = spawnSync(process.execPath, buildArgs, {
-		stdio: "inherit",
-	});
+	const result = spawnSync(
+		process.execPath,
+		["--disable-warning=ExperimentalWarning", ...buildArgs],
+		{
+			stdio: "inherit",
+		},
+	);
 	if (result.error) {
-		console.error(`map: could not run build.mjs: ${result.error.message}`);
+		console.error(`map: could not run build.ts: ${result.error.message}`);
 		process.exit(1);
 	}
 	if (result.status !== 0) process.exit(result.status ?? 1);

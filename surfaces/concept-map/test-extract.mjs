@@ -1,4 +1,4 @@
-// Provisional POC loop tool: fast Node-only check of extract.mjs against the
+// Provisional POC loop tool: fast Node-only check of extract.ts against the
 // real workspace plus a synthetic fixture covering the three skills branches
 // (omitted / skills: [] / explicit) and root-vs-subagent scoping.
 // Usage: node surfaces/concept-map/test-extract.mjs
@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildGraph, WORKSPACE_ROOT } from "./extract.mjs";
+import { buildGraph, WORKSPACE_ROOT } from "./extract.ts";
 
 const real = buildGraph(WORKSPACE_ROOT);
 assert.equal(real.schemaVersion, 1);

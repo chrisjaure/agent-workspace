@@ -9,6 +9,58 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type {
+	AgentDefinitionSummary,
+	CompiledDefinition,
+	ParsedDefinition,
+} from "../../pi/extensions/subagents/definition.ts";
+import type {
+	ConceptGraph,
+	GraphEdge,
+	GraphNode,
+	LaunchMode,
+} from "./graph.ts";
+
+interface PiSettings {
+	enabledModels?: Array<string>;
+	packages?: Array<string>;
+	defaultModel?: string;
+	defaultThinkingLevel?: unknown;
+	defaultTools?: Array<string>;
+}
+
+interface McpConfig {
+	mcpServers?: Record<string, { url?: string; command?: string }>;
+}
+
+interface ModelRef {
+	provider?: string;
+	id?: string;
+}
+
+interface BlackholeConfig {
+	model?: ModelRef;
+	observerModel?: ModelRef;
+	reflectorModel?: ModelRef;
+	dropperModel?: ModelRef;
+	observerFallbackModels?: Array<ModelRef>;
+	reflectorFallbackModels?: Array<ModelRef>;
+	dropperFallbackModels?: Array<ModelRef>;
+}
+
+interface DefRecord {
+	def: ParsedDefinition;
+	summary: AgentDefinitionSummary;
+	absPath: string;
+	relPath: string;
+	sub: CompiledDefinition;
+	rootC: CompiledDefinition;
+	privateSkills: Array<string>;
+	explicitSkillPaths: Array<string>;
+	privateTools: Array<string>;
+	noSkills: boolean;
+	noMcp: boolean;
+}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const WORKSPACE_ROOT = path.resolve(HERE, "../..");
@@ -17,19 +69,23 @@ const DEF_MODULE = path.join(
 	"pi/extensions/subagents/definition.ts",
 );
 const { listAgentDefinitions, parseDefinition, compileDefinition } =
-	await import(DEF_MODULE);
+	(await import(
+		DEF_MODULE
+	)) as typeof import("../../pi/extensions/subagents/definition.ts");
 
 const MCP_PREFIX_RE = /^mcp__([a-z0-9_]+)__(.+)$/;
 
-function normalizeServer(s) {
+function normalizeServer(s: string): string {
 	return s.replaceAll("-", "_");
 }
 
 // Exposed tool names from a server's URL tools= param; servers without a
 // parseable URL (for example stdio servers) expose no derived tools.
-function mcpExposedToolNames(serverConfig) {
+function mcpExposedToolNames(
+	serverConfig: { url?: string } | undefined,
+): Array<string> {
 	try {
-		const url = new URL(serverConfig?.url);
+		const url = new URL(serverConfig?.url || "");
 		return [
 			...new Set(
 				(url.searchParams.get("tools") || "")
@@ -43,22 +99,28 @@ function mcpExposedToolNames(serverConfig) {
 	}
 }
 
-function readJson(p) {
-	return JSON.parse(readFileSync(p, "utf8"));
+function readJson<T>(p: string): T {
+	return JSON.parse(readFileSync(p, "utf8")) as T;
 }
 
-function rel(root, abs) {
+function rel(root: string, abs: string): string {
 	return path.relative(root, abs).split(path.sep).join("/");
 }
 
-function shortModelName(modelId) {
+function shortModelName(modelId: string): string {
 	const idx = modelId.lastIndexOf("/");
 	return idx === -1 ? modelId : modelId.slice(idx + 1);
 }
 
-export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
-	const settings = readJson(path.join(workspaceRoot, "pi/settings.json"));
-	const mcpConfig = readJson(path.join(workspaceRoot, "pi/mcp.json"));
+export function buildGraph(
+	workspaceRoot: string = WORKSPACE_ROOT,
+): ConceptGraph {
+	const settings = readJson<PiSettings>(
+		path.join(workspaceRoot, "pi/settings.json"),
+	);
+	const mcpConfig = readJson<McpConfig>(
+		path.join(workspaceRoot, "pi/mcp.json"),
+	);
 	const mcpServers = Object.keys(mcpConfig.mcpServers ?? {}).sort();
 	const enabledModels = Array.isArray(settings.enabledModels)
 		? settings.enabledModels
@@ -67,7 +129,13 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 
 	// Workspace skills from pi/skills/<dir>/SKILL.md
 	const skillsDir = path.join(workspaceRoot, "pi", "skills");
-	const workspaceSkills = [];
+	const workspaceSkills: Array<{
+		dirName: string;
+		name: string;
+		description: string;
+		absDir: string;
+		relDir: string;
+	}> = [];
 	for (const entry of readdirSync(skillsDir).sort()) {
 		const skillFile = path.join(skillsDir, entry, "SKILL.md");
 		if (
@@ -87,7 +155,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 
 	// Agent definitions
 	const summaries = listAgentDefinitions(workspaceRoot);
-	const defRecords = [];
+	const defRecords: Array<DefRecord> = [];
 	for (const s of summaries) {
 		const absPath = path.isAbsolute(s.definitionPath)
 			? s.definitionPath
@@ -122,7 +190,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 			: [];
 		const privateTools = sub.argv
 			.map((a, i) => (a === "-e" ? sub.argv[i + 1] : null))
-			.filter(Boolean)
+			.filter((x): x is string => Boolean(x))
 			.map((p) => path.basename(p, ".ts"))
 			.sort();
 
@@ -146,10 +214,10 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 
 	// pi-blackhole worker models: Observer/Reflector/Dropper (plus fallbacks and
 	// the generic model key) run on their own models, not the session model.
-	const blackholeRoles = new Map();
-	const addBhRole = (modelId, role) => {
+	const blackholeRoles = new Map<string, Set<string>>();
+	const addBhRole = (modelId: string, role: string) => {
 		if (!blackholeRoles.has(modelId)) blackholeRoles.set(modelId, new Set());
-		blackholeRoles.get(modelId).add(role);
+		blackholeRoles.get(modelId)!.add(role);
 		modelIds.add(modelId);
 	};
 	try {
@@ -185,7 +253,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 		/* blackhole config absent: no worker-model links */
 	}
 
-	function resolveModelId(rawModel) {
+	function resolveModelId(rawModel: string): string {
 		if (modelIds.has(rawModel)) return rawModel;
 		const suffix = `/${rawModel}`;
 		const matches = [...modelIds].filter((m) => m.endsWith(suffix));
@@ -199,13 +267,13 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	modelIds.add(rootDefaultModelResolved);
 	const sortedModelIds = [...modelIds].sort();
 
-	const nodes = [];
-	const edges = [];
+	const nodes: Array<GraphNode> = [];
+	const edges: Array<GraphEdge> = [];
 
-	function pushNode(n) {
+	function pushNode(n: GraphNode) {
 		nodes.push(n);
 	}
-	function pushEdge(e) {
+	function pushEdge(e: GraphEdge) {
 		edges.push(e);
 	}
 
@@ -272,7 +340,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 		},
 	});
 
-	let blackholePackageId = null;
+	let blackholePackageId: string | null = null;
 	for (const p of packages) {
 		const clean = String(p).replace(/^npm:/, "");
 		const lastAt = clean.lastIndexOf("@");
@@ -365,7 +433,8 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	}
 
 	// Skills: workspace first, then private skills grouped right after with origin marker
-	const skillNodesMeta = [];
+	const skillNodesMeta: Array<{ id: string; node: GraphNode; absDir: string }> =
+		[];
 	for (const ws of workspaceSkills) {
 		const id = `skill:${ws.dirName}`;
 		const inheritedBy = defRecords
@@ -472,7 +541,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	for (const s of skillNodesMeta) pushNode(s.node);
 
 	// Tool nodes (builtins, extension tool codemode, private scoped tools)
-	const toolNames = new Set();
+	const toolNames = new Set<string>();
 	for (const r of defRecords) {
 		for (const t of r.def.tools) {
 			if (!t.startsWith("mcp__") && !t.includes("*")) toolNames.add(t);
@@ -501,7 +570,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 					: "tool name in subagent.tools / defaults",
 			origin: isPrivate ? "private" : "builtin",
 			filePath: isPrivate
-				? `agents/${defRecords.find((r) => r.privateTools.includes(toolName)).def.name}/tools/${toolName}.ts`
+				? `agents/${defRecords.find((r) => r.privateTools.includes(toolName))!.def.name}/tools/${toolName}.ts`
 				: null,
 			badges: isPrivate
 				? ["private tool file (-e)"]
@@ -521,7 +590,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	}
 
 	// MCP server nodes
-	const mcpToolOwner = new Map();
+	const mcpToolOwner = new Map<string, string>();
 	for (const server of mcpServers) {
 		const id = `mcp:${server}`;
 		const declaredBy = defRecords
@@ -805,12 +874,15 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	// Entries: top-level *.ts files and directories containing index.ts (lib/ and
 	// config-only dirs such as pi-permission-system/ are not entry points).
 	const extRoot = path.join(workspaceRoot, "pi/extensions");
-	const registeredNames = (files, kind) => {
+	const registeredNames = (
+		files: Array<string>,
+		kind: string,
+	): Array<string> => {
 		const re = new RegExp(
 			"register" + kind + '\\(\\{\\s*name:\\s*"([^"]+)"',
 			"g",
 		);
-		const names = [];
+		const names: Array<string> = [];
 		for (const f of files) {
 			for (const m of readFileSync(f, "utf8").matchAll(re))
 				if (!names.includes(m[1])) names.push(m[1]);
@@ -821,14 +893,14 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 		const knownToolIds = new Set(
 			nodes.filter((n) => n.type === "tool").map((n) => n.id),
 		);
-		const knownCommandIds = new Set();
+		const knownCommandIds = new Set<string>();
 		for (const entry of readdirSync(extRoot, { withFileTypes: true }).sort(
 			(a, b) => a.name.localeCompare(b.name),
 		)) {
 			const entryPath = path.join(extRoot, entry.name);
-			let files = null;
-			let extName = null;
-			let entryRel = null;
+			let files: Array<string> | null = null;
+			let extName: string | null = null;
+			let entryRel: string | null = null;
 			if (entry.isFile() && entry.name.endsWith(".ts")) {
 				files = [entryPath];
 				extName = entry.name.replace(/\.ts$/, "");
@@ -838,7 +910,9 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 				existsSync(path.join(entryPath, "index.ts"))
 			) {
 				files = readdirSync(entryPath, { recursive: true })
-					.filter((f) => f.endsWith(".ts"))
+					.filter(
+						(f): f is string => typeof f === "string" && f.endsWith(".ts"),
+					)
 					.map((f) => path.join(entryPath, f));
 				extName = entry.name;
 				entryRel = rel(workspaceRoot, path.join(entryPath, "index.ts"));
@@ -846,7 +920,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 				continue;
 			}
 			const tools = registeredNames(files, "Tool");
-			const commands = [];
+			const commands: Array<string> = [];
 			for (const f of files)
 				for (const m of readFileSync(f, "utf8").matchAll(
 					/registerCommand\("([^"]+)"/g,
@@ -940,7 +1014,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 	// setActiveTools() a tool that starts inactive. Provenance:
 	// peer-chat/index.ts setPeerSendActive (via /invite, /peer-inbox);
 	// subagents/agent-tools.ts setStopActive (after background dispatch).
-	const ACTIVATIONS = [
+	const ACTIVATIONS: Array<[string, string, string, Array<LaunchMode>]> = [
 		[
 			"command:invite",
 			"tool:peer_send",
@@ -997,7 +1071,7 @@ export function buildGraph(workspaceRoot = WORKSPACE_ROOT) {
 					t,
 					nodes.filter((n) => n.type === t).length,
 				]),
-			),
+			) as Partial<Record<string, number>>,
 		},
 		nodes,
 		edges,

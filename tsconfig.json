@@ -8,6 +8,7 @@
 		"strict": true,
 		"skipLibCheck": true,
 		"noEmit": true,
+		"erasableSyntaxOnly": true,
 		"allowImportingTsExtensions": true,
 		"forceConsistentCasingInFileNames": true,
 		"paths": {
@@ -20,7 +21,8 @@
 		"pi/extensions/**/*.ts",
 		"scripts/**/*.ts",
 		".pi/extensions/**/*.ts",
-		"oxlint.config.ts"
+		"oxlint.config.ts",
+		"surfaces/concept-map/**/*.ts"
 	],
 	"exclude": ["pi/extensions/node_modules", "node_modules"]
 }

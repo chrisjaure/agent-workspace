@@ -90,6 +90,7 @@ sources = [
 	"bin/lib/bench-meta.sh",
 	"mise.toml",
 	"pi/settings.json",
+	"surfaces/**/*.png",
 	"tests/docs-check.sh",
 ]
 

@@ -37,9 +37,18 @@ More demos in [`docs/demos`](./docs/demos/README.md).
 
 - [`pi/`](./pi/README.md) — Pi agent directory (instructions, settings, extensions); `.pi/` beside it is the project-local counterpart that loads only in trusted sessions rooted here. See the [two-directory table](./pi/README.md#two-pi-directories).
 - [`zellij/`](./zellij/README.md) — Zellij configuration, layouts, and helper scripts.
+- [`surfaces/`](./surfaces/README.md) — standalone malleable workspace surfaces; see [Surfaces](#surfaces) below.
 - `bin/` — workspace CLI tools; see the command reference below.
 - `scripts/` — standalone helper tools, each documented by its own `--help`.
 - `agent-workspace` — sets the workspace environment and starts the `Agent` layout; see [`zellij/`](./zellij/README.md) for layouts and session options.
+
+## Surfaces
+
+Standalone surfaces live under [`surfaces/`](./surfaces/README.md), one per subdirectory, each with its own README:
+
+- [Concept map](./surfaces/concept-map/README.md) — interactive HTML map of workspace concepts and their configuration. Regenerate it with `bench map` (see [Commands](#commands)); the generated HTML is gitignored output.
+
+![Concept map with the architect agent selected, its dependency links drawn, and its definition in the inspector](./surfaces/concept-map/architect-selected.png)
 
 ## Entry points
 

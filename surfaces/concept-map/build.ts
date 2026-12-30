@@ -425,9 +425,9 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
           <div class="map-canvas">
             <svg id="concept-svg" viewBox="0 0 1488 980" role="group" aria-label="Workspace concept and instance map">
               <defs>
-                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head" d="M0 0L10 5L0 10z"/></marker>
-                <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head-hi" d="M0 0L10 5L0 10z"/></marker>
-                <marker id="arr-sim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arr-head-sim" d="M0 0L10 5L0 10z"/></marker>
+                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.5" markerHeight="3.5" orient="auto-start-reverse"><path class="arr-head" d="M0 0L10 5L0 10z"/></marker>
+                <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.5" markerHeight="3.5" orient="auto-start-reverse"><path class="arr-head-hi" d="M0 0L10 5L0 10z"/></marker>
+                <marker id="arr-sim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.5" markerHeight="3.5" orient="auto-start-reverse"><path class="arr-head-sim" d="M0 0L10 5L0 10z"/></marker>
               </defs>
               <rect id="svg-bg" x="-4000" y="-4000" width="12000" height="12000" fill="transparent"/>
               <g id="edges-dynamic"></g>

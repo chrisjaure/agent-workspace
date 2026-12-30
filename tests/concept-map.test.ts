@@ -1,6 +1,8 @@
 // Concept-map pure modules and extractor contract against synthetic
-// fixture workspaces only: no live workspace, settings, or skill names,
-// so adding a workspace skill cannot break this suite.
+// fixture workspaces: no live settings or skill names, so adding a
+// workspace skill cannot break this suite. One deliberate exception: the
+// count-free real-workspace smoke at the end, which exists so fail-loud
+// breaks surface in CI instead of at the next local map build.
 //
 // Run: node --test tests/concept-map.test.ts
 import assert from "node:assert/strict";
@@ -462,6 +464,15 @@ describe("extract buildGraph (fixture workspace)", () => {
 			buildGraph(root),
 			/duplicate MCP tool mcp__foo_bar__same_tool.*foo-bar.*foo_bar/,
 		);
+	});
+});
+
+describe("real workspace smoke (count-free)", () => {
+	test("buildGraph resolves on this workspace", async () => {
+		const root = path.join(import.meta.dirname, "..");
+		const graph = await buildGraph(root);
+		assert.ok(graph.nodes.length > 0);
+		assert.ok(graph.edges.length > 0);
 	});
 });
 

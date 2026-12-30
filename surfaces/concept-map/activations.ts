@@ -47,9 +47,24 @@ export interface ConditionalToolSite {
 	line: number;
 }
 
+export type ActivationDirection = "activate" | "deactivate" | "unknown";
+
+export interface ActivationEdge {
+	// Registration context (command:<name>, tool:<name>, event:<name>),
+	// or fn:<name> / passed-as:<prop> when the lexical context is a plain
+	// function or callback prop (resolved across files in a later pass).
+	source: string;
+	targetTool: string;
+	direction: ActivationDirection;
+	file: string;
+	line: number;
+	via: string;
+}
+
 export interface ActivationDiscovery {
 	helpers: Array<ActivatorHelper>;
 	helperCalls: Array<HelperCall>;
+	edges: Array<ActivationEdge>;
 	direct: Array<DirectActivation>;
 	conditional: Array<ConditionalToolSite>;
 	diagnostics: Array<string>;
@@ -222,6 +237,115 @@ function propertyValue(obj: AstNode, key: string): AstNode | undefined {
 	return undefined;
 }
 
+function registrationContext(call: AstNode): string | undefined {
+	const prop = memberPropName(call);
+	// Registration APIs are pi's; other emitters also have .on(), and
+	// matching them would invent pi events that do not exist.
+	const receiver = isNode(call.callee) ? call.callee.object : undefined;
+	if (
+		!isNode(receiver) ||
+		receiver.type !== "Identifier" ||
+		receiver.name !== "pi"
+	) {
+		return undefined;
+	}
+	const args = Array.isArray(call.arguments) ? call.arguments : [];
+	const first = args.find(isNode);
+	if (!first) return undefined;
+	if (prop === "registerCommand" || prop === "on") {
+		const name = stringLiteral(unwrap(first));
+		if (name === undefined) return undefined;
+		return prop === "registerCommand" ? `command:${name}` : `event:${name}`;
+	}
+	if (prop === "registerTool" && first.type === "ObjectExpression") {
+		const name = stringLiteral(propertyValue(first, "name"));
+		if (name !== undefined) return `tool:${name}`;
+	}
+	return undefined;
+}
+
+// Nearest registration ancestor wins over passed-as props (a callback prop
+// created inside a registerTool config still fires during that tool's
+// execution). A named function boundary stops the walk: what encloses the
+// function definition is wiring for the cross-file pass, not lexical
+// context of the call site.
+function classifyContext(
+	parents: Map<AstNode, AstNode>,
+	fnNameOf: Map<AstNode, string>,
+	site: AstNode,
+): string {
+	let passedAs: string | undefined;
+	let cur: AstNode | undefined = parents.get(site);
+	while (cur) {
+		if (cur.type === "CallExpression") {
+			const ctx = registrationContext(cur);
+			if (ctx !== undefined) return ctx;
+		}
+		if (
+			cur.type === "Property" &&
+			passedAs === undefined &&
+			cur.computed !== true
+		) {
+			const obj = parents.get(cur);
+			const holder = obj ? parents.get(obj) : undefined;
+			if (
+				obj?.type === "ObjectExpression" &&
+				holder?.type === "CallExpression"
+			) {
+				const key = isNode(cur.key) ? cur.key : undefined;
+				const keyName =
+					key?.type === "Identifier" && typeof key.name === "string"
+						? key.name
+						: key
+							? stringLiteral(key)
+							: undefined;
+				if (keyName !== undefined) passedAs = `passed-as:${keyName}`;
+			}
+		}
+		const fnName = fnNameOf.get(cur);
+		if (fnName !== undefined) return passedAs ?? `fn:${fnName}`;
+		cur = parents.get(cur);
+	}
+	return passedAs ?? "unclassified";
+}
+
+// Polarity of a helper body: additive if every setActiveTools argument in
+// its own body adds literal tools (array literal/spread), removal if every
+// one filters, unknown when mixed or dynamic. A conditional both-adds-and-
+// removes helper (the setPeerSendActive shape) is unknown: call sites
+// supply polarity via their literal argument.
+function helperPolarity(fn: AstNode): ActivationDirection {
+	const votes = new Set<string>();
+	const voteOn = (arg: AstNode): void => {
+		const a = unwrap(arg);
+		if (a.type === "ArrayExpression") votes.add("activate");
+		else if (a.type === "CallExpression") votes.add("deactivate");
+		else if (a.type === "ConditionalExpression") {
+			if (isNode(a.consequent)) voteOn(a.consequent);
+			if (isNode(a.alternate)) voteOn(a.alternate);
+		} else votes.add("unknown");
+	};
+	walkOwnBody(fn, (node) => {
+		if (!isSetActiveToolsCall(node)) return;
+		const args = Array.isArray(node.arguments) ? node.arguments : [];
+		const first = args.find(isNode);
+		if (first) voteOn(first);
+	});
+	if (votes.size === 1 && votes.has("activate")) return "activate";
+	if (votes.size === 1 && votes.has("deactivate")) return "deactivate";
+	return "unknown";
+}
+
+function directDirection(call: AstNode): ActivationDirection {
+	const args = Array.isArray(call.arguments) ? call.arguments : [];
+	const first = args.find(isNode);
+	if (!first) return "unknown";
+	const a = unwrap(first);
+	if (a.type === "ArrayExpression") return "activate";
+	if (a.type === "CallExpression") return "deactivate";
+	return "unknown";
+}
+
 function conditionalToolsIn(
 	program: AstNode,
 	file: string,
@@ -300,6 +424,7 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 		}
 	}
 	for (const helper of helperFns.values()) result.helpers.push(helper);
+	const directSites: Array<AstNode> = [];
 	walk(program, (node) => {
 		if (!isSetActiveToolsCall(node)) return;
 		let insideHelper = false;
@@ -309,6 +434,7 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 			cur = parents.get(cur);
 		}
 		if (!insideHelper) {
+			directSites.push(node);
 			result.direct.push({
 				tools: callTools(node),
 				file,
@@ -322,6 +448,23 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 	for (const helper of helperFns.values()) helperNames.set(helper.name, helper);
 	const fnNameOf = new Map<AstNode, string>();
 	for (const { name, fn } of fns) fnNameOf.set(fn, name);
+	const polarityOf = new Map<string, ActivationDirection>();
+	for (const { name, fn } of fns) {
+		if (helperFns.has(fn)) polarityOf.set(name, helperPolarity(fn));
+	}
+	for (const node of directSites) {
+		const ctx = classifyContext(parents, fnNameOf, node);
+		for (const tool of callTools(node)) {
+			result.edges.push({
+				source: ctx,
+				targetTool: tool,
+				direction: directDirection(node),
+				file,
+				line: lineAt(source, node.start),
+				via: "setActiveTools",
+			});
+		}
+	}
 	walk(program, (node) => {
 		if (node.type !== "CallExpression" || !isNode(node.callee)) return;
 		const callee = node.callee;
@@ -334,7 +477,8 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 			cur = parents.get(cur);
 		}
 		const args = Array.isArray(node.arguments) ? node.arguments : [];
-		const first = args.find(isNode);
+		const firstRaw = args.find(isNode);
+		const first = firstRaw ? unwrap(firstRaw) : undefined;
 		const firstArgBool =
 			first && first.type === "Literal" && typeof first.value === "boolean"
 				? first.value
@@ -348,6 +492,29 @@ function discoverInFile(file: string, result: ActivationDiscovery): void {
 			firstArgBool,
 			enclosingFn,
 		});
+		const helper = helperNames.get(callee.name) as ActivatorHelper;
+		const sourceCtx = classifyContext(parents, fnNameOf, node);
+		const direction: ActivationDirection =
+			firstArgBool !== undefined
+				? firstArgBool
+					? "activate"
+					: "deactivate"
+				: (polarityOf.get(callee.name) ?? "unknown");
+		if (helper.tools.length === 0) {
+			result.diagnostics.push(
+				`${file}:${lineAt(source, node.start)}: helper ${callee.name} has no literal tool names`,
+			);
+		}
+		for (const tool of helper.tools) {
+			result.edges.push({
+				source: sourceCtx,
+				targetTool: tool,
+				direction,
+				file,
+				line: lineAt(source, node.start),
+				via: callee.name,
+			});
+		}
 	});
 	result.conditional.push(...conditionalToolsIn(program, file, source));
 }
@@ -356,6 +523,7 @@ export function discoverActivations(dirs: Array<string>): ActivationDiscovery {
 	const result: ActivationDiscovery = {
 		helpers: [],
 		helperCalls: [],
+		edges: [],
 		direct: [],
 		conditional: [],
 		diagnostics: [],

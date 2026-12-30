@@ -151,9 +151,7 @@ const mcpToolNode = nodeSchema(
 		mcpServer: Type.String(),
 		piToolName: Type.String(),
 		declaredByDefinitions: strArr,
-		// Live overlay fields: present only when the opt-in live MCP
-		// overlay verified this tool against the running server.
-		liveVerified: Type.Optional(Type.Boolean()),
+		liveVerified: Type.Optional(Type.Literal(true)),
 		exposure: Type.Optional(Type.String()),
 		active: Type.Optional(Type.Boolean()),
 	}),
@@ -178,6 +176,8 @@ const mcpNode = nodeSchema(
 		disabledBySubagentNoMcpDefinitions: strArr,
 		toolPattern: Type.String(),
 		exposedToolNames: strArr,
+		// "connected" means at least one live tool became visible; a
+		// connected server exposing zero tools reports "unconnected".
 		liveStatus: Type.Optional(
 			Type.Union([Type.Literal("connected"), Type.Literal("unconnected")]),
 		),

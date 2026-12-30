@@ -1,6 +1,7 @@
 // Live MCP overlay against a hand-rolled minimal stdio MCP server:
 // connected servers report their real tools, dead servers time out as
-// unconnected, and the declared baseline stays unchanged when live is off.
+// unconnected, and live-only tools are absent when live is off. Declared
+// inventory is covered by tests/concept-map-inventory.test.ts.
 //
 // Run: node --test tests/concept-map-live.test.ts
 import assert from "node:assert/strict";
@@ -113,7 +114,6 @@ describe("live MCP overlay", () => {
 
 	test("unresponsive server: whole call stays wall-clock bounded and reaps cleanly", async () => {
 		const root = fixtureWith((r) => ({ "srv-one": stdioServer(r) }));
-		// Overwrite the fixture server with one that never answers initialize.
 		writeFileSync(
 			path.join(root, "mcp-server.mjs"),
 			'import readline from "node:readline";\nconst rl = readline.createInterface({ input: process.stdin });\nrl.on("line", () => {});\n',

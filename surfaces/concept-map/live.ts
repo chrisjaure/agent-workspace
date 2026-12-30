@@ -1,15 +1,18 @@
 // Opt-in live MCP overlay for the concept-map extractor: connects to the
 // declared MCP servers through the Pi SDK (createMcpExtension with an
 // explicit loadConfig read from pi/mcp.json) and reports the tools each
-// server actually exposes, with exposure metadata. Connects are bounded
-// by a timeout; servers that never connect are reported as unconnected
-// (the SDK surfaces dead-server failures only as absence). "Connected"
-// means at least one live tool became visible: a server that connects
-// but exposes zero tools is indistinguishable from a dead one here.
-// This path
-// spawns stdio servers and may touch the network, so it is never part of
-// the default declared-config build or the byte-identical verify path;
+// server actually exposes, with exposure metadata. timeoutMs bounds only
+// the post-bind tool poll (session setup and bind run before the deadline
+// starts; disposal is capped separately below); servers that never
+// connect are reported as unconnected (the SDK surfaces dead-server
+// failures only as absence). "Connected" means at least one live tool
+// became visible: a server that connects but exposes zero tools is
+// indistinguishable from a dead one here. This path loads the workspace's
+// local extensions and runs their session-start handlers, spawns stdio
+// servers, and may touch the network, so it runs only against trusted
+// workspaces and is never part of the default declared-config build;
 // consumers opt in explicitly and keep the declared baseline alongside.
+// Declared inventory lives in inventory.ts; graph projection in extract.ts.
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

@@ -116,6 +116,307 @@ function shortModelName(modelId: string): string {
 	return idx === -1 ? modelId : modelId.slice(idx + 1);
 }
 
+interface GraphSink {
+	nodes: Array<GraphNode>;
+	pushNode: (n: GraphNode) => void;
+	pushEdge: (e: GraphEdge) => void;
+}
+
+async function appendExtensionInventory(
+	sink: GraphSink,
+	workspaceRoot: string,
+): Promise<void> {
+	const { nodes, pushNode, pushEdge } = sink;
+	const inventory = await loadInventory(workspaceRoot);
+	if (inventory.errors.length > 0) {
+		throw new Error(
+			`extension inventory failed:\n${inventory.errors
+				.map((e) => `  ${e.path}: ${e.error}`)
+				.join("\n")}`,
+		);
+	}
+	const knownToolIds = new Set(
+		nodes.filter((n) => n.type === "tool").map((n) => n.id),
+	);
+	const knownCommandIds = new Set<string>();
+	const allToolIds = new Set<string>([
+		...knownToolIds,
+		...inventory.extensions.flatMap((e) =>
+			e.tools.map((t) => `tool:${t.name}`),
+		),
+	]);
+	const allCommandIds = new Set(
+		inventory.extensions.flatMap((e) => e.commands.map((c) => `command:${c}`)),
+	);
+	const seenExtensionIds = new Set<string>();
+	for (const ext of inventory.extensions) {
+		const extId = `extension:${ext.name}`;
+		if (seenExtensionIds.has(extId)) {
+			throw new Error(
+				`duplicate extension name "${ext.name}" (${ext.entryPath})`,
+			);
+		}
+		seenExtensionIds.add(extId);
+		const entryAbs = path.join(workspaceRoot, ext.entryPath);
+		const scope = path.basename(entryAbs).startsWith("index.")
+			? path.dirname(entryAbs)
+			: entryAbs;
+		const discovery = discoverActivations([scope]);
+		if (discovery.diagnostics.length > 0) {
+			throw new Error(
+				`activation analysis failed for extension ${ext.name}:\n${discovery.diagnostics
+					.map((d) => `  ${d}`)
+					.join("\n")}`,
+			);
+		}
+		const toolNames = ext.tools.map((t) => t.name);
+		const provides = toolNames.length
+			? `provides ${toolNames.join(", ")}${ext.commands.length ? ` + ${ext.commands.length} command${ext.commands.length > 1 ? "s" : ""}` : ""}`
+			: ext.commands.length
+				? `command /${ext.commands.join(", /")}`
+				: "local extension";
+		pushNode({
+			id: extId,
+			type: "extension",
+			name: ext.name,
+			label: ext.name,
+			subtitle: provides,
+			origin: "extension",
+			filePath: ext.entryPath,
+			badges: [],
+			summary: {
+				provides:
+					[...toolNames, ...ext.commands.map((c) => "/" + c)].join(", ") ||
+					"(none)",
+			},
+			detail: {
+				entry: ext.entryPath,
+				tools: toolNames,
+				commands: ext.commands,
+			},
+		});
+		pushEdge({
+			source: "root:agent",
+			target: extId,
+			kind: "loads-extension",
+			explicit: true,
+			modes: ["subagent", "root"],
+			label: "pi/extensions",
+		});
+		for (const cmd of ext.commands) {
+			const cmdId = `command:${cmd}`;
+			if (!knownCommandIds.has(cmdId)) {
+				knownCommandIds.add(cmdId);
+				pushNode({
+					id: cmdId,
+					type: "command",
+					name: cmd,
+					label: `/${cmd}`,
+					subtitle: `via ${ext.name} extension`,
+					origin: "extension",
+					filePath: ext.entryPath,
+					badges: [],
+					summary: {},
+					detail: { providedBy: ext.name },
+				});
+			}
+			pushEdge({
+				source: extId,
+				target: cmdId,
+				kind: "provides-command",
+				explicit: true,
+				modes: ["root"],
+				label: "registerCommand",
+			});
+		}
+		for (const t of toolNames) {
+			const toolId = `tool:${t}`;
+			if (!knownToolIds.has(toolId)) {
+				knownToolIds.add(toolId);
+				pushNode({
+					id: toolId,
+					type: "tool",
+					name: t,
+					label: t,
+					subtitle: `via ${ext.name} extension`,
+					origin: "extension",
+					filePath: ext.entryPath,
+					badges: [],
+					summary: {},
+					detail: { providedBy: ext.name },
+				});
+			}
+			pushEdge({
+				source: extId,
+				target: toolId,
+				kind: "provides-tool",
+				explicit: true,
+				modes: ["subagent", "root"],
+				label: "registerTool",
+			});
+		}
+		const activated = new Set<string>();
+		const projected = new Set<string>();
+		for (const edge of discovery.edges) {
+			const targetId = `tool:${edge.targetTool}`;
+			if (!allToolIds.has(targetId)) {
+				throw new Error(
+					`activation in ${ext.name} targets unregistered tool ${edge.targetTool} (${edge.file}:${edge.line})`,
+				);
+			}
+			let sourceId: string;
+			let modes: Array<LaunchMode>;
+			if (edge.source.startsWith("command:")) {
+				if (!allCommandIds.has(edge.source)) {
+					throw new Error(
+						`activation in ${ext.name} has unregistered command source ${edge.source} (${edge.file}:${edge.line})`,
+					);
+				}
+				sourceId = edge.source;
+				modes = ["root"];
+			} else if (edge.source.startsWith("tool:")) {
+				if (!allToolIds.has(edge.source)) {
+					throw new Error(
+						`activation in ${ext.name} has unregistered tool source ${edge.source} (${edge.file}:${edge.line})`,
+					);
+				}
+				sourceId = edge.source;
+				modes = ["subagent", "root"];
+			} else if (
+				edge.source.startsWith("event:") ||
+				edge.source.startsWith("passed-as:")
+			) {
+				sourceId = extId;
+				modes = ["subagent", "root"];
+			} else {
+				throw new Error(
+					`activation in ${ext.name} has unexpected source label ${edge.source} (${edge.file}:${edge.line})`,
+				);
+			}
+			if (edge.direction === "unknown") {
+				throw new Error(
+					`activation in ${ext.name} has unknown direction (${edge.file}:${edge.line})`,
+				);
+			}
+			const verb = edge.direction === "activate" ? "activates" : "deactivates";
+			const kind =
+				edge.direction === "activate" ? "activates-tool" : "deactivates-tool";
+			const label =
+				sourceId === extId
+					? `${edge.source} ${verb} ${edge.targetTool} via ${edge.via}`
+					: `${verb} ${edge.targetTool} via ${edge.via}`;
+			const key = [sourceId, targetId, kind, label].join("\u0000");
+			if (!projected.has(key)) {
+				projected.add(key);
+				pushEdge({
+					source: sourceId,
+					target: targetId,
+					kind,
+					explicit: true,
+					modes,
+					label,
+				});
+			}
+			if (edge.direction === "activate") {
+				activated.add(edge.targetTool);
+			}
+		}
+		for (const t of ext.tools) {
+			if (!t.defaultActive && !activated.has(t.name)) {
+				throw new Error(
+					`conditional tool ${t.name} of extension ${ext.name} has no activation edge`,
+				);
+			}
+		}
+	}
+}
+
+async function applyLiveMcpOverlay(
+	sink: GraphSink,
+	args: {
+		workspaceRoot: string;
+		mcpServers: Array<string>;
+		mcpToolOwner: Map<string, string>;
+		timeoutMs: number | undefined;
+	},
+): Promise<void> {
+	const { nodes, pushNode, pushEdge } = sink;
+	const { workspaceRoot, mcpServers, mcpToolOwner } = args;
+	const report = await loadLiveMcpTools(workspaceRoot, {
+		timeoutMs: args.timeoutMs,
+	});
+	if (report.error !== undefined) {
+		throw new Error(`live MCP overlay failed: ${report.error}`);
+	}
+	for (const server of mcpServers) {
+		const node = nodes.find((n) => n.id === `mcp:${server}`);
+		if (node && node.type === "mcp") {
+			node.detail.liveStatus = report.connectedServers.includes(server)
+				? "connected"
+				: "unconnected";
+			node.detail.liveToolNames = report.tools
+				.filter((t) => t.server === server)
+				.map((t) => t.tool);
+			node.badges.push(`live: ${node.detail.liveStatus}`);
+		}
+	}
+	for (const tool of report.tools) {
+		const toolId = `tool:${tool.piName}`;
+		const priorServer = mcpToolOwner.get(tool.piName);
+		if (priorServer && priorServer !== tool.server) {
+			throw new Error(
+				`duplicate MCP tool ${tool.piName} exposed by both ${priorServer} and ${tool.server}`,
+			);
+		}
+		mcpToolOwner.set(tool.piName, tool.server);
+		const existing = nodes.find((n) => n.id === toolId);
+		if (
+			existing &&
+			existing.type === "tool" &&
+			"mcpServer" in existing.detail
+		) {
+			existing.detail.liveVerified = true;
+			existing.detail.exposure = tool.exposure;
+			existing.detail.active = tool.active;
+			if (!existing.badges.includes("live")) existing.badges.push("live");
+		} else if (existing) {
+			throw new Error(
+				`live MCP tool ${tool.piName} collides with a non-MCP tool node`,
+			);
+		} else {
+			pushNode({
+				id: toolId,
+				type: "tool",
+				name: tool.piName,
+				label: tool.tool,
+				subtitle: `via ${tool.server} (MCP, live)`,
+				origin: "mcp",
+				filePath: "pi/mcp.json",
+				badges: ["MCP", "live"],
+				summary: {},
+				detail: {
+					mcpServer: tool.server,
+					piToolName: tool.piName,
+					declaredByDefinitions: [],
+					liveVerified: true,
+					exposure: tool.exposure,
+					active: tool.active,
+				},
+			});
+			pushEdge({
+				source: `mcp:${tool.server}`,
+				target: toolId,
+				kind: "mcp-exposes-tool",
+				explicit: true,
+				modes: ["subagent", "root"],
+				label: "live MCP",
+			});
+		}
+	}
+}
+
+// Rejects rather than emitting a partial graph when extension
+// inventory, activation analysis, or the opt-in live overlay fails.
 export async function buildGraph(
 	workspaceRoot: string = WORKSPACE_ROOT,
 	options?: { live?: boolean; liveTimeoutMs?: number },
@@ -878,293 +1179,18 @@ export async function buildGraph(
 		}
 	}
 
-	// Local extensions under pi/extensions (auto-discovered by Pi in every
-	// session), inventoried through the SDK loader and analyzed for runtime
-	// tool activations. Inventory load errors and analyzer diagnostics fail
-	// the build: a partially inventoried workspace would silently drop
-	// tools and activation edges. Activation sources command:/tool: attach
-	// to their nodes; event:/passed-as: attach to the owning extension node
-	// with the original source preserved in the edge label.
-	const inventory = await loadInventory(workspaceRoot);
-	if (inventory.errors.length > 0) {
-		throw new Error(
-			`extension inventory failed:\n${inventory.errors
-				.map((e) => `  ${e.path}: ${e.error}`)
-				.join("\n")}`,
+	await appendExtensionInventory({ nodes, pushNode, pushEdge }, workspaceRoot);
+	if (options?.live) {
+		await applyLiveMcpOverlay(
+			{ nodes, pushNode, pushEdge },
+			{
+				workspaceRoot,
+				mcpServers,
+				mcpToolOwner,
+				timeoutMs: options.liveTimeoutMs,
+			},
 		);
 	}
-	const knownToolIds = new Set(
-		nodes.filter((n) => n.type === "tool").map((n) => n.id),
-	);
-	const knownCommandIds = new Set<string>();
-	const allToolIds = new Set<string>([
-		...knownToolIds,
-		...inventory.extensions.flatMap((e) =>
-			e.tools.map((t) => `tool:${t.name}`),
-		),
-	]);
-	const allCommandIds = new Set(
-		inventory.extensions.flatMap((e) => e.commands.map((c) => `command:${c}`)),
-	);
-	const seenExtensionIds = new Set<string>();
-	for (const ext of inventory.extensions) {
-		const extId = `extension:${ext.name}`;
-		if (seenExtensionIds.has(extId)) {
-			throw new Error(
-				`duplicate extension name "${ext.name}" (${ext.entryPath})`,
-			);
-		}
-		seenExtensionIds.add(extId);
-		const entryAbs = path.join(workspaceRoot, ext.entryPath);
-		const scope = path.basename(entryAbs).startsWith("index.")
-			? path.dirname(entryAbs)
-			: entryAbs;
-		const discovery = discoverActivations([scope]);
-		if (discovery.diagnostics.length > 0) {
-			throw new Error(
-				`activation analysis failed for extension ${ext.name}:\n${discovery.diagnostics
-					.map((d) => `  ${d}`)
-					.join("\n")}`,
-			);
-		}
-		const toolNames = ext.tools.map((t) => t.name);
-		const provides = toolNames.length
-			? `provides ${toolNames.join(", ")}${ext.commands.length ? ` + ${ext.commands.length} command${ext.commands.length > 1 ? "s" : ""}` : ""}`
-			: ext.commands.length
-				? `command /${ext.commands.join(", /")}`
-				: "local extension";
-		pushNode({
-			id: extId,
-			type: "extension",
-			name: ext.name,
-			label: ext.name,
-			subtitle: provides,
-			origin: "extension",
-			filePath: ext.entryPath,
-			badges: [],
-			summary: {
-				provides:
-					[...toolNames, ...ext.commands.map((c) => "/" + c)].join(", ") ||
-					"(none)",
-			},
-			detail: {
-				entry: ext.entryPath,
-				tools: toolNames,
-				commands: ext.commands,
-			},
-		});
-		pushEdge({
-			source: "root:agent",
-			target: extId,
-			kind: "loads-extension",
-			explicit: true,
-			modes: ["subagent", "root"],
-			label: "pi/extensions",
-		});
-		for (const cmd of ext.commands) {
-			const cmdId = `command:${cmd}`;
-			if (!knownCommandIds.has(cmdId)) {
-				knownCommandIds.add(cmdId);
-				pushNode({
-					id: cmdId,
-					type: "command",
-					name: cmd,
-					label: `/${cmd}`,
-					subtitle: `via ${ext.name} extension`,
-					origin: "extension",
-					filePath: ext.entryPath,
-					badges: [],
-					summary: {},
-					detail: { providedBy: ext.name },
-				});
-			}
-			pushEdge({
-				source: extId,
-				target: cmdId,
-				kind: "provides-command",
-				explicit: true,
-				modes: ["root"],
-				label: "registerCommand",
-			});
-		}
-		for (const t of toolNames) {
-			const toolId = `tool:${t}`;
-			if (!knownToolIds.has(toolId)) {
-				knownToolIds.add(toolId);
-				pushNode({
-					id: toolId,
-					type: "tool",
-					name: t,
-					label: t,
-					subtitle: `via ${ext.name} extension`,
-					origin: "extension",
-					filePath: ext.entryPath,
-					badges: [],
-					summary: {},
-					detail: { providedBy: ext.name },
-				});
-			}
-			pushEdge({
-				source: extId,
-				target: toolId,
-				kind: "provides-tool",
-				explicit: true,
-				modes: ["subagent", "root"],
-				label: "registerTool",
-			});
-		}
-		const activated = new Set<string>();
-		const projected = new Set<string>();
-		for (const edge of discovery.edges) {
-			const targetId = `tool:${edge.targetTool}`;
-			if (!allToolIds.has(targetId)) {
-				throw new Error(
-					`activation in ${ext.name} targets unregistered tool ${edge.targetTool} (${edge.file}:${edge.line})`,
-				);
-			}
-			let sourceId: string;
-			let modes: Array<LaunchMode>;
-			if (edge.source.startsWith("command:")) {
-				if (!allCommandIds.has(edge.source)) {
-					throw new Error(
-						`activation in ${ext.name} has unregistered command source ${edge.source} (${edge.file}:${edge.line})`,
-					);
-				}
-				sourceId = edge.source;
-				modes = ["root"];
-			} else if (edge.source.startsWith("tool:")) {
-				if (!allToolIds.has(edge.source)) {
-					throw new Error(
-						`activation in ${ext.name} has unregistered tool source ${edge.source} (${edge.file}:${edge.line})`,
-					);
-				}
-				sourceId = edge.source;
-				modes = ["subagent", "root"];
-			} else if (
-				edge.source.startsWith("event:") ||
-				edge.source.startsWith("passed-as:")
-			) {
-				sourceId = extId;
-				modes = ["subagent", "root"];
-			} else {
-				throw new Error(
-					`activation in ${ext.name} has unexpected source label ${edge.source} (${edge.file}:${edge.line})`,
-				);
-			}
-			if (edge.direction === "unknown") {
-				throw new Error(
-					`activation in ${ext.name} has unknown direction (${edge.file}:${edge.line})`,
-				);
-			}
-			const verb = edge.direction === "activate" ? "activates" : "deactivates";
-			const kind =
-				edge.direction === "activate" ? "activates-tool" : "deactivates-tool";
-			const label =
-				sourceId === extId
-					? `${edge.source} ${verb} ${edge.targetTool} via ${edge.via}`
-					: `${verb} ${edge.targetTool} via ${edge.via}`;
-			const key = [sourceId, targetId, kind, label].join("\u0000");
-			if (!projected.has(key)) {
-				projected.add(key);
-				pushEdge({
-					source: sourceId,
-					target: targetId,
-					kind,
-					explicit: true,
-					modes,
-					label,
-				});
-			}
-			if (edge.direction === "activate") {
-				activated.add(edge.targetTool);
-			}
-		}
-		for (const t of ext.tools) {
-			if (!t.defaultActive && !activated.has(t.name)) {
-				throw new Error(
-					`conditional tool ${t.name} of extension ${ext.name} has no activation edge`,
-				);
-			}
-		}
-	}
-
-	// Opt-in live MCP overlay: connect to declared servers and mark the
-	// tools they actually expose. Additive only; the declared baseline
-	// above is unchanged when live is off.
-	if (options?.live) {
-		const report = await loadLiveMcpTools(workspaceRoot, {
-			timeoutMs: options.liveTimeoutMs,
-		});
-		if (report.error !== undefined) {
-			throw new Error(`live MCP overlay failed: ${report.error}`);
-		}
-		for (const server of mcpServers) {
-			const node = nodes.find((n) => n.id === `mcp:${server}`);
-			if (node && node.type === "mcp") {
-				node.detail.liveStatus = report.connectedServers.includes(server)
-					? "connected"
-					: "unconnected";
-				node.detail.liveToolNames = report.tools
-					.filter((t) => t.server === server)
-					.map((t) => t.tool);
-				node.badges.push(`live: ${node.detail.liveStatus}`);
-			}
-		}
-		for (const tool of report.tools) {
-			const toolId = `tool:${tool.piName}`;
-			const priorServer = mcpToolOwner.get(tool.piName);
-			if (priorServer && priorServer !== tool.server) {
-				throw new Error(
-					`duplicate MCP tool ${tool.piName} exposed by both ${priorServer} and ${tool.server}`,
-				);
-			}
-			mcpToolOwner.set(tool.piName, tool.server);
-			const existing = nodes.find((n) => n.id === toolId);
-			if (
-				existing &&
-				existing.type === "tool" &&
-				"mcpServer" in existing.detail
-			) {
-				existing.detail.liveVerified = true;
-				existing.detail.exposure = tool.exposure;
-				existing.detail.active = tool.active;
-				if (!existing.badges.includes("live")) existing.badges.push("live");
-			} else if (existing) {
-				throw new Error(
-					`live MCP tool ${tool.piName} collides with a non-MCP tool node`,
-				);
-			} else {
-				pushNode({
-					id: toolId,
-					type: "tool",
-					name: tool.piName,
-					label: tool.tool,
-					subtitle: `via ${tool.server} (MCP, live)`,
-					origin: "mcp",
-					filePath: "pi/mcp.json",
-					badges: ["MCP", "live"],
-					summary: {},
-					detail: {
-						mcpServer: tool.server,
-						piToolName: tool.piName,
-						declaredByDefinitions: [],
-						liveVerified: true,
-						exposure: tool.exposure,
-						active: tool.active,
-					},
-				});
-				pushEdge({
-					source: `mcp:${tool.server}`,
-					target: toolId,
-					kind: "mcp-exposes-tool",
-					explicit: true,
-					modes: ["subagent", "root"],
-					label: "live MCP",
-				});
-			}
-		}
-	}
-
 	// Sanity: no dangling edge endpoints, no duplicate node ids
 	const nodeIds = new Set(nodes.map((n) => n.id));
 	if (nodeIds.size !== nodes.length) throw new Error("duplicate node ids");
@@ -1181,7 +1207,7 @@ export async function buildGraph(
 			sourceNote:
 				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition, extension inventory via the Pi SDK loader, runtime activations via static analysis; not live session state." +
 				(options?.live
-					? " Live MCP overlay enabled: MCP tools verified against running servers within a bounded wait; unconnected servers keep their declared entries."
+					? " Live MCP overlay enabled: MCP tools verified against running servers within a bounded post-bind tool poll; unconnected servers keep their declared entries."
 					: ""),
 			counts: {
 				nodes: nodes.length,

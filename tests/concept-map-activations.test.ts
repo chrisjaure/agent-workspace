@@ -1,6 +1,8 @@
 // Activation analyzer fixtures: each test builds a synthetic extension
 // directory and runs discoverActivations over it. No pi runtime is involved;
-// fixtures are parsed, never executed.
+// fixtures are parsed, never executed. SDK loading is covered by
+// tests/concept-map-inventory.test.ts and graph projection by
+// surfaces/concept-map/test-extract.mjs.
 //
 // Run: node --test tests/concept-map-activations.test.ts
 import assert from "node:assert/strict";

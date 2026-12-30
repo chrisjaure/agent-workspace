@@ -1,5 +1,6 @@
 // Inventory loader against synthetic fixture workspaces: extension tools,
 // commands, conditional tools, load errors, and env-scrub invariance.
+// Activation analysis is covered by tests/concept-map-activations.test.ts.
 //
 // Run: node --test tests/concept-map-inventory.test.ts
 import assert from "node:assert/strict";

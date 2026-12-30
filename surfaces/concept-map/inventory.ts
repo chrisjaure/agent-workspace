@@ -9,7 +9,8 @@
 // load and restored after, so a subagent-run build inventories the same
 // extensions as a parent-run build. Package-provided extensions are out
 // of scope; only locally discovered extensions are inventoried, matching
-// the declared-config baseline extract.ts builds.
+// the declared-config baseline extract.ts builds. Activation analysis
+// lives in activations.ts; the live MCP overlay in live.ts.
 import path from "node:path";
 import {
 	DefaultResourceLoader,
@@ -53,6 +54,8 @@ function cmp(a: string, b: string): number {
 // overlapping loads must not interleave save/delete/restore sequences.
 let scrubChain: Promise<unknown> = Promise.resolve();
 
+// Serialized scrub/restore: concurrent loads never observe each other's
+// restored env, and the ambient env is restored even when fn throws.
 export function withScrubbedEnv<T>(fn: () => Promise<T>): Promise<T> {
 	const run = scrubChain.then(async () => {
 		const saved = new Map<string, string | undefined>();

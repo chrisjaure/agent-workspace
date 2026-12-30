@@ -4,24 +4,26 @@
 // Context attribution (which command/event/tool activates what) also
 // lives here, resolved within each extension directory; the concept-map
 // extractor consumes the result instead of hand-maintaining an activations
-// table.
+// table. SDK inventory lives in inventory.ts, graph projection in
+// extract.ts, and the live MCP overlay in live.ts.
 //
-// Contract: edges carry a source label (command:/tool:/event: terminal
-// contexts, passed-as:<prop> for external callback roots, or residual
-// fn:<name>/unclassified when no terminal is reachable), a target tool,
-// and a direction. Diagnostics name every conditional tool with no
-// activation edge, every residual source, and every unknown direction, so
-// consumers can fail loud instead of dropping edges silently. Resolution
-// (deps wiring, caller links) is scoped per directory argument.
+// Contract: diagnostics name every conditional tool with no activation
+// edge, every residual source, and every unknown direction, so consumers
+// can fail loud instead of dropping edges silently. Resolution (deps
+// wiring, caller links) is scoped per directory argument.
 //
-// Known limits, by design: registration APIs must be called on a receiver
-// literally named pi; a helper passed as a prop must be defined in the
-// wiring file (imported helpers are not wired); tool names and activation
-// booleans must be literals; fn: identity is file-scoped; deps objects must
-// be passed inline to an Identifier-called host to get host-bound matching
-// (otherwise member matching falls back to prop-name only). A passed-as:
-// activation counts toward coverage, so consumers must attach such edges
-// to a node or fail loud; dropping them silently voids the contract.
+// Known limits, by design: registerCommand/registerTool-context and on()
+// attribution requires a receiver literally named pi, while setActiveTools
+// and defaultActive:false detection match any member receiver; helpers
+// imported from elsewhere and passed as callbacks are not wired; tool
+// names and activation booleans must be literals; common method names
+// (map/filter/get/set/...) are excluded from member matching, so an
+// injected callback with one of those names is missed; fn: identity is
+// file-scoped; deps objects must be passed inline to an Identifier-called
+// host to get host-bound matching (otherwise member matching falls back
+// to prop-name only). A passed-as: activation counts toward coverage, so
+// consumers must attach such edges to a node or fail loud; dropping them
+// silently voids the contract.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseSync } from "oxc-parser";
@@ -53,8 +55,6 @@ export interface HelperCall {
 	line: number;
 	start: number;
 	end: number;
-	// Literal first argument when the call passes one (usually the
-	// activation boolean); undefined for dynamic arguments.
 	firstArgBool: boolean | undefined;
 	enclosingFn: string | undefined;
 }
@@ -67,11 +67,16 @@ export interface ConditionalToolSite {
 
 export type ActivationDirection = "activate" | "deactivate" | "unknown";
 
+export type ActivationSource =
+	| `command:${string}`
+	| `tool:${string}`
+	| `event:${string}`
+	| `passed-as:${string}`
+	| `fn:${string}`
+	| "unclassified";
+
 export interface ActivationEdge {
-	// Terminal registration context (command:<name>, tool:<name>,
-	// event:<name>), passed-as:<prop> for an external callback root, or
-	// residual fn:<name>/unclassified when no terminal was reachable.
-	source: string;
+	source: ActivationSource;
 	targetTool: string;
 	direction: ActivationDirection;
 	file: string;
@@ -159,9 +164,9 @@ function literalsIn(node: AstNode | undefined): Array<string> {
 	return out;
 }
 
-// Tool names come from the first setActiveTools argument only: array
-// elements, spread operands, and conditional branches (including the
-// filter comparison in a removal branch, which names a managed tool).
+// Tool names are every string literal under the first setActiveTools
+// argument (including the comparison operand in a removal filter, which
+// names a managed tool).
 function callTools(call: AstNode): Array<string> {
 	const args = Array.isArray(call.arguments) ? call.arguments : [];
 	const first = args.find(isNode);
@@ -255,7 +260,7 @@ function propertyValue(obj: AstNode, key: string): AstNode | undefined {
 	return undefined;
 }
 
-function registrationContext(call: AstNode): string | undefined {
+function registrationContext(call: AstNode): ActivationSource | undefined {
 	const prop = memberPropName(call);
 	// Registration APIs are pi's; other emitters also have .on(), and
 	// matching them would invent pi events that do not exist.
@@ -291,8 +296,8 @@ function classifyContext(
 	parents: Map<AstNode, AstNode>,
 	fnNameOf: Map<AstNode, string>,
 	site: AstNode,
-): string {
-	let passedAs: string | undefined;
+): ActivationSource {
+	let passedAs: ActivationSource | undefined;
 	let cur: AstNode | undefined = parents.get(site);
 	while (cur) {
 		if (cur.type === "CallExpression") {
@@ -327,11 +332,11 @@ function classifyContext(
 	return passedAs ?? "unclassified";
 }
 
-// Polarity of a helper body: additive if every setActiveTools argument in
-// its own body adds literal tools (array literal/spread), removal if every
-// one filters, unknown when mixed or dynamic. A conditional both-adds-and-
-// removes helper (the setPeerSendActive shape) is unknown: call sites
-// supply polarity via their literal argument.
+// Polarity of a helper body by argument shape: an ArrayExpression votes
+// activate and a .filter(...) call votes deactivate, regardless of the
+// literals inside. Mixed or other shapes vote unknown. A conditional
+// both-adds-and-removes helper (the setPeerSendActive shape) is unknown:
+// call sites supply polarity via their literal boolean argument.
 function helperPolarity(fn: AstNode): ActivationDirection {
 	const votes = new Set<string>();
 	const voteOn = (arg: AstNode): void => {
@@ -387,14 +392,12 @@ function conditionalToolsIn(
 	return out;
 }
 
-function listTsFiles(dir: string): Array<string> {
-	// A scope may be a single entry file (single-file extensions) or a
-	// directory tree (directory extensions).
-	if (statSync(dir).isFile()) {
-		return dir.endsWith(".ts") && !dir.endsWith(".d.ts") ? [dir] : [];
+function listTsFiles(scope: string): Array<string> {
+	if (statSync(scope).isFile()) {
+		return scope.endsWith(".ts") && !scope.endsWith(".d.ts") ? [scope] : [];
 	}
 	const out: Array<string> = [];
-	const stack = [dir];
+	const stack = [scope];
 	while (stack.length > 0) {
 		const current = stack.pop() as string;
 		for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -419,8 +422,9 @@ function listTsFiles(dir: string): Array<string> {
 	return out.sort();
 }
 
-// Prototype/Array/Map methods are never injected deps callbacks; excluding
-// them keeps member-site matching from firing on everyday calls.
+// Common method names are excluded from member-site matching to avoid
+// firing on everyday non-deps receivers; an injected callback using one
+// of these names is a deliberate blind spot (see header).
 const STANDARD_METHODS = new Set([
 	"map",
 	"filter",
@@ -477,18 +481,15 @@ interface WiringRecord {
 	targetName: string;
 	file: string;
 	line: number;
-	// Host binding: the object literal was passed as argument
-	// hostArgIndex to a call of hostCallee, so only member calls on that
-	// function's parameter (in its file) match this wiring. Undefined
-	// when the object is not a direct call argument (fallback: any
-	// receiver matches, the pre-host-binding heuristic).
+	// Host binding when the object literal was passed inline as argument
+	// hostArgIndex to hostCallee; undefined falls back to any receiver.
 	hostCallee: string | undefined;
 	hostArgIndex: number | undefined;
 }
 
 interface MemberSite {
 	prop: string;
-	context: string;
+	context: ActivationSource;
 	firstArgBool: boolean | undefined;
 	file: string;
 	line: number;
@@ -497,10 +498,8 @@ interface MemberSite {
 }
 
 interface FnLink {
-	source: string;
+	source: ActivationSource;
 	targetFn: string;
-	// fn: identity is file-scoped: targetFile is where targetFn is
-	// defined, sourceFile where a fn: source label is defined.
 	targetFile: string;
 	sourceFile: string;
 }
@@ -545,8 +544,8 @@ function analyzeFile(
 			}
 		});
 		// Helper-ness is containing a setActiveTools call, even when its
-		// argument is dynamic (tools then stays empty here and CP2 flags
-		// the record as unresolved rather than misclassifying as direct).
+		// argument is dynamic: tools then stays empty, each call site adds
+		// a diagnostic instead of a direct edge (see discoverActivations).
 		if (callsSetActiveTools) {
 			helperFns.set(fn, { name, tools: [...tools], file });
 		}
@@ -798,30 +797,28 @@ function analyzeFile(
 	};
 }
 
-// Resolve an fn:<name> source by BFS over caller links and callback-prop
-// wiring (both file-scoped). Every reachable terminal (command:/event:/
-// tool:/passed-as:) becomes a source; fn: hops are traversed alongside
-// terminals, never pruned by them, so indirect callers are not lost.
-// Cycles terminate via the visited set, and an edge always survives: with
-// no terminal reachable the original fn: source is returned unchanged
-// (CP4 surfaces it as an unresolved diagnostic, never a silent drop).
+// Resolve a source to all reachable terminal labels over caller links
+// and callback-prop wiring (both file-scoped); fn: hops are traversed
+// alongside terminals, never pruned by them, so indirect callers are not
+// lost. Returns [source] unchanged when no terminal is reachable so the
+// caller reports it as an unresolved diagnostic, never a silent drop.
 function resolveSource(
-	source: string,
+	source: ActivationSource,
 	sourceFile: string,
 	links: Array<FnLink>,
 	wirings: Array<WiringRecord>,
-): Array<string> {
+): Array<ActivationSource> {
 	if (!source.startsWith("fn:")) return [source];
 	const visited = new Set([`${source}@${sourceFile}`]);
-	const queue: Array<{ label: string; file: string }> = [
+	const queue: Array<{ label: ActivationSource; file: string }> = [
 		{ label: source, file: sourceFile },
 	];
-	const terminals: Array<string> = [];
+	const terminals: Array<ActivationSource> = [];
 	const seenTerminal = new Set<string>();
 	while (queue.length > 0) {
-		const cur = queue.shift() as { label: string; file: string };
+		const cur = queue.shift() as { label: ActivationSource; file: string };
 		const name = cur.label.slice(3);
-		const next: Array<{ label: string; file: string }> = [];
+		const next: Array<{ label: ActivationSource; file: string }> = [];
 		for (const link of links) {
 			if (link.targetFn === name && link.targetFile === cur.file) {
 				next.push({ label: link.source, file: link.sourceFile });

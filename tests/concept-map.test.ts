@@ -1,7 +1,7 @@
 // Concept-map pure modules and extractor contract against synthetic
 // fixture workspaces: no live settings or skill names, so adding a
 // workspace skill cannot break this suite. One deliberate exception: the
-// count-free real-workspace smoke at the end, which exists so fail-loud
+// count-free `real workspace smoke` block, which exists so fail-loud
 // breaks surface in CI instead of at the next local map build.
 //
 // Run: node --test tests/concept-map.test.ts

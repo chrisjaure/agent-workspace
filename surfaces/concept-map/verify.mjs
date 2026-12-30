@@ -419,56 +419,36 @@ try {
 	);
 	console.log("PASS session_search two-hop to root agent");
 
-	// Regression: concept dimming must follow the drawn arrows (STATIC_SPECS),
-	// not the old prototype LINKS. Focusing Harness draws arrows to every other
-	// visible concept, so none of them may be dimmed.
+	// Parent (concept) focus draws no arrows, dims nothing, and has no
+	// related-concept chips in the inspector.
 	click(
 		`document.querySelector('.concept-box[data-id="harness"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`,
 	);
-	const harnessFocus = evalJson(`(() => {
-    const boxes = Array.from(document.querySelectorAll('#concept-nodes .concept-box'));
-    const undimmed = boxes.filter(g => g.style.display !== 'none' && !g.classList.contains('dimmed')).map(g => g.getAttribute('data-id')).sort();
-    const arrows = Array.from(document.querySelectorAll('#edges-static .edge')).flatMap(p => [p.getAttribute('data-from'), p.getAttribute('data-to')]);
-    const arrowOthers = [...new Set(arrows.filter(id => id !== 'harness'))].sort();
-    return JSON.stringify({ undimmed, arrowOthers, edges: arrows.length / 2, chips: document.querySelectorAll('.rel-chip[data-concept]').length });
-  })()`);
-	assert.deepEqual(
-		harnessFocus.undimmed.filter((id) => id !== "harness"),
-		harnessFocus.arrowOthers,
-		"harness focus: undimmed concepts match arrow endpoints",
-	);
-	assert.ok(
-		harnessFocus.arrowOthers.length >= 4,
-		"harness focus: arrows to agent-definition, model, skill, tool",
-	);
-	assert.equal(
-		harnessFocus.chips,
-		harnessFocus.edges,
-		"harness focus: inspector Related chips match drawn arrows",
-	);
-	console.log("PASS harness concept dimming matches arrows");
+	const harnessFocus = evalJson(`JSON.stringify({
+    staticEdges: document.querySelectorAll('#edges-static .edge').length,
+    dimmed: document.querySelectorAll('#concept-nodes .concept-box.dimmed').length,
+    selected: document.querySelector('.concept-box[data-id="harness"]').classList.contains('selected'),
+    chips: document.querySelectorAll('.rel-chip[data-concept]').length,
+  })`);
+	assert.equal(harnessFocus.staticEdges, 0, "harness focus: no concept arrows");
+	assert.equal(harnessFocus.dimmed, 0, "harness focus: nothing dimmed");
+	assert.equal(harnessFocus.selected, true, "harness focus: box selected");
+	assert.equal(harnessFocus.chips, 0, "harness focus: no related-concept chips");
+	console.log("PASS harness concept focus: no arrows, no dimming, no chips");
 	shot("shot-focus-harness.png");
 
-	// Agent definition declares tools (subagent.tools), so its concept box must
-	// arrow to Tool alongside Skill and Model, and leave Tool undimmed.
 	click(
 		`document.querySelector('.concept-box[data-id="agent-definition"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))`,
 	);
 	const defFocus = evalJson(`JSON.stringify({
-    targets: [...new Set(Array.from(document.querySelectorAll('#edges-static .edge')).filter(p => p.getAttribute('data-from') === 'agent-definition').map(p => p.getAttribute('data-to')))].sort(),
-    toolDimmed: document.querySelector('.concept-box[data-id="tool"]').classList.contains('dimmed'),
+    staticEdges: document.querySelectorAll('#edges-static .edge').length,
+    dimmed: document.querySelectorAll('#concept-nodes .concept-box.dimmed').length,
+    chips: document.querySelectorAll('.rel-chip[data-concept]').length,
   })`);
-	assert.deepEqual(
-		defFocus.targets,
-		["model", "skill", "tool"],
-		"agent-definition focus: arrows to model, skill, tool",
-	);
-	assert.equal(
-		defFocus.toolDimmed,
-		false,
-		"agent-definition focus: Tool undimmed",
-	);
-	console.log("PASS agent-definition arrows to Tool");
+	assert.equal(defFocus.staticEdges, 0, "agent-definition focus: no concept arrows");
+	assert.equal(defFocus.dimmed, 0, "agent-definition focus: nothing dimmed");
+	assert.equal(defFocus.chips, 0, "agent-definition focus: no related-concept chips");
+	console.log("PASS agent-definition concept focus: no arrows, no chips");
 
 	const errors = run("errors").trim();
 	assert.ok(

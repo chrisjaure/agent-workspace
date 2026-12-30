@@ -107,20 +107,6 @@ concepts.forEach((c) => {
 	c.today = TODAY[c.id] || `Today: ${c.inst}`;
 });
 
-// Static concept edges among structural concepts only (drawn on concept focus).
-// Sole source for concept-focus arrows, dimming, and the inspector's Related list.
-const STATIC_SPECS = [
-	{ from: "agent-definition", to: "skill", label: "bundles" },
-	{ from: "agent-definition", to: "model", label: "runs on" },
-	{ from: "agent-definition", to: "tool", label: "declares tools" },
-	{ from: "skill", to: "harness", label: "loads into context" },
-	{ from: "harness", to: "model", label: "calls" },
-	{ from: "harness", to: "tool", label: "invokes", both: true },
-	{ from: "harness", to: "agent-definition", label: "drives loop" },
-	{ from: "harness", to: "command", label: "registers" },
-	{ from: "command", to: "tool", label: "activates on run" },
-];
-
 const esc = (s: unknown): string =>
 	String(s ?? "")
 		.replace(/&/g, "&amp;")
@@ -405,9 +391,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
 .inst-edge.sim-edge { stroke: var(--sim); stroke-width: 3; stroke-dasharray: 8 4; opacity: 1; }
 .inst-edge-label { font-size: 11px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .arr-head { fill: var(--edge); } .arr-head-hi { fill: var(--edge-hi); } .arr-head-sim { fill: var(--sim); }
-.edge-label { font-weight: 600; fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
-.edge.dimmed, .node.dimmed { opacity: 0.2; }
-.edge-label.dimmed { opacity: 0.2; }
 .legend-title { fill: var(--ink); font-weight: 700; font-size: 13px; }
 .legend-line { fill: var(--muted); font-size: 11.5px; }
 #concept-svg { touch-action: none; cursor: grab; }
@@ -420,7 +403,7 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
     <div>
       <div class="eyebrow">Concept model · Agent workspace</div>
       <h1>Workspace structure and live launcher config</h1>
-      <p class="lede">The ${concepts.length} structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. No arrows at rest: click a concept or a card to see only its links; click a card to draw links to its dependency cards.</p>
+      <p class="lede">The ${concepts.length} structural concepts of the workspace, with real declared instances tucked into stacks beneath each concept. Click a concept to inspect it; click a card to draw links to its dependency cards.</p>
       <div><span class="banner">Declared launcher config · not live session state</span></div>
     </div>
     <div class="controls">
@@ -435,7 +418,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
       <div class="map-card">
         <div class="map-toolbar">
           <div class="legend">
-            <span class="legend-item"><span class="line-sample"></span>Concept relationship</span>
             <span class="legend-item"><span class="line-sample" style="border-color:var(--s-accent)"></span>Declared model / skill link</span>
             <span class="legend-item"><span class="line-sample cross" style="border-color:var(--sim)"></span>Simulation preview</span>
           </div>
@@ -456,7 +438,6 @@ details.prompt-box { margin-top: 12px; } details.prompt-box summary { cursor: po
               </defs>
               <g id="viewport">
                 <rect id="svg-bg" x="-4000" y="-4000" width="12000" height="12000" fill="transparent"/>
-                <g id="edges-static"></g>
                 <g id="edges-dynamic"></g>
                 <g id="instance-edges"></g>
                 <g id="instance-nodes">
@@ -468,7 +449,6 @@ ${concepts.map(conceptSVG).join("\n")}
                 <g id="stack-bars">
 ${stackBarHTML}
                 </g>
-                <g id="edges-static-labels"></g>
               </g>
             </svg>
           </div>
@@ -482,7 +462,7 @@ ${stackBarHTML}
 </div>
 
 ${jsonScript("graph-data", graph)}
-${jsonScript("concept-data", { concepts, staticSpecs: STATIC_SPECS, ownerConcept })}
+${jsonScript("concept-data", { concepts, ownerConcept })}
 ${jsonScript("instance-data", { cardDim: CARD_DIM })}
 
 <script>

@@ -11,8 +11,7 @@
 	var instanceData = JSON.parse(
 		document.getElementById("instance-data").textContent,
 	);
-	var concepts = conceptData.concepts,
-		STATIC_SPECS = conceptData.staticSpecs;
+	var concepts = conceptData.concepts;
 	var OWNER_CONCEPT = conceptData.ownerConcept,
 		CARD_DIM = instanceData.cardDim;
 	function isMcpTool(n) {
@@ -317,8 +316,6 @@
 	var MAP_W = 1120;
 	var svg = document.getElementById("concept-svg");
 	var viewport = document.getElementById("viewport");
-	var staticG = document.getElementById("edges-static");
-	var staticLabelsG = document.getElementById("edges-static-labels");
 	var edgesDynamic = document.getElementById("edges-dynamic");
 	var instEdges = document.getElementById("instance-edges");
 	var inspector = document.getElementById("inspector");
@@ -579,32 +576,6 @@
 			p.y2
 		);
 	}
-	function bezierAt(p, c1, c2, t) {
-		var u = 1 - t;
-		return {
-			x:
-				u * u * u * p.x1 +
-				3 * u * u * t * c1.x +
-				3 * u * t * t * c2.x +
-				t * t * t * p.x2,
-			y:
-				u * u * u * p.y1 +
-				3 * u * u * t * c1.y +
-				3 * u * t * t * c2.y +
-				t * t * t * p.y2,
-		};
-	}
-	function pathPoints(p) {
-		var dist = Math.hypot(p.x2 - p.x1, p.y2 - p.y1);
-		var off = Math.max(30, Math.min(120, dist * 0.35));
-		var c1 = p.horiz
-			? { x: p.x1 + (p.x2 >= p.x1 ? off : -off), y: p.y1 }
-			: { x: p.x1, y: p.y1 + (p.y2 >= p.y1 ? off : -off) };
-		var c2 = p.horiz
-			? { x: p.x2 + (p.x2 >= p.x1 ? -off : off), y: p.y2 }
-			: { x: p.x2, y: p.y2 + (p.y2 >= p.y1 ? -off : off) };
-		return { c1: c1, c2: c2 };
-	}
 	function drawEdge(parent, aRect, bRect, opts) {
 		var d = curveD(ports(aRect, bRect));
 		var attrs = {
@@ -620,128 +591,6 @@
 		parent.appendChild(path);
 		if (opts.label) path.appendChild(el("title", {}, opts.label));
 		return path;
-	}
-
-	var PLACED_LABELS = [];
-	function labelBoxHits(x, y, label) {
-		var w = label.length * 6.4 + 10,
-			h = 16;
-		var lr = { x: x - w / 2, y: y - 12, w: w, h: h };
-		var hit = function (r) {
-			return (
-				lr.x < r.x + r.w + 4 &&
-				lr.x + lr.w > r.x - 4 &&
-				lr.y < r.y + r.h + 3 &&
-				lr.y + lr.h > r.y - 3
-			);
-		};
-		for (var p = 0; p < PLACED_LABELS.length; p++)
-			if (hit(PLACED_LABELS[p])) return true;
-		for (var k in CONCEPT_POS) if (hit(CONCEPT_POS[k])) return true;
-		for (var j in POS) if (hit(POS[j])) return true;
-		for (var b in BAR_POS) if (hit(BAR_POS[b])) return true;
-		return false;
-	}
-	function bestLabelSpot(candidates, label) {
-		for (var i = 0; i < candidates.length; i++) {
-			if (!labelBoxHits(candidates[i].x, candidates[i].y, label))
-				return candidates[i];
-		}
-		return candidates[0];
-	}
-
-	function renderStaticEdges() {
-		while (staticG.firstChild) staticG.removeChild(staticG.firstChild);
-		while (staticLabelsG.firstChild)
-			staticLabelsG.removeChild(staticLabelsG.firstChild);
-		PLACED_LABELS = [];
-		if (state.selType !== "concept" || !state.selId) return;
-		STATIC_SPECS.filter(function (spec) {
-			return spec.from === state.selId || spec.to === state.selId;
-		}).forEach(function (spec) {
-			var a = CONCEPT_POS[spec.from],
-				b = CONCEPT_POS[spec.to];
-			if (!a || !b) return;
-			var d, labelPt;
-			if (spec.topArc) {
-				var x1 = a.x + a.w,
-					y1 = a.y + a.h / 2,
-					x2 = b.x,
-					y2 = b.y + b.h / 2;
-				var peakY = Math.min(a.y, b.y) - 40;
-				d =
-					"M" +
-					x1 +
-					" " +
-					y1 +
-					" C " +
-					(x1 + 130) +
-					" " +
-					peakY +
-					", " +
-					(x2 - 130) +
-					" " +
-					peakY +
-					", " +
-					x2 +
-					" " +
-					y2;
-				labelPt = bestLabelSpot(
-					[{ x: (x1 + x2) / 2, y: peakY + 6 }],
-					spec.label,
-				);
-			} else {
-				var p = ports(a, b),
-					cc = pathPoints(p);
-				d = curveD(p);
-				var cands = [];
-				if (Math.abs(a.y - b.y) < 10) {
-					var gx = a.x < b.x ? (a.x + a.w + b.x) / 2 : (b.x + b.w + a.x) / 2;
-					cands.push({ x: gx, y: Math.min(a.y, b.y) - 10 });
-				}
-				var ts = [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8, 0.14, 0.86];
-				ts.forEach(function (t) {
-					var q = bezierAt(p, cc.c1, cc.c2, t);
-					[-10, -22, -38, 12, 26, -56, 42, -76, 62].forEach(function (dy) {
-						[-48, 0, 48].forEach(function (dx) {
-							cands.push({ x: q.x + dx, y: q.y + dy });
-						});
-					});
-				});
-				labelPt = bestLabelSpot(cands, spec.label);
-			}
-			var pathEl = el("path", {
-				class: "edge",
-				"data-from": spec.from,
-				"data-to": spec.to,
-				d: d,
-				"marker-end": "url(#arr)",
-			});
-			if (spec.both) pathEl.setAttribute("marker-start", "url(#arr)");
-			pathEl.appendChild(el("title", {}, spec.label));
-			staticG.appendChild(pathEl);
-			var lw = spec.label.length * 6.4 + 10;
-			PLACED_LABELS.push({
-				x: labelPt.x - lw / 2,
-				y: labelPt.y - 12,
-				w: lw,
-				h: 16,
-			});
-			var lb = el(
-				"text",
-				{
-					class: "edge-label",
-					"data-from": spec.from,
-					"data-to": spec.to,
-					"font-size": 11.5,
-					x: Math.round(labelPt.x),
-					y: Math.round(labelPt.y),
-					"text-anchor": "middle",
-				},
-				spec.label,
-			);
-			staticLabelsG.appendChild(lb);
-		});
 	}
 
 	function focusEdgePasses(e, sel) {
@@ -836,55 +685,20 @@
 		}
 	}
 
-	// Dimming and the inspector's Related list derive from the same specs that
-	// draw the arrows, so a concept with an arrow to it is never dimmed.
-	function relatedConceptIds(id) {
-		var out = [];
-		STATIC_SPECS.forEach(function (s) {
-			if (s.from === id) out.push(s.to);
-			if (s.to === id) out.push(s.from);
-		});
-		return out;
-	}
 	function renderDynamicEdges() {
-		// Concept focus draws only STATIC_SPECS via renderStaticEdges; no dynamic layer.
+		// No dynamic layer: concept focus draws no arrows.
 		while (edgesDynamic.firstChild)
 			edgesDynamic.removeChild(edgesDynamic.firstChild);
 	}
 
 	function updateClasses() {
-		var selConceptLinks =
-			state.selType === "concept" ? relatedConceptIds(state.selId) : null;
 		document.querySelectorAll("#concept-nodes .node").forEach(function (g) {
 			var id = g.getAttribute("data-id");
-			g.classList.toggle(
-				"dimmed",
-				!!selConceptLinks &&
-					id !== state.selId &&
-					selConceptLinks.indexOf(id) < 0,
-			);
 			g.classList.toggle(
 				"selected",
 				state.selType === "concept" && id === state.selId,
 			);
 		});
-		document.querySelectorAll("#edges-static .edge").forEach(function (p) {
-			var inc =
-				selConceptLinks &&
-				(p.getAttribute("data-from") === state.selId ||
-					p.getAttribute("data-to") === state.selId);
-			p.classList.toggle("dimmed", !!selConceptLinks && !inc);
-			p.classList.toggle("hl", !!inc);
-		});
-		document
-			.querySelectorAll("#edges-static-labels .edge-label")
-			.forEach(function (lb) {
-				var inc =
-					selConceptLinks &&
-					(lb.getAttribute("data-from") === state.selId ||
-						lb.getAttribute("data-to") === state.selId);
-				lb.classList.toggle("dimmed", !!selConceptLinks && !inc);
-			});
 
 		var related = null;
 		if (state.selType === "instance" && state.selId) {
@@ -931,7 +745,6 @@
 
 	function refresh() {
 		computeLayout();
-		renderStaticEdges();
 		renderInstanceEdges();
 		renderDynamicEdges();
 		updateClasses();
@@ -1325,11 +1138,6 @@
 		return html;
 	}
 	function conceptInspector(c) {
-		var rel = [];
-		STATIC_SPECS.forEach(function (s) {
-			if (s.from === c.id) rel.push({ id: s.to, verb: s.label, dir: "→" });
-			if (s.to === c.id) rel.push({ id: s.from, verb: s.label, dir: "←" });
-		});
 		var childIds = CHILDREN_OF[c.id] || [];
 		var open = !!state.expandedConcepts[c.id];
 		return (
@@ -1356,24 +1164,7 @@
 					"</button></p>" +
 					(open ? '<div class="rel-list">' + chipsFor(childIds) + "</div>" : "")
 				: "") +
-			'<h3>Related concepts</h3><div class="rel-list">' +
-			rel
-				.map(function (r) {
-					var t = conceptById[r.id];
-					return (
-						'<button type="button" class="rel-chip" data-concept="' +
-						esc(r.id) +
-						'"><span class="verb">' +
-						esc(r.verb) +
-						'</span><span class="dir">' +
-						r.dir +
-						"</span>" +
-						esc(t ? t.title : r.id) +
-						"</button>"
-					);
-				})
-				.join("") +
-			'</div><p style="margin-top:14px"><button type="button" class="btn" id="trace-reset">Clear trace</button></p>'
+			'<p style="margin-top:14px"><button type="button" class="btn" id="trace-reset">Clear trace</button></p>'
 		);
 	}
 	function renderInspector() {
@@ -1545,7 +1336,6 @@
 	inspector.addEventListener("click", function (ev) {
 		var t = ev.target;
 		var inst = t.closest ? t.closest("[data-inst]") : null;
-		var conc = t.closest ? t.closest("[data-concept]") : null;
 		if (t.closest && t.closest("#reset-sim")) {
 			resetPromptSkills();
 			return;
@@ -1564,10 +1354,6 @@
 		}
 		if (inst) {
 			selectInstance(inst.getAttribute("data-inst"));
-			return;
-		}
-		if (conc) {
-			selectConcept(conc.getAttribute("data-concept"));
 			return;
 		}
 		if (t.closest && t.closest("#copy-prompt")) {

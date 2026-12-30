@@ -35,7 +35,7 @@ mise run map:verify                                      # same as verify.mjs
 | `skills.ts` | Pure workspace-skill resolution (`effectiveSkillNames`); inlined by the build |
 | `hop2.ts` | Pure two-hop focus paths (`hop2Edges`, caller supplies the first-edge predicate); inlined by the build |
 | `style.css` | Page and SVG styling (inlined by the build) |
-| `concept-data.json` | Concepts (structural ones are filtered to the canvas, in JSON order) and `ownerConcept`; concept links are `STATIC_SPECS` in `build.ts` |
+| `concept-data.json` | Concepts (structural ones are filtered to the canvas, in JSON order) and `ownerConcept` |
 | `verify.mjs` / `test-extract.mjs` | Loop tools above; `verify.mjs` is local-manual-only (unpinned `agent-browser`, not a CI gate) |
 
 ## Framing notes

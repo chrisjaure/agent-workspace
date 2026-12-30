@@ -20,6 +20,8 @@ import type {
 	GraphNode,
 	LaunchMode,
 } from "./schema.ts";
+import { discoverActivations } from "./activations.ts";
+import { loadInventory } from "./inventory.ts";
 import { parseConceptGraph } from "./schema.ts";
 
 interface PiSettings {
@@ -113,9 +115,9 @@ function shortModelName(modelId: string): string {
 	return idx === -1 ? modelId : modelId.slice(idx + 1);
 }
 
-export function buildGraph(
+export async function buildGraph(
 	workspaceRoot: string = WORKSPACE_ROOT,
-): ConceptGraph {
+): Promise<ConceptGraph> {
 	const settings = readJson<PiSettings>(
 		path.join(workspaceRoot, "pi/settings.json"),
 	);
@@ -137,7 +139,10 @@ export function buildGraph(
 		absDir: string;
 		relDir: string;
 	}> = [];
-	for (const entry of readdirSync(skillsDir).sort()) {
+	const skillEntries = existsSync(skillsDir)
+		? readdirSync(skillsDir).sort()
+		: [];
+	for (const entry of skillEntries) {
 		const skillFile = path.join(skillsDir, entry, "SKILL.md");
 		if (
 			!existsSync(skillFile) ||
@@ -871,181 +876,213 @@ export function buildGraph(
 		}
 	}
 
-	// Local extensions under pi/extensions (auto-discovered by Pi in every session).
-	// Entries: top-level *.ts files and directories containing index.ts (lib/ and
-	// config-only dirs such as pi-permission-system/ are not entry points).
-	const extRoot = path.join(workspaceRoot, "pi/extensions");
-	const registeredNames = (
-		files: Array<string>,
-		kind: string,
-	): Array<string> => {
-		const re = new RegExp(
-			"register" + kind + '\\(\\{\\s*name:\\s*"([^"]+)"',
-			"g",
+	// Local extensions under pi/extensions (auto-discovered by Pi in every
+	// session), inventoried through the SDK loader and analyzed for runtime
+	// tool activations. Inventory load errors and analyzer diagnostics fail
+	// the build: a partially inventoried workspace would silently drop
+	// tools and activation edges. Activation sources command:/tool: attach
+	// to their nodes; event:/passed-as: attach to the owning extension node
+	// with the original source preserved in the edge label.
+	const inventory = await loadInventory(workspaceRoot);
+	if (inventory.errors.length > 0) {
+		throw new Error(
+			`extension inventory failed:\n${inventory.errors
+				.map((e) => `  ${e.path}: ${e.error}`)
+				.join("\n")}`,
 		);
-		const names: Array<string> = [];
-		for (const f of files) {
-			for (const m of readFileSync(f, "utf8").matchAll(re))
-				if (!names.includes(m[1])) names.push(m[1]);
+	}
+	const knownToolIds = new Set(
+		nodes.filter((n) => n.type === "tool").map((n) => n.id),
+	);
+	const knownCommandIds = new Set<string>();
+	const allToolIds = new Set<string>([
+		...knownToolIds,
+		...inventory.extensions.flatMap((e) =>
+			e.tools.map((t) => `tool:${t.name}`),
+		),
+	]);
+	const allCommandIds = new Set(
+		inventory.extensions.flatMap((e) => e.commands.map((c) => `command:${c}`)),
+	);
+	const seenExtensionIds = new Set<string>();
+	for (const ext of inventory.extensions) {
+		const extId = `extension:${ext.name}`;
+		if (seenExtensionIds.has(extId)) {
+			throw new Error(
+				`duplicate extension name "${ext.name}" (${ext.entryPath})`,
+			);
 		}
-		return names;
-	};
-	if (existsSync(extRoot)) {
-		const knownToolIds = new Set(
-			nodes.filter((n) => n.type === "tool").map((n) => n.id),
-		);
-		const knownCommandIds = new Set<string>();
-		for (const entry of readdirSync(extRoot, { withFileTypes: true }).sort(
-			(a, b) => a.name.localeCompare(b.name),
-		)) {
-			const entryPath = path.join(extRoot, entry.name);
-			let files: Array<string> | null = null;
-			let extName: string | null = null;
-			let entryRel: string | null = null;
-			if (entry.isFile() && entry.name.endsWith(".ts")) {
-				files = [entryPath];
-				extName = entry.name.replace(/\.ts$/, "");
-				entryRel = rel(workspaceRoot, entryPath);
-			} else if (
-				entry.isDirectory() &&
-				existsSync(path.join(entryPath, "index.ts"))
-			) {
-				files = readdirSync(entryPath, { recursive: true })
-					.filter(
-						(f): f is string => typeof f === "string" && f.endsWith(".ts"),
-					)
-					.map((f) => path.join(entryPath, f));
-				extName = entry.name;
-				entryRel = rel(workspaceRoot, path.join(entryPath, "index.ts"));
-			} else {
-				continue;
+		seenExtensionIds.add(extId);
+		const entryAbs = path.join(workspaceRoot, ext.entryPath);
+		const scope = path.basename(entryAbs).startsWith("index.")
+			? path.dirname(entryAbs)
+			: entryAbs;
+		const discovery = discoverActivations([scope]);
+		if (discovery.diagnostics.length > 0) {
+			throw new Error(
+				`activation analysis failed for extension ${ext.name}:\n${discovery.diagnostics
+					.map((d) => `  ${d}`)
+					.join("\n")}`,
+			);
+		}
+		const toolNames = ext.tools.map((t) => t.name);
+		const provides = toolNames.length
+			? `provides ${toolNames.join(", ")}${ext.commands.length ? ` + ${ext.commands.length} command${ext.commands.length > 1 ? "s" : ""}` : ""}`
+			: ext.commands.length
+				? `command /${ext.commands.join(", /")}`
+				: "local extension";
+		pushNode({
+			id: extId,
+			type: "extension",
+			name: ext.name,
+			label: ext.name,
+			subtitle: provides,
+			origin: "extension",
+			filePath: ext.entryPath,
+			badges: [],
+			summary: {
+				provides:
+					[...toolNames, ...ext.commands.map((c) => "/" + c)].join(", ") ||
+					"(none)",
+			},
+			detail: {
+				entry: ext.entryPath,
+				tools: toolNames,
+				commands: ext.commands,
+			},
+		});
+		pushEdge({
+			source: "root:agent",
+			target: extId,
+			kind: "loads-extension",
+			explicit: true,
+			modes: ["subagent", "root"],
+			label: "pi/extensions",
+		});
+		for (const cmd of ext.commands) {
+			const cmdId = `command:${cmd}`;
+			if (!knownCommandIds.has(cmdId)) {
+				knownCommandIds.add(cmdId);
+				pushNode({
+					id: cmdId,
+					type: "command",
+					name: cmd,
+					label: `/${cmd}`,
+					subtitle: `via ${ext.name} extension`,
+					origin: "extension",
+					filePath: ext.entryPath,
+					badges: [],
+					summary: {},
+					detail: { providedBy: ext.name },
+				});
 			}
-			const tools = registeredNames(files, "Tool");
-			const commands: Array<string> = [];
-			for (const f of files)
-				for (const m of readFileSync(f, "utf8").matchAll(
-					/registerCommand\("([^"]+)"/g,
-				))
-					if (!commands.includes(m[1])) commands.push(m[1]);
-			const provides = tools.length
-				? `provides ${tools.join(", ")}${commands.length ? ` + ${commands.length} command${commands.length > 1 ? "s" : ""}` : ""}`
-				: commands.length
-					? `command /${commands.join(", /")}`
-					: "local extension";
-			const extId = `extension:${extName}`;
-			pushNode({
-				id: extId,
-				type: "extension",
-				name: extName,
-				label: extName,
-				subtitle: provides,
-				origin: "extension",
-				filePath: entryRel,
-				badges: [],
-				summary: {
-					provides:
-						[...tools, ...commands.map((c) => "/" + c)].join(", ") || "(none)",
-				},
-				detail: { entry: entryRel, tools, commands },
-			});
 			pushEdge({
-				source: "root:agent",
-				target: extId,
-				kind: "loads-extension",
+				source: extId,
+				target: cmdId,
+				kind: "provides-command",
+				explicit: true,
+				modes: ["root"],
+				label: "registerCommand",
+			});
+		}
+		for (const t of toolNames) {
+			const toolId = `tool:${t}`;
+			if (!knownToolIds.has(toolId)) {
+				knownToolIds.add(toolId);
+				pushNode({
+					id: toolId,
+					type: "tool",
+					name: t,
+					label: t,
+					subtitle: `via ${ext.name} extension`,
+					origin: "extension",
+					filePath: ext.entryPath,
+					badges: [],
+					summary: {},
+					detail: { providedBy: ext.name },
+				});
+			}
+			pushEdge({
+				source: extId,
+				target: toolId,
+				kind: "provides-tool",
 				explicit: true,
 				modes: ["subagent", "root"],
-				label: "pi/extensions",
+				label: "registerTool",
 			});
-			for (const cmd of commands) {
-				const cmdId = `command:${cmd}`;
-				if (!knownCommandIds.has(cmdId)) {
-					knownCommandIds.add(cmdId);
-					pushNode({
-						id: cmdId,
-						type: "command",
-						name: cmd,
-						label: `/${cmd}`,
-						subtitle: `via ${extName} extension`,
-						origin: "extension",
-						filePath: entryRel,
-						badges: [],
-						summary: {},
-						detail: { providedBy: extName },
-					});
+		}
+		const activated = new Set<string>();
+		const projected = new Set<string>();
+		for (const edge of discovery.edges) {
+			const targetId = `tool:${edge.targetTool}`;
+			if (!allToolIds.has(targetId)) {
+				throw new Error(
+					`activation in ${ext.name} targets unregistered tool ${edge.targetTool} (${edge.file}:${edge.line})`,
+				);
+			}
+			let sourceId: string;
+			let modes: Array<LaunchMode>;
+			if (edge.source.startsWith("command:")) {
+				if (!allCommandIds.has(edge.source)) {
+					throw new Error(
+						`activation in ${ext.name} has unregistered command source ${edge.source} (${edge.file}:${edge.line})`,
+					);
 				}
+				sourceId = edge.source;
+				modes = ["root"];
+			} else if (edge.source.startsWith("tool:")) {
+				if (!allToolIds.has(edge.source)) {
+					throw new Error(
+						`activation in ${ext.name} has unregistered tool source ${edge.source} (${edge.file}:${edge.line})`,
+					);
+				}
+				sourceId = edge.source;
+				modes = ["subagent", "root"];
+			} else if (
+				edge.source.startsWith("event:") ||
+				edge.source.startsWith("passed-as:")
+			) {
+				sourceId = extId;
+				modes = ["subagent", "root"];
+			} else {
+				throw new Error(
+					`activation in ${ext.name} has unexpected source label ${edge.source} (${edge.file}:${edge.line})`,
+				);
+			}
+			if (edge.direction === "unknown") {
+				throw new Error(
+					`activation in ${ext.name} has unknown direction (${edge.file}:${edge.line})`,
+				);
+			}
+			const verb = edge.direction === "activate" ? "activates" : "deactivates";
+			const kind =
+				edge.direction === "activate" ? "activates-tool" : "deactivates-tool";
+			const label =
+				sourceId === extId
+					? `${edge.source} ${verb} ${edge.targetTool} via ${edge.via}`
+					: `${verb} ${edge.targetTool} via ${edge.via}`;
+			const key = [sourceId, targetId, kind, label].join("\u0000");
+			if (!projected.has(key)) {
+				projected.add(key);
 				pushEdge({
-					source: extId,
-					target: cmdId,
-					kind: "provides-command",
+					source: sourceId,
+					target: targetId,
+					kind,
 					explicit: true,
-					modes: ["root"],
-					label: "registerCommand",
+					modes,
+					label,
 				});
 			}
-			for (const t of tools) {
-				const toolId = `tool:${t}`;
-				if (!knownToolIds.has(toolId)) {
-					knownToolIds.add(toolId);
-					pushNode({
-						id: toolId,
-						type: "tool",
-						name: t,
-						label: t,
-						subtitle: `via ${extName} extension`,
-						origin: "extension",
-						filePath: entryRel,
-						badges: [],
-						summary: {},
-						detail: { providedBy: extName },
-					});
-				}
-				pushEdge({
-					source: extId,
-					target: toolId,
-					kind: "provides-tool",
-					explicit: true,
-					modes: ["subagent", "root"],
-					label: "registerTool",
-				});
+			if (edge.direction === "activate") {
+				activated.add(edge.targetTool);
 			}
 		}
-	}
-
-	// Runtime activations: running a command (or a background tool call) can
-	// setActiveTools() a tool that starts inactive. Provenance:
-	// peer-chat/index.ts setPeerSendActive (via /invite, /peer-inbox);
-	// subagents/agent-tools.ts setStopActive (after background dispatch).
-	const ACTIVATIONS: Array<[string, string, string, Array<LaunchMode>]> = [
-		[
-			"command:invite",
-			"tool:peer_send",
-			"opts in: activates peer_send",
-			["root"],
-		],
-		[
-			"command:peer-inbox",
-			"tool:peer_send",
-			"opts in: activates peer_send",
-			["root"],
-		],
-		[
-			"tool:talk_to_agent",
-			"tool:stop_agent",
-			"activates after background dispatch",
-			["subagent", "root"],
-		],
-	];
-	const allNodeIds = new Set(nodes.map((n) => n.id));
-	for (const [src, dst, label, modes] of ACTIVATIONS) {
-		if (allNodeIds.has(src) && allNodeIds.has(dst)) {
-			pushEdge({
-				source: src,
-				target: dst,
-				kind: "activates-tool",
-				explicit: true,
-				modes,
-				label,
-			});
+		for (const t of ext.tools) {
+			if (!t.defaultActive && !activated.has(t.name)) {
+				throw new Error(
+					`conditional tool ${t.name} of extension ${ext.name} has no activation edge`,
+				);
+			}
 		}
 	}
 
@@ -1063,7 +1100,7 @@ export function buildGraph(
 			schemaVersion: 1,
 			workspaceRoot,
 			sourceNote:
-				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition; not live session state.",
+				"Declared launcher configuration from AGENT.md and pi/settings.json compiled via compileDefinition, extension inventory via the Pi SDK loader, runtime activations via static analysis; not live session state.",
 			counts: {
 				nodes: nodes.length,
 				edges: edges.length,
@@ -1088,7 +1125,7 @@ if (
 ) {
 	const outDir = process.argv[2] || path.join(HERE, "output");
 	mkdirSync(outDir, { recursive: true });
-	const graph = buildGraph(WORKSPACE_ROOT);
+	const graph = await buildGraph(WORKSPACE_ROOT);
 	writeFileSync(
 		path.join(outDir, "graph.json"),
 		JSON.stringify(graph, null, 2) + "\n",

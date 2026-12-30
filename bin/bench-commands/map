@@ -128,11 +128,11 @@ function openInBrowser(filePath) {
 	}
 }
 
-function main() {
+async function main() {
 	const opts = parseArgs(process.argv.slice(2));
 
 	if (opts.json) {
-		const graph = buildGraph(resolveWorkspaceRoot());
+		const graph = await buildGraph(resolveWorkspaceRoot());
 		process.stdout.write(
 			JSON.stringify(parseConceptGraph(graph, "bench map --json")) + "\n",
 		);
@@ -163,4 +163,4 @@ function main() {
 	}
 }
 
-main();
+await main();

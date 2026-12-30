@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildGraph, WORKSPACE_ROOT } from "./extract.ts";
 
-const real = buildGraph(WORKSPACE_ROOT);
+const real = await buildGraph(WORKSPACE_ROOT);
 assert.equal(real.schemaVersion, 1);
 const nodeMap = new Map(real.nodes.map((n) => [n.id, n]));
 for (const e of real.edges) {
@@ -61,14 +61,15 @@ assert.equal(
 	"no root-package links",
 );
 // Commands: peer-chat (4) + edit (1) register slash commands; activations
-// /invite + /peer-inbox -> peer_send, talk_to_agent -> stop_agent.
+// (analyzer-derived): /invite + /peer-inbox + session_start + inbound
+// delivery -> peer_send, session_start + talk_to_agent -> stop_agent.
 assert.equal(
 	real.nodes.filter((n) => n.type === "command").length,
 	5,
 	"5 command nodes",
 );
 assert.equal(real.edges.filter((e) => e.kind === "provides-command").length, 5);
-assert.equal(real.edges.filter((e) => e.kind === "activates-tool").length, 3);
+assert.equal(real.edges.filter((e) => e.kind === "activates-tool").length, 6);
 assert.ok(
 	real.edges.some(
 		(e) => e.source === "command:invite" && e.target === "tool:peer_send",
@@ -156,7 +157,7 @@ try {
 		"  max_turns: 7",
 	]);
 
-	const fxGraph = buildGraph(fx);
+	const fxGraph = await buildGraph(fx);
 	const fxMap = new Map(fxGraph.nodes.map((n) => [n.id, n]));
 	const fxEdges = (src, kind) =>
 		fxGraph.edges.filter((e) => e.source === src && e.kind === kind);
@@ -308,8 +309,8 @@ try {
 			},
 		}),
 	);
-	assert.throws(
-		() => buildGraph(fx2),
+	await assert.rejects(
+		buildGraph(fx2),
 		/duplicate MCP tool mcp__foo_bar__same_tool.*foo-bar.*foo_bar/,
 		"cross-server collision names servers/tool",
 	);

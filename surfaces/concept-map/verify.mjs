@@ -303,7 +303,9 @@ try {
 		0,
 		"root focus: no hop-2 commands (tools first)",
 	);
-	assert.equal(rootFocus.hop2, 4, "root focus: exactly 4 dashed hop-2 edges");
+	// 4 provides-tool hop-2 edges + 3 activation kinds (peer-chat activates
+	// and deactivates peer_send, subagents activates stop_agent).
+	assert.equal(rootFocus.hop2, 7, "root focus: exactly 7 dashed hop-2 edges");
 	console.log("PASS root focus reveals harness");
 	shot("shot-focus-root.png");
 

@@ -95,8 +95,11 @@ export default (pi: any) => {
 			);
 			assert.equal(process.env.AGENT_DEPTH, "1");
 		} finally {
-			if (prior === undefined) delete process.env.AGENT_DEPTH;
-			else process.env.AGENT_DEPTH = prior;
+			if (prior === undefined) {
+				delete process.env.AGENT_DEPTH;
+			} else {
+				process.env.AGENT_DEPTH = prior;
+			}
 		}
 	});
 });

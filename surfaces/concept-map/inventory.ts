@@ -49,20 +49,34 @@ function cmp(a: string, b: string): number {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 
-async function withScrubbedEnv<T>(fn: () => Promise<T>): Promise<T> {
-	const saved = new Map<string, string | undefined>();
-	for (const key of SCRUBBED_ENV) {
-		saved.set(key, process.env[key]);
-		delete process.env[key];
-	}
-	try {
-		return await fn();
-	} finally {
-		for (const [key, value] of saved) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
+// Promise-chain mutex: env scrubbing mutates process-global state, so
+// overlapping loads must not interleave save/delete/restore sequences.
+let scrubChain: Promise<unknown> = Promise.resolve();
+
+function withScrubbedEnv<T>(fn: () => Promise<T>): Promise<T> {
+	const run = scrubChain.then(async () => {
+		const saved = new Map<string, string | undefined>();
+		for (const key of SCRUBBED_ENV) {
+			saved.set(key, process.env[key]);
+			delete process.env[key];
 		}
-	}
+		try {
+			return await fn();
+		} finally {
+			for (const [key, value] of saved) {
+				if (value === undefined) {
+					delete process.env[key];
+				} else {
+					process.env[key] = value;
+				}
+			}
+		}
+	});
+	scrubChain = run.then(
+		() => undefined,
+		() => undefined,
+	);
+	return run;
 }
 
 function extensionName(entryPath: string): string {

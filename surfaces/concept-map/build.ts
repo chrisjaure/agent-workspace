@@ -65,7 +65,7 @@ const orig = parseConceptData(
 const graph: ConceptGraph = parseConceptGraph(
 	graphPath
 		? (JSON.parse(fs.readFileSync(graphPath, "utf8")) as unknown)
-		: buildGraph(WORKSPACE_ROOT),
+		: await buildGraph(WORKSPACE_ROOT),
 	graphPath || "extract.buildGraph()",
 );
 

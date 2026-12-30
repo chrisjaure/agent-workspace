@@ -22,6 +22,7 @@ import type {
 } from "./schema.ts";
 import { discoverActivations } from "./activations.ts";
 import { loadInventory } from "./inventory.ts";
+import type { ExtensionInventory } from "./inventory.ts";
 import { loadLiveMcpTools } from "./live.ts";
 import { parseConceptGraph } from "./schema.ts";
 
@@ -125,16 +126,9 @@ interface GraphSink {
 async function appendExtensionInventory(
 	sink: GraphSink,
 	workspaceRoot: string,
+	inventory: ExtensionInventory,
 ): Promise<void> {
 	const { nodes, pushNode, pushEdge } = sink;
-	const inventory = await loadInventory(workspaceRoot);
-	if (inventory.errors.length > 0) {
-		throw new Error(
-			`extension inventory failed:\n${inventory.errors
-				.map((e) => `  ${e.path}: ${e.error}`)
-				.join("\n")}`,
-		);
-	}
 	const knownToolIds = new Set(
 		nodes.filter((n) => n.type === "tool").map((n) => n.id),
 	);
@@ -433,34 +427,24 @@ export async function buildGraph(
 		: [];
 	const packages = Array.isArray(settings.packages) ? settings.packages : [];
 
-	// Workspace skills from pi/skills/<dir>/SKILL.md
-	const skillsDir = path.join(workspaceRoot, "pi", "skills");
-	const workspaceSkills: Array<{
-		dirName: string;
-		name: string;
-		description: string;
-		absDir: string;
-		relDir: string;
-	}> = [];
-	const skillEntries = existsSync(skillsDir)
-		? readdirSync(skillsDir).sort()
-		: [];
-	for (const entry of skillEntries) {
-		const skillFile = path.join(skillsDir, entry, "SKILL.md");
-		if (
-			!existsSync(skillFile) ||
-			!statSync(path.join(skillsDir, entry)).isDirectory()
-		)
-			continue;
-		const parsed = parseDefinition(readFileSync(skillFile, "utf8"));
-		workspaceSkills.push({
-			dirName: entry,
-			name: parsed.name || entry,
-			description: parsed.description || "",
-			absDir: path.join(skillsDir, entry),
-			relDir: `pi/skills/${entry}`,
-		});
+	// Workspace skills and extensions come from one SDK inventory load:
+	// pi's loader is the truth for both, so a skill pi rejects (invalid
+	// frontmatter) fails here instead of being charted from a directory walk.
+	const inventory = await loadInventory(workspaceRoot);
+	if (inventory.errors.length > 0) {
+		throw new Error(
+			`resource inventory failed:\n${inventory.errors
+				.map((e) => `  ${e.path}: ${e.error}`)
+				.join("\n")}`,
+		);
 	}
+	const workspaceSkills = inventory.skills.map((s) => ({
+		dirName: s.dirName,
+		name: s.name,
+		description: s.description,
+		absDir: s.absDir,
+		relDir: rel(workspaceRoot, s.absDir),
+	}));
 
 	// Agent definitions
 	const summaries = listAgentDefinitions(workspaceRoot);
@@ -1179,7 +1163,11 @@ export async function buildGraph(
 		}
 	}
 
-	await appendExtensionInventory({ nodes, pushNode, pushEdge }, workspaceRoot);
+	await appendExtensionInventory(
+		{ nodes, pushNode, pushEdge },
+		workspaceRoot,
+		inventory,
+	);
 	if (options?.live) {
 		await applyLiveMcpOverlay(
 			{ nodes, pushNode, pushEdge },

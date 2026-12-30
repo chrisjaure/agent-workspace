@@ -1,9 +1,10 @@
 // SDK resource inventory for the concept-map extractor: extension tools,
-// commands, and load errors as pi itself discovers them in a workspace,
-// replacing regex source scanning. Configuration is hermetic (in-memory
-// settings, so no package installs or settings-driven disabling; project
-// trust denied, so project-local .pi resources are excluded; prompts,
-// themes, context files, and skills off), but discovery executes extension
+// commands, skills, and load errors as pi itself discovers them in a
+// workspace, replacing regex source scanning and the static skills walk.
+// Configuration is hermetic (in-memory settings, so no package installs
+// or settings-driven disabling; project trust denied, so project-local
+// .pi resources are excluded; prompts, themes, and context files off),
+// but discovery executes extension
 // factory code in-process: factories may read env or touch the filesystem.
 // Ambient agent env vars that gate registration are scrubbed during the
 // load and restored after, so a subagent-run build inventories the same
@@ -34,8 +35,16 @@ export interface InventoryError {
 	error: string;
 }
 
+export interface InventorySkill {
+	name: string;
+	description: string;
+	dirName: string;
+	absDir: string;
+}
+
 export interface ExtensionInventory {
 	extensions: Array<InventoryExtension>;
+	skills: Array<InventorySkill>;
 	errors: Array<InventoryError>;
 }
 
@@ -103,15 +112,38 @@ export async function loadInventory(
 		cwd: workspaceRoot,
 		agentDir,
 		settingsManager: SettingsManager.inMemory(),
-		noSkills: true,
 		noPromptTemplates: true,
 		noThemes: true,
 		noContextFiles: true,
 	});
-	const { extensions, errors } = await withScrubbedEnv(async () => {
-		await loader.reload({ resolveProjectTrust: async () => false });
-		return loader.getExtensions();
-	});
+	const { extensions, errors, skills, skillDiagnostics } =
+		await withScrubbedEnv(async () => {
+			await loader.reload({ resolveProjectTrust: async () => false });
+			const ext = loader.getExtensions();
+			const loaded = loader.getSkills();
+			return {
+				extensions: ext.extensions,
+				errors: ext.errors,
+				skills: loaded.skills,
+				skillDiagnostics: loaded.diagnostics,
+			};
+		});
+	// Skills are charted only as direct children of pi/skills (the declared
+	// baseline scope); anything pi loads from elsewhere fails loud below
+	// rather than silently widening scope. Warning diagnostics on skills pi
+	// did load are not fatal; warnings for SKILL.md files pi excluded are.
+	const skillsRoot = path.resolve(workspaceRoot, "pi", "skills");
+	const scopedSkills = new Set<string>();
+	const outOfScope: Array<string> = [];
+	for (const s of skills) {
+		const resolved = path.resolve(s.baseDir);
+		if (path.dirname(resolved) === skillsRoot) {
+			scopedSkills.add(resolved);
+		} else {
+			outOfScope.push(s.filePath);
+		}
+	}
+	const loadedSkillPaths = new Set(skills.map((s) => s.filePath));
 	return {
 		extensions: extensions
 			.map((ext) => ({
@@ -126,9 +158,40 @@ export async function loadInventory(
 				commands: [...ext.commands.keys()].sort(cmp),
 			}))
 			.sort((x, y) => cmp(x.name, y.name)),
-		errors: errors.map((e) => ({
-			path: relTo(workspaceRoot, e.path),
-			error: e.error,
-		})),
+		skills: skills
+			.filter((s) => scopedSkills.has(path.resolve(s.baseDir)))
+			.map((s) => ({
+				name: s.name,
+				description: s.description,
+				dirName: path.basename(s.baseDir),
+				absDir: s.baseDir,
+			}))
+			.sort((x, y) => cmp(x.dirName, y.dirName)),
+		errors: [
+			...errors.map((e) => ({
+				path: relTo(workspaceRoot, e.path),
+				error: e.error,
+			})),
+			...outOfScope.map((p) => ({
+				path: relTo(workspaceRoot, p),
+				error: "skill loaded from outside pi/skills scope",
+			})),
+			...skillDiagnostics
+				.filter(
+					(d) =>
+						d.type === "collision" ||
+						d.type === "error" ||
+						(d.path !== undefined &&
+							path.basename(d.path) === "SKILL.md" &&
+							!loadedSkillPaths.has(d.path)),
+				)
+				.map((d) => ({
+					path: d.path ? relTo(workspaceRoot, d.path) : "",
+					error:
+						d.collision !== undefined
+							? `${d.message} (collision: ${relTo(workspaceRoot, d.collision.winnerPath)} wins over ${relTo(workspaceRoot, d.collision.loserPath)})`
+							: d.message,
+				})),
+		],
 	};
 }

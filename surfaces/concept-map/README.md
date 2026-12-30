@@ -26,7 +26,7 @@ mise run map:verify                                      # same as verify.mjs
 | File | What lives there |
 | --- | --- |
 | `extract.ts` | Graph builder: wraps `pi/extensions/subagents/definition.ts` (`compileDefinition`) plus settings/mcp/skills; extension inventory and activations come from `inventory.ts`/`activations.ts` below. New node/edge kinds start here |
-| `inventory.ts` | SDK loader inventory (extension tools/commands, load errors) replacing source-text scanning; config-hermetic (in-memory settings), registration-gating env vars scrubbed; executes extension registration code in-process (see ADR 0022) |
+| `inventory.ts` | SDK loader inventory (extension tools/commands, skills, load errors) replacing source-text scanning and the static skills walk; config-hermetic (in-memory settings), registration-gating env vars scrubbed; executes extension registration code in-process (see ADR 0022) |
 | `activations.ts` | Static `setActiveTools` analysis (oxc AST): activator helpers, registration contexts, cross-file deps resolution; fail-loud diagnostics |
 | `live.ts` | Opt-in live MCP overlay (`--live`): connects to declared servers with a bounded post-bind tool poll and overlays verified MCP tools and server status onto the declared baseline |
 | `build.ts` | Assembler: loads graph + data, inlines `style.css` and `client.js`, writes the single HTML file. Card sizes (`CARD_DIM`), subtitle lines (`CT`/`CL`), body copy, and `Today:` counts live here; a new node type needs a `CARD_DIM` entry or layout falls back silently |

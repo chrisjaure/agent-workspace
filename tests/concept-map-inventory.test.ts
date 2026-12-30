@@ -77,6 +77,38 @@ export default (pi: any) => {
 		assert.match(inv.errors[0].error, /broken_tool/);
 	});
 
+	test("skills come from the loader; invalid frontmatter becomes an error", async () => {
+		const root = fixture({
+			"pi/skills/alpha/SKILL.md":
+				"---\nname: alpha\ndescription: alpha skill\n---\nBody\n",
+			"pi/skills/beta/SKILL.md": "---\nname: beta\n---\nBody\n",
+		});
+		const inv = await loadInventory(root);
+		assert.deepEqual(
+			inv.skills.map((s) => [s.name, s.dirName]),
+			[["alpha", "alpha"]],
+		);
+		assert.ok(
+			inv.errors.some((e) => e.path.includes("beta")),
+			`beta diagnostic in errors: ${JSON.stringify(inv.errors)}`,
+		);
+	});
+
+	test("two dirs claiming one skill name collide as an error", async () => {
+		const root = fixture({
+			"pi/skills/one/SKILL.md":
+				"---\nname: same\ndescription: first\n---\nBody\n",
+			"pi/skills/two/SKILL.md":
+				"---\nname: same\ndescription: second\n---\nBody\n",
+		});
+		const inv = await loadInventory(root);
+		assert.equal(inv.skills.length, 1);
+		assert.ok(
+			inv.errors.some((e) => /collision/i.test(e.error)),
+			`collision in errors: ${JSON.stringify(inv.errors)}`,
+		);
+	});
+
 	test("agent env gates are scrubbed during load and restored after", async () => {
 		const root = fixture({
 			"pi/extensions/gated/index.ts": `

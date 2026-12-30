@@ -10,7 +10,7 @@ The concept map derived its extension inventory by scanning extension source tex
 
 ## Decision
 
-The concept map's extension inventory is whatever Pi's own resource discovery loads for the workspace, under hermetic configuration (in-memory settings, no package installs, project trust denied, registration-gating agent environment variables scrubbed). Runtime activations are discovered by static semantic analysis of extension source rather than maintained by hand, and unresolved activation sources, unknown directions, activator helpers with no literal tool names, uncovered conditional tools, and load failures fail the build instead of degrading the map silently. Live server state (what MCP servers actually expose once connected) is an opt-in overlay on top of the declared baseline, never part of the default verified build.
+The concept map's extension and skill inventory is whatever Pi's own resource discovery loads for the workspace, under hermetic configuration (in-memory settings, no package installs, project trust denied, registration-gating agent environment variables scrubbed). Runtime activations are discovered by static semantic analysis of extension source rather than maintained by hand, and unresolved activation sources, unknown directions, activator helpers with no literal tool names, uncovered conditional tools, and load failures fail the build instead of degrading the map silently. Live server state (what MCP servers actually expose once connected) is an opt-in overlay on top of the declared baseline, never part of the default verified build.
 
 ## Alternatives considered
 

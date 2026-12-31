@@ -22,10 +22,6 @@ Process detail lives in owning doc; below names trigger:
 - Suppressions = comments: only faulty/pedantic/style-only, justified adjacent; fix correctness in code, don't suppress.
 - Functions short/single-purpose (much past ~40 lines needs reason); named helper over narrating comment block.
 
-# Instruction map
-
-Later rows don't override earlier ones; surface conflicts, don't pick winner. Global: [`pi/AGENTS.md`](./pi/AGENTS.md) (every Pi session, `PI_CODING_AGENT_DIR=pi/`). Repo: this file. Clone: `AGENTS.local.md` if present (read before acting). Skills [`pi/skills/`](./pi/skills/), subagents [`agents/`](./agents/), human process [`CONTRIBUTING.md`](./CONTRIBUTING.md): on trigger (skill description / launched by name / above). Demos: [`docs/demos/AGENTS.md`](./docs/demos/AGENTS.md), recording only.
-
 # Documentation
 
 - Customize workspace: read matching [`docs/guides/README.md`](./docs/guides/README.md) first.

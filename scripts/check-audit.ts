@@ -16,10 +16,6 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Permission-system allowlist config; no leaf validates it, and its
 	// behavior is exercised live in sessions (see ADR-0018's live test).
 	"pi/extensions/pi-permission-system/config.json",
-	// Tracked HTML snapshot deleted in CP3; generated output is now
-	// gitignored under surfaces/concept-map/output/. Retained so the
-	// pre-commit deletion is claimed; dead once the checkpoint commits.
-	"docs/research/workspace-concept-map.html",
 	// Concept-map generator sources with no Node-test coverage; exercised
 	// by regenerating the output HTML and checking it in a headless browser.
 	// The TS modules (extract/prompts/skills/hop2/build .ts) are claimed by
@@ -29,10 +25,6 @@ const NON_COMPONENT_INPUTS = new Set([
 	"surfaces/concept-map/client.js",
 	"surfaces/concept-map/verify.mjs",
 	"surfaces/concept-map/test-extract.mjs",
-	// Concept-map promotion plan; the surface home under surfaces/ does not
-	// exist yet, so no check component claims this path.
-	"surfaces/concept-map/PLAN.md",
-	"surfaces/concept-map/WORKFLOW.md",
 ]);
 
 // The leaf tasks tasks.check executes, in order. Pinned against

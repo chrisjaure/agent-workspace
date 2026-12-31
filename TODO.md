@@ -44,3 +44,9 @@ When picked up, build it as a subsystem, not a script pile: (1) a root-invoked s
 Research done 2026-12-12/13: [malleable knowledge surface](docs/research/knowledge-surface.md). The definition scope is complete (confirmed use cases and constraints, scored pilots, bounded verdict: a GUI over plain Markdown files, complementary to the terminal, with SilverBullet as the observed candidate in the maintainer's external notes). Adoption into this workspace is not done: no surface is pinned, launched, or vendored here, and the corpus/tool/launch choices are still open. Deferred until picked up deliberately.
 
 Update 2026-12-26: bundling evaluated and rejected. An in-repo SilverBullet server (container, first-boot user/space seeding, port and volume ownership) was too fiddly to fit cohesively with the workspace's self-contained, teach-in-layers posture. The supported integration is instead an opt-in MCP connector to a user-run SilverBullet server: see [Connect Pi to a SilverBullet knowledge space over MCP](docs/guides/silverbullet-mcp.md). That connector does not close this TODO: no surface is adopted here, and the corpus/tool/launch choices remain open.
+
+## ed32a3cc-d6f6-4219-9cc5-24aec14ab643: Scheduling primitive -- 2026-12-30
+
+Once a codebase reaches a certain size, it becomes impractical to maintain it manually. Scheduling agents then becomes an important capability. Whether these are local agents or remote agents, I'm still unsure. There's a lot of tech debt that can be done on regular intervals without a human initiating it.
+
+May be related to `66a9f309-6826-49e2-b68e-9f3079e243bc` above. That could be a remote version of this.

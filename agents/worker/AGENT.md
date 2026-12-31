@@ -5,7 +5,7 @@ model: opencode-go/muse-ember-1.1
 thinking: medium
 subagent:
   tools: [read, bash, edit, write, session_search, codemode]
-  mcp: [parallel-custom-mcp]
+  mcp: [parallel-mcp-custom]
   # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
   max_turns: 75
 ---

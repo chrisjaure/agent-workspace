@@ -50,3 +50,7 @@ Update 2026-12-26: bundling evaluated and rejected. An in-repo SilverBullet serv
 Once a codebase reaches a certain size, it becomes impractical to maintain it manually. Scheduling agents then becomes an important capability. Whether these are local agents or remote agents, I'm still unsure. There's a lot of tech debt that can be done on regular intervals without a human initiating it.
 
 May be related to `66a9f309-6826-49e2-b68e-9f3079e243bc` above. That could be a remote version of this.
+
+## d983a459-16d9-4805-827d-6313294a96b8: Test refactor -- 2026-12-31
+
+I pretty much let my agents write the tests in this repo without much oversight. It's gotten a bit incoherent so it's time to reset. Research has been done in [`check-gate-and-test-stance.md`](./docs/research/check-gate-and-test-stance.md) to guide the work, but nothing has been decided yet. The main issue is we have to testing guidelines to follow.

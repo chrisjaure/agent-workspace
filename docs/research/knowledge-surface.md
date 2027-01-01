@@ -1,7 +1,7 @@
 <!--
 Status: research record (2026-12-12/13), moved to docs/research/ in 2026-12-21.
 The original definition scope (use cases and constraints) is complete; adopting a surface
-into this workspace is tracked in TODO `Projects/agent-workspace/Todos/adopt-knowledge-surface`. Gaps are marked "to fill" and are not findings.
+into this workspace is tracked in TODO [adopt-knowledge-surface](http://localhost:3001/notes/Projects/agent-workspace/Todos/adopt-knowledge-surface). Gaps are marked "to fill" and are not findings.
 Purpose:
 - Ground the knowledge-surface question (a malleable surface for persisting and
   exploring knowledge) in prior art, the way docs/malleability-slope.md
@@ -31,14 +31,14 @@ Persona scope:
   need one. Do not assume either verdict in advance.
 Adoption:
 - If a knowledge surface is adopted into this workspace (TODO
-  `Projects/agent-workspace/Todos/adopt-knowledge-surface`), fold the surviving source bundles into the adopting
+  [adopt-knowledge-surface](http://localhost:3001/notes/Projects/agent-workspace/Todos/adopt-knowledge-surface)), fold the surviving source bundles into the adopting
   document and archive this file as a dated snapshot pointing to it.
   Never leave both claiming to be current.
 -->
 
 # Malleable knowledge surface: prior art and tentative mapping
 
-Snapshot as of 2026-12-12/13. Dated research record, not maintained as current truth; living summaries are the [glossary](../glossary.md) Surface term and [personas](../personas.md), and adoption is tracked in TODO `Projects/agent-workspace/Todos/adopt-knowledge-surface`. The header comment's update triggers apply only while this investigation is still active research.
+Snapshot as of 2026-12-12/13. Dated research record, not maintained as current truth; living summaries are the [glossary](../glossary.md) Surface term and [personas](../personas.md), and adoption is tracked in TODO [adopt-knowledge-surface](http://localhost:3001/notes/Projects/agent-workspace/Todos/adopt-knowledge-surface). The header comment's update triggers apply only while this investigation is still active research.
 
 The question is whether this workspace needs an additional surface for persisting and exploring knowledge, where the current terminal surface is said to have inherent limitations and a high bar. This document answers that question from prior art before designing anything.
 

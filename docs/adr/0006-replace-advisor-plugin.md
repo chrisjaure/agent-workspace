@@ -19,5 +19,5 @@ Replace the plugin with `agents/advisor.md`, consulted via `delegate_agent`. The
 ## Consequences
 
 - Parity losses are accepted for the measured workflow: no gates, no automatic conversation reconstruction, no usage footer, no model fallback. Quality now depends more on caller-supplied context; on the one side-by-side comparison (the removal proposal itself) the gap showed as latency, not quality, since the subagent answers multi-turn where the plugin answered in one shot.
-- The structural effort bound (turn cap, targeted reads, partial-verdict fallback) is a stopgap, not spend control: it bounds neither response size nor deadline behavior, and max-turn enforcement is unverified. Durable effort control is TODO `Projects/agent-workspace/Todos/agent-effort-control`.
+- The structural effort bound (turn cap, targeted reads, partial-verdict fallback) is a stopgap, not spend control: it bounds neither response size nor deadline behavior, and max-turn enforcement is unverified. Durable effort control is TODO [agent-effort-control](http://localhost:3001/notes/Projects/agent-workspace/Todos/agent-effort-control).
 - A material item in the advisor's not-read list is followed up on the same `contextId` with that file attached (guidance in `pi/AGENTS.md`).

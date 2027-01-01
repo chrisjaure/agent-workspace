@@ -23,3 +23,9 @@
 
 # Clone-specific agent instructions (see AGENTS.md)
 /AGENTS.local.md
+
+# Repo-local SilverBullet experiment runtime state (see silverbullet/README.md)
+/silverbullet/data/
+/silverbullet/space/
+
+/silverbullet/.admin-credentials

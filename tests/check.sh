@@ -59,7 +59,7 @@ fi
 # libs, so shellcheck cannot parse them; tests/bench-agent.test.ts and
 # tests/agent-launcher.test.ts cover them via tests/extension-check.sh
 # (selected by scripts/affected.ts).
-shellcheck_files=".githooks/pre-commit .githooks/prepare-commit-msg agent-workspace scripts/pi-session-provenance scripts/*.sh bin/bench bin/bench-commands/diff bin/bench-commands/doctor bin/bench-commands/edit bin/workspace-agent bin/workspace-open bin/lib/*.sh tests/*.sh zellij/scripts/*.sh"
+shellcheck_files=".githooks/pre-commit .githooks/prepare-commit-msg agent-workspace scripts/pi-session-provenance scripts/*.sh bin/bench bin/bench-commands/diff bin/bench-commands/doctor bin/bench-commands/edit bin/workspace-agent bin/workspace-open bin/lib/*.sh tests/*.sh zellij/scripts/*.sh surfaces/silverbullet/silverbullet.sh"
 
 # Word splitting of $shellcheck_cmd and $shellcheck_files is intentional
 # (optional nice prefix; caller-scoped file list).

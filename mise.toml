@@ -50,6 +50,7 @@ sources = [
 	"bin/workspace-open",
 	"mise.toml",
 	"scripts/*.sh",
+	"surfaces/silverbullet/silverbullet.sh",
 	"scripts/pi-session-provenance",
 	"tests/*.sh",
 	"zellij/scripts/*.sh",
@@ -152,8 +153,8 @@ description = "Update the Pi extension package pins in pi/settings.json (on vers
 run = "sh scripts/update-extensions.sh"
 
 [tasks.silverbullet]
-description = "Manage the repo-local SilverBullet instance (scripts/silverbullet.sh). Usage: mise run silverbullet -- start|stop|status|upgrade|logs"
-run = "scripts/silverbullet.sh"
+description = "Manage the repo-local SilverBullet instance (surfaces/silverbullet/silverbullet.sh). Usage: mise run silverbullet -- start|stop|status|upgrade|logs"
+run = "surfaces/silverbullet/silverbullet.sh"
 
 [tasks."map:build"]
 description = "Regenerate the workspace concept map HTML from live launcher config"

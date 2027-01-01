@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Isolated SilverBullet instance for this repo's MCP experiment; runtime
-# state lives in silverbullet/ (gitignored), never in a personal notes space.
+# Repo-local SilverBullet instance serving this workspace's coordination
+# space; runtime state lives beside this script (gitignored), never in a
+# personal notes space.
 CONTAINER_NAME="silverbullet-agent-workspace"
 # Pinned to the version already pulled locally; bump deliberately via upgrade.
 IMAGE="ghcr.io/silverbulletmd/silverbullet:3.0.1"
 PORT="3001"
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-BASE_DIR="$SCRIPT_DIR/silverbullet"
+BASE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DATA_DIR="$BASE_DIR/data"
 SPACE_DIR="$BASE_DIR/space"
 BASE_URL="http://localhost:$PORT"
@@ -16,7 +16,7 @@ CREDENTIALS_FILE="$BASE_DIR/.admin-credentials"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/silverbullet.sh {start|stop|status|upgrade|logs [-f|--follow]}
+Usage: surfaces/silverbullet/silverbullet.sh {start|stop|status|upgrade|logs [-f|--follow]}
 
   start    Create the container if missing, or start it if stopped
   stop     Stop the container without removing it
@@ -104,7 +104,7 @@ ${query[[from p = index.pages("decision") order by p.name desc limit 5 select {D
 ## About this space
 
 - Isolated experiment instance for this repo only: own container, own data,
-  bound to 127.0.0.1:3001, managed by `scripts/silverbullet.sh`.
+  bound to 127.0.0.1:3001, managed by `mise run silverbullet`.
 - Agents coordinate by maintaining one status page each under `Agents/`;
   durable decisions get a page under `Decisions/`. See [[Protocol]].
 - Tooling probe pages ([[MCP Probe]]) exist to exercise search/read/query;

@@ -2,6 +2,6 @@
 
 Canonical task state lives in the repo-local SilverBullet coordination space: one page per task under `Todos/`, with open and done tasks both retained. This file is only a pointer; status changes are page edits there, not commits here. See the decision record: [0024. Task status lives in the coordination space](./docs/adr/0024-task-status-lives-in-the-coordination-space.md).
 
-- Read the list: in Pi, the `memory` MCP server's `Todos` page (open and done sections plus chart), or in a browser at http://localhost:3001/ after signing in (credentials in the gitignored `silverbullet/.admin-credentials`).
-- Server down: start it with `mise run silverbullet -- start`; see [`silverbullet/README.md`](./silverbullet/README.md).
+- Read the list: in Pi, the `memory` MCP server's `Todos` page (open and done sections plus chart), or in a browser at http://localhost:3001/ after signing in (credentials in the gitignored `surfaces/silverbullet/.admin-credentials`).
+- Server down: start it with `mise run silverbullet -- start`; see [`surfaces/silverbullet/README.md`](./surfaces/silverbullet/README.md).
 - New tasks get a fresh UUID (never reused). Completing a task sets `status: done` and a `resolved` date on its page and keeps the page as the record.

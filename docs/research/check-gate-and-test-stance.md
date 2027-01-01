@@ -39,7 +39,7 @@ Defects in the lists as found: subsumed entries (`oxlint.config.ts` under `**/*.
 End-to-end `mise run check`, single-file comment-only edits:
 
 | Scenario | Dirty run | Warm repeat (same content) | Dominant cost |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Clean tree | 0.78s | 0.60s | Mise startup/selection only; audit not selected on empty dirty set |
 | Shell edit (`bin/bench-commands/edit`) | 5.90s | 1.75s | Shellcheck full set + portability, both triggered |
 | Markdown edit (`docs/glossary.md`) | 2.76s | 1.70s | Docs-check 1.3s |
@@ -56,7 +56,7 @@ Success output was already token-cheap (504B, 3 lines). Failure output was not: 
 ### Typechecking incremental modes (tsrs 7.1.2, measured)
 
 | Mode (root project) | No change | One-line content change |
-|---|---|---|
+| --- | --- | --- |
 | `-p` full (current) | 1.14s | ~1.1s |
 | `-p --incremental` (+605KB `.tsbuildinfo`) | 0.47-0.60s | 0.95s (leaf file), 1.07s (central lib) |
 | `--build` (composite, scratch copy) | 0.22s | 1.23s |
@@ -117,7 +117,7 @@ Measured in a scratch probe (2 files, so hashing cost is unrepresentative, only 
 No candidate satisfies all four requirements (subsecond, agent output, fail-closed audit, content-hash correctness) natively. No candidate has a native unclaimed-file audit, and none emits a structured run report with rerun hints.
 
 | Tool | Cache/selection model | Fingerprint | Launch class / measured floor | Verdict here |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | go-task ([up-to-date docs](https://taskfile.dev/docs/guide/up-to-date)) | Fingerprint skip over `sources`/`generates` or custom `status`; no dirty selection, no changed-file argv (`.CLI_ARGS` only forwards `--` args) | xxh3 over source names+contents only; command/env/tool versions/lockfiles **not** auto-included, must be listed as sources | Compiled Go binary; **0.15s fresh-skip measured** locally in a 1-file probe (v3.55.0) | Best drop-in cache/runner replacement if the cache is kept. Parallel deps wait for all siblings on failure since v3.46.1 (`failfast` opt-in); `--output-group-error-only` exists; `--json` covers `--list` only. Registry moves to `Taskfile.yml`; not resolvable from this machine's mise registry under the `go-task` name (binary download worked) |
 | moon ([affected](https://moonrepo.dev/docs/concepts/affected), [project config](https://moonrepo.dev/docs/config/project)) | Both fingerprint skip and VCS affected selection; native scoped argv via `options.affectedFiles` and `MOON_AFFECTED_FILES` | Command+args, inputs, outputs, env, dep hashes, toolchains, `checks: fingerprint` for arbitrary script output | Rust binary + warm daemon; official figures are graph-building only (100 projects 78ms sync), a third-party synthetic warm run measured 448ms; no cold-start figure found | The only candidate covering selection **and** scoping natively, but requires a `.moon` workspace/project graph: the rejected Nx/Turborepo class. No run-level JSON, no audit |
 | just ([cached recipes](https://just.systems/man/en/cached-recipes.html)) | Opt-in `[cache]` on script recipes only (since 1.54, unstable) | BLAKE3 over recipe body, env, executor, inputs with content hashes, args, path, cwd; `extra` can capture tool versions. Strongest lightweight key | Rust binary (`just 1.60.0` installed via mise during probing) | Cache primitive for shell leaves at best: feature unstable ("inherently fragile" per docs), requires `--unstable`, deps run sequentially with no parallel graph, and the probe configuration used did not demonstrate a skip |
@@ -139,7 +139,7 @@ Both mechanisms answer different questions (cache: "has this exact input set pas
 2. **Unconditional tax.** Fingerprinting broad globs plus a runner layer costs 0.15-0.59s on hits and misses alike. The git query costs ~10ms.
 3. **Failure asymmetry.** Conservative affected selection errs safe (over-select), and under-selection is caught by the fail-closed audit. A cache false-hit errs silent: green result, check never ran (the verified mise same-size-rewrite case).
 
-Quantified against the baseline: affected plus scoped argv moves shell edits 5.90s to ~0.5s and clean runs to effectively free (empty dirty set selects nothing, no 0.59s floor); cache-only leaves first dirty runs at 3.2s (shellcheck full argv) to 33s (central TS) untouched, improving only repeats (1.6-2.1s warm floor to the 0.15-0.6s fingerprint floor). The cache's unique remaining value: no-edit repeats of expensive scoped work (docs 1.3s, typecheck 1.2s, central-test fan-out ~30s on the *second* identical run) and leaf-level skips in repeated `check:full` across commits/CI pushes where most leaves are unchanged. Recommendation recorded: build affected-only v1; revisit caching only if measurement shows no-edit reruns or repeated full gates dominating wall time, and then as a layer in front of the runner (broad sources, static command), not per-leaf.
+Quantified against the baseline: affected plus scoped argv moves shell edits 5.90s to ~0.5s and clean runs to effectively free (empty dirty set selects nothing, no 0.59s floor); cache-only leaves first dirty runs at 3.2s (shellcheck full argv) to 33s (central TS) untouched, improving only repeats (1.6-2.1s warm floor to the 0.15-0.6s fingerprint floor). The cache's unique remaining value: no-edit repeats of expensive scoped work (docs 1.3s, typecheck 1.2s, central-test fan-out ~30s on the _second_ identical run) and leaf-level skips in repeated `check:full` across commits/CI pushes where most leaves are unchanged. Recommendation recorded: build affected-only v1; revisit caching only if measurement shows no-edit reruns or repeated full gates dominating wall time, and then as a layer in front of the runner (broad sources, static command), not per-leaf.
 
 ## 10. The four open decisions, stated as user impact
 
@@ -158,7 +158,7 @@ All four are the same trade in different clothes: pay seconds now, every iterati
 Current gate: 5 shell components (`shellcheck`, `portability` 622 lines, `commit-provenance` 103, `precommit-hook` 76, `docs-check` 143) plus 14 TS test files (~10.5k lines; largest: `agent-tools` 2457, `agent-launcher` 1988, `agent-receiver` 1517, `session-search` 1166, `peer-chat` 993). Deletion test applied: if this test disappeared, what breaks, who notices, when?
 
 | Candidate | Evidence | If removed |
-|---|---|---|
+| --- | --- | --- |
 | `concept-map-live.test.ts` | 10.55s standalone (slowest file measured, n=1 via `node --test`), mostly deliberate timeouts against a hand-rolled stub MCP server, on an experimental surface; a manual `surfaces/concept-map/verify.mjs` task already exists | Live-overlay users, in manual use. Also inflates every settings-escalated full run by ~10s |
 | Commit provenance pair (`tests/commit-provenance.sh` + `tests/session-provenance.test.ts`, 0.47s) | Tests the session-stamp feature (`.githooks` prepare-commit-msg + `scripts/pi-session-provenance` roll-up) itself, ~220 lines combined; no consumer of the stamps found | Nobody, unless something reads the stamps. Owner question: product feature or ceremony? |
 | `tests/precommit-hook.sh` | Hermetic test of the formatting hook with a fake formatter; CI `format:check` catches the same output class | Occasional fixup commits; partially-staged-file protection is the only real loss |
@@ -182,7 +182,7 @@ Proposed stance (drafted in discussion, **not adopted**, no file written yet):
 - **Tiers with admission criteria:**
 
 | Tier | Admission test | Current candidates |
-|---|---|---|
+| --- | --- | --- |
 | Gate (fast loop) | Deterministic, hermetic, cheap per file; named user-visible failure class | Scoped shellcheck, typecheck/lint, `lib.test`, delegation-core tests via affected selection, docs drift |
 | Full-only | Real behavior but slow, history-dependent, or integration through real binaries | `portability`, `bench-agent` (or gate-conditional on its entry surfaces changing), provenance checks |
 | Manual / experiment | No gate claim; not auto-discovered; not imported by gated code (importing escalates selection, which is the enforcement) | `concept-map-live`, `verify.mjs`-style manual scripts |

@@ -66,6 +66,8 @@ subagent:
   mcp: [memory]
 ```
 
+Calling the tools: a subagent pane reaches the server through `codemode` scripts. The reading tools take a `space` parameter naming the space to search or read; for the bundled instance that name is `agent-workspace`. The tools' own descriptions point at `help` for the list of spaces, but read-only grants (Pattern B) do not include `help`, so pass the bundled name directly. A writing role (Pattern A) keeps the full grant and can call `help` first.
+
 One thing to know: a definition whose `subagent.mcp` list is absent or empty gets no `codemode` tool at all, so neither pattern works until the server is listed. The server must also still be listed and turned on in `pi/mcp.json` (step 1); the definition list only controls what this subagent gets.
 
 The change applies the next time you start that subagent. This only applies when another agent starts it as a subagent. If you start the same definition yourself with `bench agent <name>`, it runs as a main agent and these limits do not apply. See [creating subagent definitions](./creating-agents.md) for the definition format.

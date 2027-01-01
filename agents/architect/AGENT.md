@@ -16,7 +16,7 @@ subagent:
       mcp__memory__search,
     ]
   mcp: [memory]
-  # Temporary stopgap: see TODO 996319e6 in the space's Todos (effort control).
+  # Temporary stopgap: see TODO Projects/agent-workspace/Todos/agent-effort-control in the space's Todos (effort control).
   max_turns: 40
 ---
 

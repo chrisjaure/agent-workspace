@@ -1,6 +1,6 @@
 # gh aw research: process and pitfalls
 
-Snapshot as of 2026-12-20. Dated research record, not maintained as current truth: the researcher subagent this doc specified has since shipped ([`agents/researcher/AGENT.md`](../../agents/researcher/AGENT.md)); effort bounds remain TODO `996319e6`.
+Snapshot as of 2026-12-20. Dated research record, not maintained as current truth: the researcher subagent this doc specified has since shipped ([`agents/researcher/AGENT.md`](../../agents/researcher/AGENT.md)); effort bounds remain TODO `Projects/agent-workspace/Todos/agent-effort-control`.
 
 How the research behind [gh-aw-research.md](gh-aw-research.md) was conducted, where the process itself nearly went wrong, and what a researcher subagent must do differently. Domain findings about gh aw live in the outcomes doc, not here.
 
@@ -53,7 +53,7 @@ Highest-value next step: a dependency-automation comparison, then either one con
 
 ## What the researcher agent needs
 
-Derived requirements, for drafting `agents/researcher.md` once per-definition timeouts exist (TODO `996319e6`):
+Derived requirements, for drafting `agents/researcher.md` once per-definition timeouts exist (TODO `Projects/agent-workspace/Todos/agent-effort-control`):
 
 - **Tools:** `read, grep, find, ls` plus `bash` (compilers, CLIs, timing runs; this grants trusted code execution per the POC notes, so the definition is a trust decision) plus the web MCP server: `mcp: [parallel-mcp-custom]` with the `mcp__parallel_mcp_custom__*` tools selected. Verify at spawn that MCP tools are callable at depth 1 (codemode exclusion is a known unknown).
 - **Method (hard-code into the prompt):**
@@ -65,7 +65,7 @@ Derived requirements, for drafting `agents/researcher.md` once per-definition ti
   6. Read full tool output including warnings; treat suggested remediation commands as hypotheses to test.
   7. Label every claim by verification rung (doc-claimed, compiled, dry-run, run) and never upgrade a claim silently.
   8. Produce two artifacts: outcomes (current truth, with source links) and a process log (steps, process pitfalls, dead ends).
-- **Effort shape:** this research took many sequential tool calls over a long session. It does not fit a 240s/40-turn hard abort with stranded work. The agent needs the soft-threshold wrap-up from TODO `996319e6` (stop gathering, return partial findings) or a per-definition deadline, before it can be trusted with the advisor-usage and test-runner tasks.
+- **Effort shape:** this research took many sequential tool calls over a long session. It does not fit a 240s/40-turn hard abort with stranded work. The agent needs the soft-threshold wrap-up from TODO `Projects/agent-workspace/Todos/agent-effort-control` (stop gathering, return partial findings) or a per-definition deadline, before it can be trusted with the advisor-usage and test-runner tasks.
 - **Prompt sketch (frontmatter only; body per the method above):**
 
 ```yaml

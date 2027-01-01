@@ -21,7 +21,7 @@ Usage: surfaces/silverbullet/silverbullet.sh {start|stop|status|upgrade|logs [-f
   start    Create the container if missing, or start it if stopped
   stop     Stop the container without removing it
   status   Show whether the container is running, stopped, or missing
-  upgrade  Pull the latest image and recreate the container
+  upgrade  Pull the pinned image tag and recreate the container
   logs     Show the last 100 log lines; add -f to follow new output
 EOF
 }
@@ -193,6 +193,10 @@ PY
     echo "Error: container restart failed after 5 attempts (port-bind race?); retry 'start'." >&2
     return 1
   }
+  wait_for_server || {
+    echo "Error: server did not answer after the setup restart within 30s." >&2
+    return 1
+  }
 }
 
 create_container() {
@@ -207,11 +211,14 @@ create_container() {
 }
 
 start_container() {
-  enable_mcp
+  # enable_mcp writes server.json only while the container is stopped:
+  # a running server may overwrite the file from memory or never apply
+  # the change, so the already-running path leaves config untouched.
   if container_exists; then
     if container_running; then
       echo "Container '$CONTAINER_NAME' is already running."
     else
+      enable_mcp
       with_retries podman start "$CONTAINER_NAME" || {
         echo "Error: container start failed after 5 attempts (port-bind race?); retry 'start'." >&2
         return 1
@@ -254,7 +261,9 @@ upgrade_container() {
     podman rm "$CONTAINER_NAME"
   fi
 
+  enable_mcp
   create_container
+  complete_setup_if_needed
 }
 
 logs() {

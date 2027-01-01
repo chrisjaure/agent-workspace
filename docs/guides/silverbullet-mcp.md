@@ -5,7 +5,7 @@ Why connect Pi to SilverBullet? It provides two valuable things:
 1. A shared knowledge space for you and the root agent
 2. A malleable surface the root agent can use to present rich information to you
 
-This workspace bundles a SilverBullet server for exactly that: the repo-local `memory` instance on port 3001 serves the coordination space (agent status, decision records, tasks) and is documented with the surface itself in [`surfaces/silverbullet`](../../surfaces/silverbullet/README.md). That is the quickest path, and it is the primary path in this guide: the server entry is already in Pi's config, so connecting means starting the server and signing in. Using your own server instead is a variant at the end; the steps differ only in step 1.
+This workspace bundles a SilverBullet server for exactly that: the repo-local `memory` instance on port 3001 serves the coordination space (agent status, decision records, tasks) and is documented with the surface itself in [`surfaces/silverbullet`](../../surfaces/silverbullet/README.md). That is the quickest path, and it is the primary path in this guide: the server entry is already in Pi's config, so connecting means starting the server and signing in. Using your own server instead is a variant within step 1; steps 2 and 3 then use your entry's name wherever this guide says `memory`.
 
 In this workspace's terms, a SilverBullet space is a candidate [Surface](../glossary.md) (where work and tailoring happen). The bundled instance is adopted as the coordination surface for this repo; adopting a space as the cross-project knowledge surface remains a separate, open question. Pi talks to either server using SilverBullet's built-in connection for outside programs (`/.mcp`, turned off in SilverBullet by default; see the [SilverBullet MCP docs](https://docs.silverbullet.md/Integrations/MCP) to turn it on and approve access). The bundled instance's lifecycle script turns MCP on during first-boot setup.
 
@@ -46,9 +46,9 @@ Adding the entry alone does not sign you in. Pi reports a new server as needing 
 
 ## 3. Let subagents reach the space
 
-Your root agent (the main agent you talk to) needs no extra rules. With the default permissions, Pi asks you before each write, edit, or `lua` action, so the root agent can record knowledge with your approval each time. [Auto-approve](pi-permissions.md) answers those questions for you instead, if you turn it on.
+Your root agent (the main agent you talk to) needs no extra rules. With the default permissions, Pi asks you before a `codemode` call runs, so the root agent records knowledge with your approval each time it reaches the server that way. [Auto-approve](pi-permissions.md) answers those questions for you instead, if you turn it on.
 
-By default, subagents cannot reach the space at all. Two patterns grant access; both need `codemode` in the subagent's `subagent.tools`, which lets the subagent run small scripts that call the server's tools. The server's tools are reached this way by default; they are not listed as everyday tools. Use `/mcp` in Pi to see the tool names your server actually offers; they can differ between SilverBullet versions. Treat `lua` as a writing tool: it runs little SilverBullet programs, and those can change things, not just search.
+By default, subagents cannot reach the space at all: a server is reachable only when the definition names it in `subagent.mcp`, and an absent or empty `mcp` list disables MCP entirely, so listing `codemode` alone grants no server. Two patterns grant access; both need `codemode` in the subagent's `subagent.tools`, which lets the subagent run small scripts that call the server's tools. The server's tools are reached this way by default; they are not listed as everyday tools. Use `/mcp` in Pi to see the tool names your server actually offers; they can differ between SilverBullet versions. Treat `lua` as a writing tool: it runs little SilverBullet programs, and those can change things, not just search.
 
 **Pattern A: grant the server (all tools).** List the server name in the definition's `subagent.mcp`. The subagent can then call every tool the server offers, including writing ones. This is the simple pattern, and the one this workspace uses for its writing role:
 
@@ -66,7 +66,7 @@ subagent:
   mcp: [memory]
 ```
 
-One thing to know: a definition whose `subagent.mcp` list is empty gets no `codemode` tool at all, so neither pattern works until the server is listed. The server must also still be listed and turned on in `pi/mcp.json` (step 1); the definition list only controls what this subagent gets.
+One thing to know: a definition whose `subagent.mcp` list is absent or empty gets no `codemode` tool at all, so neither pattern works until the server is listed. The server must also still be listed and turned on in `pi/mcp.json` (step 1); the definition list only controls what this subagent gets.
 
 The change applies the next time you start that subagent. This only applies when another agent starts it as a subagent. If you start the same definition yourself with `bench agent <name>`, it runs as a main agent and these limits do not apply. See [creating subagent definitions](./creating-agents.md) for the definition format.
 
@@ -78,6 +78,6 @@ The change applies the next time you start that subagent. This only applies when
 | Connect your own SilverBullet server | Add your entry to `pi/mcp.json`, turn MCP on in your server, then `/mcp login <name>` | The next Pi session, or right away when you sign in inside a running session | `/reload` after hand-editing `pi/mcp.json` |
 | Use a different server, or park the connection | Change `url`, or add `"enabled": false` (keep `url`), in `pi/mcp.json` | Sessions started after the change; the `/mcp` menu edits this same file when you toggle the server there | `/reload` |
 | Let a subagent reach the space: all tools | `codemode` in `subagent.tools`, server name in `subagent.mcp` (`agents/<name>/AGENT.md`); subagents without the listing get no access, and the root agent is unaffected | That subagent's next fresh launch | No reload; fresh subagent launch |
-| Let a read-only subagent reach the space | Pattern A plus `mcp__<server>__read` / `mcp__<server>__search` in `subagent.tools`; only those tools are callable | That subagent's next fresh launch | No reload; fresh subagent launch |
+| Let a read-only subagent reach the space | Pattern B: server name in `subagent.mcp` plus `mcp__<server>__read` / `mcp__<server>__search` in `subagent.tools`; only those of the server's tools are callable | That subagent's next fresh launch | No reload; fresh subagent launch |
 | Remove the bundled surface | Stop the server (`mise run silverbullet -- stop`), drop the `memory` entry from `pi/mcp.json`, and remove its sign-in from the gitignored `pi/mcp-auth.json` | The server stops connecting from the next session | `/reload` |
 | Remove your own connection entirely | Delete your entry from `pi/mcp.json`; optionally delete your sign-in from the gitignored `pi/mcp-auth.json` | The server stops connecting from the next session | `/reload` |

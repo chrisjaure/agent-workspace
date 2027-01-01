@@ -114,7 +114,6 @@ sources = [
 	"oxlint.config.ts",
 	"package-lock.json",
 	"package.json",
-	"pi/mcp.json",
 	"tests/**",
 	"tests/tsconfig.json",
 	"tsconfig.json",

@@ -16,6 +16,10 @@ const NON_COMPONENT_INPUTS = new Set([
 	// Permission-system allowlist config; no leaf validates it, and its
 	// behavior is exercised live in sessions (see ADR-0018's live test).
 	"pi/extensions/pi-permission-system/config.json",
+	// Agent-home MCP config; no leaf validates it, exercised live via
+	// `pi mcp list` against the repo-local SilverBullet instance
+	// (server `memory`).
+	"pi/mcp.json",
 	// Concept-map generator sources with no Node-test coverage; exercised
 	// by regenerating the output HTML and checking it in a headless browser.
 	// The TS modules (extract/prompts/skills/hop2/build .ts) are claimed by

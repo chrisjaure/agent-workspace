@@ -773,6 +773,37 @@ describe("compileDefinition validation", () => {
 		);
 	});
 
+	test("mcp absent disables servers; named MCP tools without a listed server are permanent", () => {
+		const servers = { "alpha-srv": {}, beta: {} };
+		const ws = makeWorkspace(VALID_DEF, { mcpServers: servers });
+		const compiled = compile(VALID_DEF, ws.root);
+		assert.ok(compiled.argv.includes("--no-mcp"));
+		assert.equal(compiled.toolsCsv, "read,grep");
+
+		throwsPermanent(
+			() =>
+				compile(
+					VALID_DEF.replace(
+						"tools: [read, grep]",
+						"tools: [read, codemode, mcp__alpha_srv__read]",
+					),
+					ws.root,
+				),
+			/does not list its server/,
+		);
+		throwsPermanent(
+			() =>
+				compile(
+					VALID_DEF.replace(
+						"tools: [read, grep]",
+						"mcp: [alpha-srv]\n  tools: [read, mcp__beta__read]",
+					),
+					ws.root,
+				),
+			/not listed in subagent\.mcp/,
+		);
+	});
+
 	test("mcp exact tool entries take precedence over the server grant wildcard", () => {
 		const servers = { "alpha-srv": {}, beta: {} };
 		const withGrant = (tools: string, mcp: string) =>
@@ -841,6 +872,7 @@ describe("compileDefinition validation", () => {
 			"test/model",
 			"--thinking",
 			"low",
+			"--no-mcp",
 			"--tools",
 			"read,grep",
 			"--append-system-prompt",

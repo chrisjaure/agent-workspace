@@ -17,7 +17,7 @@
 //   subagent:                (delegation guardrails, see mode scoping)
 //     max_turns: 40          (positive integer, at most 999999)
 //     tools: [read, grep]    (present-but-empty [] means no non-private tools)
-//     mcp: [server-a]        (present-but-empty disables all servers)
+//     mcp: [server-a]        (absent or present-but-empty disables all servers)
 //   ---
 //   system prompt body...
 //
@@ -533,22 +533,29 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 		}
 	}
 
-	// MCP scoping: when the definition declares mcp servers (even
-	// empty), only the named servers (validated against pi/mcp.json)
-	// stay reachable. Server tool names normalize - to _, hence the
+	// MCP scoping: servers stay reachable only when named in
+	// subagent.mcp (validated against pi/mcp.json); an absent or
+	// empty list disables MCP entirely, so listing codemode alone
+	// grants no server. Server tool names normalize - to _, hence the
 	// mcp__<server>__* patterns. With a tools allowlist, appending a
 	// selected pattern filters MCP tools to it; without one,
 	// unselected servers are excluded by pattern instead. An exact
 	// (or partial-glob) mcp__<server>__<tool> entry in tools takes
 	// precedence: no wildcard is appended for that server, so the
-	// per-tool list is not widened back to the whole server. An empty
-	// list disables MCP entirely. Present-but-empty tools emits
-	// --no-tools, which disables MCP tools directly as well.
+	// per-tool list is not widened back to the whole server.
+	// Present-but-empty tools emits --no-tools, which disables MCP
+	// tools directly as well.
 	let mcpDisabled = false;
 	const mcpToolPatterns: Array<string> = [];
 	const mcpExcludePatterns: Array<string> = [];
-	if (mode !== "root" && def.mcpPresent) {
-		if (def.mcp.length === 0) {
+	if (mode !== "root") {
+		if (!def.mcpPresent || def.mcp.length === 0) {
+			const namedTool = def.tools.find((tool) => tool.startsWith("mcp__"));
+			if (namedTool !== undefined) {
+				throw permanentError(
+					`launch: definition ${agentName} names MCP tool ${namedTool} in subagent.tools but subagent.mcp does not list its server (name the server in subagent.mcp or remove the tool entry)`,
+				);
+			}
 			mcpDisabled = true;
 		} else {
 			const mcpConfigPath = path.join(workspaceRoot, "pi", "mcp.json");
@@ -574,6 +581,19 @@ export function compileDefinition(input: CompileInput): CompiledDefinition {
 				if (!knownServers.includes(server)) {
 					throw permanentError(
 						`launch: definition ${agentName} names unknown MCP server ${server} (known: ${knownServers.join(" ")})`,
+					);
+				}
+			}
+			for (const tool of def.tools) {
+				if (!tool.startsWith("mcp__")) {
+					continue;
+				}
+				const owned = def.mcp.some((server) =>
+					tool.startsWith(`mcp__${server.replaceAll("-", "_")}__`),
+				);
+				if (!owned) {
+					throw permanentError(
+						`launch: definition ${agentName} names MCP tool ${tool} in subagent.tools but its server is not listed in subagent.mcp (known: ${knownServers.join(" ")})`,
 					);
 				}
 			}

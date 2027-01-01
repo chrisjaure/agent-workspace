@@ -5,7 +5,7 @@ set -euo pipefail
 # space; runtime state lives beside this script (gitignored), never in a
 # personal notes space.
 CONTAINER_NAME="silverbullet-agent-workspace"
-# Pinned to the version already pulled locally; bump deliberately via upgrade.
+# Pinned version; bump deliberately via `mise run silverbullet -- upgrade`.
 IMAGE="ghcr.io/silverbulletmd/silverbullet:3.0.1"
 PORT="3001"
 BASE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,9 +70,6 @@ seed_space() {
   mkdir -p "$SPACE_DIR" "$DATA_DIR"
   # Seed only an untouched space so deliberate edits/deletions survive restarts.
   if [[ -z "$(ls -A "$SPACE_DIR")" ]]; then
-    # Minimal stub pages embedded below. No tracked seed template yet:
-    # the canonical space structure is still being decided in the live
-    # space, so a fresh start gets only these stubs for now.
     cat >"$SPACE_DIR/index.md" <<'EOF'
 ---
 tags:

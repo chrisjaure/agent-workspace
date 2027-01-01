@@ -6,7 +6,7 @@ thinking: high
 subagent:
   tools: [read, grep, find, ls, codemode]
   mcp: [parallel-mcp-custom, memory]
-  # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
+  # Temporary stopgap: see TODO 996319e6 in the space's Todos (effort control).
   max_turns: 40
 ---
 

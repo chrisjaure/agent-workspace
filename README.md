@@ -85,4 +85,4 @@ For more advanced customizations, use the task-oriented [customization guides](.
 
 ## TODO
 
-Issues or planned tasks are tracked in [`TODO.md`](./TODO.md).
+Issues or planned tasks are tracked in the repo-local SilverBullet coordination space; [`TODO.md`](./TODO.md) is the pointer to that home.

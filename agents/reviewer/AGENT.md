@@ -6,7 +6,7 @@ skills: [documentation, mode-trace]
 subagent:
   tools: [read, grep, find, ls, codemode]
   mcp: [memory]
-  # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
+  # Temporary stopgap: see TODO 996319e6 in the space's Todos (effort control).
   max_turns: 40
 ---
 

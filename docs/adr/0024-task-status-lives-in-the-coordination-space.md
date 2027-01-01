@@ -1,6 +1,6 @@
 # 0024. Task status lives in the coordination space
 
-Status: accepted Date: 2026-12-31 (PR #66)
+Status: accepted Date: 2027-01-01 (PR #66)
 
 Provenance: 01a2ce07-e3ca-74b0-a1b4-818c3649f395
 

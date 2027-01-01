@@ -41,6 +41,31 @@ container_running() {
   [[ "$(podman inspect --format '{{.State.Running}}' "$CONTAINER_NAME")" == "true" ]]
 }
 
+# Podman's pasta networking can lose a port-bind race right after a
+# (re)start; retry a few times before giving up.
+with_retries() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if "$@" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+wait_for_server() {
+  local attempt=0
+  while (( attempt < 15 )); do
+    attempt=$((attempt + 1))
+    if curl -s --max-time 2 -o /dev/null "$BASE_URL/" 2>/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
 seed_space() {
   mkdir -p "$SPACE_DIR" "$DATA_DIR"
   # Seed only an untouched space so deliberate edits/deletions survive restarts.
@@ -102,14 +127,16 @@ enable_mcp() {
   # Fresh v3 setups default to mcp:false; this instance exists to serve MCP.
   if [[ -f "$DATA_DIR/server.json" ]]; then
     python3 - "$DATA_DIR/server.json" <<'PY'
-import json, sys
+import json, os, sys
 path = sys.argv[1]
 with open(path) as f:
     config = json.load(f)
 if config.get("mcp") is not True:
     config["mcp"] = True
-    with open(path, "w") as f:
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w") as f:
         json.dump(config, f, indent=2)
+    os.replace(tmp_path, path)
 PY
   fi
 }
@@ -117,19 +144,26 @@ PY
 complete_setup_if_needed() {
   # The setup wizard only answers JSON while unconfigured; once configured
   # the same path serves HTML, which makes it a safe configured probe.
+  wait_for_server || {
+    echo "Error: server did not answer at $BASE_URL within 30s; not checking setup." >&2
+    return 1
+  }
   local status
   status="$(curl -s --max-time 3 "$BASE_URL/.setup/api/status" || true)"
   [[ "$status" == *'"root"'* ]] || return 0
   python3 - "$BASE_URL" "$CREDENTIALS_FILE" <<'PY'
-import json, secrets, sys, urllib.request
+import json, os, secrets, sys, urllib.request
 base_url, credentials_file = sys.argv[1], sys.argv[2]
 try:
     with open(credentials_file) as f:
         password = f.read().splitlines()[1].split(": ", 1)[1]
 except (OSError, IndexError):
     password = secrets.token_urlsafe(24)
-    with open(credentials_file, "w") as f:
+    tmp_path = credentials_file + ".tmp"
+    with open(tmp_path, "w") as f:
         f.write(f"username: admin\npassword: {password}\nurl: {base_url}\n")
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, credentials_file)
 payload = {
     "primaryUrl": base_url,
     "adminUsername": "admin",
@@ -155,12 +189,16 @@ PY
   chmod 600 "$CREDENTIALS_FILE"
   echo "Admin credentials stored in $CREDENTIALS_FILE (for pi mcp login)."
   enable_mcp
-  podman restart "$CONTAINER_NAME" >/dev/null
+  with_retries podman restart "$CONTAINER_NAME" || {
+    echo "Error: container restart failed after 5 attempts (port-bind race?); retry 'start'." >&2
+    return 1
+  }
 }
 
 create_container() {
   seed_space
-  podman run -d --restart unless-stopped \
+  # No restart policy: lifecycle is manual via this script (start/stop).
+  podman run -d \
     --name "$CONTAINER_NAME" --runtime crun \
     -p "127.0.0.1:$PORT:3000" \
     -v "$DATA_DIR:/data" \
@@ -174,7 +212,10 @@ start_container() {
     if container_running; then
       echo "Container '$CONTAINER_NAME' is already running."
     else
-      podman start "$CONTAINER_NAME"
+      with_retries podman start "$CONTAINER_NAME" || {
+        echo "Error: container start failed after 5 attempts (port-bind race?); retry 'start'." >&2
+        return 1
+      }
     fi
   else
     create_container

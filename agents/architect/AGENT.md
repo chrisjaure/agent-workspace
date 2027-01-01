@@ -5,7 +5,7 @@ model: opencode-go/kimi-k3.2-flash
 thinking: high
 subagent:
   tools: [read, grep, find, ls, codemode, session_search]
-  mcp: []
+  mcp: [memory]
   # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
   max_turns: 40
 ---

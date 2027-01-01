@@ -6,7 +6,7 @@ thinking: high
 skills: []
 subagent:
   tools: [read, grep, find, ls, codemode]
-  mcp: []
+  mcp: [memory]
   # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
   max_turns: 40
 ---

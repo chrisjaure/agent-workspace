@@ -6,7 +6,7 @@ thinking: medium
 subagent:
   tools: [read, bash, edit, write, session_search, codemode]
   mcp: [parallel-mcp-custom, memory]
-  # Temporary stopgap: see TODO agent-effort-control (http://localhost:3001/notes/Projects/agent-workspace/Todos/agent-effort-control) in the space's Todos (effort control).
+  # Temporary stopgap: see TODO agent-effort-control (https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/agent-effort-control.md) in the space's Todos (effort control).
   max_turns: 75
 ---
 

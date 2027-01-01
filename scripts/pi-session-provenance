@@ -8,7 +8,7 @@
 #
 # NOTE: manual invocation at ADR drafting time is interim and is not
 # expected to hold. Intended automation: wire into CI (see TODO
-# http://localhost:3001/notes/Projects/agent-workspace/Todos/improve-test-runner, suite-to-CI) so the roll-up is
+# https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/improve-test-runner.md, suite-to-CI) so the roll-up is
 # computed and checked against each ADR's Provenance line at merge
 # time instead of relying on whoever drafts the ADR remembering.
 set -eu

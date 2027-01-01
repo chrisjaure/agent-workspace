@@ -14,7 +14,7 @@ The agent primitive POC (slices 1-6) experimented with several shapes: a human-f
 - Agent definitions live only in workspace-root `agents/<name>.md`; there are no per-project definitions. This does not by itself prevent self-modification (write-capable agents can edit the workspace root); v1 enforcement is the tool allowlist plus depth-1 exclusions, not definition location.
 - Definitions carry explicit `tools` and `model`; there is no `role` field and no derived privilege behavior. `harness_override` stays a deliberately raw escape hatch: frequent use is the signal that the schema needs a proper field.
 - One lifecycle mechanism for every definition: a fresh instance per A2A context, transient endpoint, isolated conversation, parallel instances of the same definition allowed. No singleton/persona identity, no mode field or override; continuity is entirely caller-managed by reusing a `contextId`. Idle teardown closes pane and process while the stable session ID (`pi --session-id <agent>-<context>`) lets the next message respawn and resume.
-- Sandbox/container isolation is deferred until the permission-system TODO ([better-permission-system](http://localhost:3001/notes/Projects/agent-workspace/Todos/better-permission-system)) settles; v1 security is the explicit tool allowlist plus the Pi permission system.
+- Sandbox/container isolation is deferred until the permission-system TODO ([better-permission-system](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/better-permission-system.md)) settles; v1 security is the explicit tool allowlist plus the Pi permission system.
 
 ## Alternatives considered
 

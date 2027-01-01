@@ -4,7 +4,17 @@ description: Direction reviewer that judges plans and changes against the reposi
 model: opencode-go/kimi-k3.2-flash
 thinking: high
 subagent:
-  tools: [read, grep, find, ls, codemode, session_search]
+  tools:
+    [
+      read,
+      grep,
+      find,
+      ls,
+      codemode,
+      session_search,
+      mcp__memory__read,
+      mcp__memory__search,
+    ]
   mcp: [memory]
   # Temporary stopgap: see TODO 996319e6 in the space's Todos (effort control).
   max_turns: 40

@@ -5,7 +5,7 @@ model: opencode-go/kimi-k3.2-flash
 thinking: medium
 skills: []
 subagent:
-  tools: [read, codemode]
+  tools: [read, codemode, mcp__memory__read, mcp__memory__search]
   mcp: [memory]
   # Bounds effort: one consultation is one question (context provided, a few targeted reads, a brief verdict).
   max_turns: 4

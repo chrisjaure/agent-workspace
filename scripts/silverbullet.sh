@@ -11,7 +11,6 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 BASE_DIR="$SCRIPT_DIR/silverbullet"
 DATA_DIR="$BASE_DIR/data"
 SPACE_DIR="$BASE_DIR/space"
-SEED_DIR="$BASE_DIR/seed"
 BASE_URL="http://localhost:$PORT"
 CREDENTIALS_FILE="$BASE_DIR/.admin-credentials"
 
@@ -46,12 +45,9 @@ seed_space() {
   mkdir -p "$SPACE_DIR" "$DATA_DIR"
   # Seed only an untouched space so deliberate edits/deletions survive restarts.
   if [[ -z "$(ls -A "$SPACE_DIR")" ]]; then
-    # Preferred: tracked seed template (Protocol, Board, Todos, chart).
-    # Fallback below: minimal stub pages embedded in this script.
-    if [[ -d "$SEED_DIR" ]]; then
-      cp -a "$SEED_DIR"/. "$SPACE_DIR"/
-      return 0
-    fi
+    # Minimal stub pages embedded below. No tracked seed template yet:
+    # the canonical space structure is still being decided in the live
+    # space, so a fresh start gets only these stubs for now.
     cat >"$SPACE_DIR/index.md" <<'EOF'
 ---
 tags:

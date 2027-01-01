@@ -200,6 +200,12 @@ export function select(
 			}
 			continue;
 		}
+		// Agent definitions are read at runtime by the mcp-config test,
+		// not imported; map them to it like the bench entries above.
+		if (rel.startsWith("agents/") && rel.endsWith("/AGENT.md")) {
+			tests.add(path.join(root, "tests/mcp-config.test.ts"));
+			continue;
+		}
 		// A non-imported file under tests/ (fixture, data) may be read at runtime.
 		if (rel.startsWith("tests/") && !rel.endsWith(".sh")) {
 			return { full: true, reason: `non-imported test input ${rel}` };

@@ -4,9 +4,10 @@ description: Long-context research over local files and the web, with cited find
 model: opencode-go/subq-savant-1.5
 thinking: high
 subagent:
-  tools: [read, grep, find, ls, codemode]
-  mcp: [parallel-mcp-custom]
-  # Temporary stopgap: see TODO 996319e6 in TODO.md (effort control).
+  tools:
+    [read, grep, find, ls, codemode, mcp__memory__read, mcp__memory__search]
+  mcp: [parallel-mcp-custom, memory]
+  # Temporary stopgap: see TODO 996319e6 in the space's Todos (effort control).
   max_turns: 40
 ---
 

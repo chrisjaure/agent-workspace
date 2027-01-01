@@ -50,6 +50,7 @@ sources = [
 	"bin/workspace-open",
 	"mise.toml",
 	"scripts/*.sh",
+	"surfaces/silverbullet/silverbullet.sh",
 	"scripts/pi-session-provenance",
 	"tests/*.sh",
 	"zellij/scripts/*.sh",
@@ -103,6 +104,7 @@ sources = [
 run = "sh tests/extension-check.sh"
 sources = [
 	"**/*.ts",
+	"agents/*/AGENT.md",
 	"bin/bench-commands/agent",
 	"bin/bench-commands/agents",
 	"bin/bench-commands/map",
@@ -149,6 +151,10 @@ run = "sh scripts/update-pi.sh"
 [tasks."update:extensions"]
 description = "Update the Pi extension package pins in pi/settings.json (on version changes, also rebuild extensionChangelogVersions from the new pins, dropping orphaned keys) to the newest npm release at least MIN_RELEASE_AGE_DAYS (default 1) old. Usage: mise run update:extensions [-- --dry-run]."
 run = "sh scripts/update-extensions.sh"
+
+[tasks.silverbullet]
+description = "Manage the repo-local SilverBullet instance (surfaces/silverbullet/silverbullet.sh). Usage: mise run silverbullet -- start|stop|status|upgrade|logs"
+run = "surfaces/silverbullet/silverbullet.sh"
 
 [tasks."map:build"]
 description = "Regenerate the workspace concept map HTML from live launcher config"

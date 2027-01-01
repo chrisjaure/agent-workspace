@@ -163,6 +163,12 @@ describe("select", () => {
 		]);
 	});
 
+	test("agent definitions select the mcp-config test that reads them", () => {
+		assert.deepEqual(selectedTests(["agents/worker/AGENT.md"]), [
+			path.join(root, "tests/mcp-config.test.ts"),
+		]);
+	});
+
 	test("a changed test file selects itself", () => {
 		assert.deepEqual(selectedTests(["tests/one.test.ts"]), [one]);
 	});

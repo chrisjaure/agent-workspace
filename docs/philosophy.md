@@ -54,6 +54,14 @@ AI agents amplify intent in a similar way. The software equivalents of a rig's c
 
 A malleable surface is a place to experiment with both sides of that loop: steering intent through higher-level controls and perceiving results at a glance. An overview can expose anomalies and point attention to where code review and human judgement matter most, but the underlying code must stay inspectable in layers to support human intellectual control.
 
+### Make me a better human
+
+One question I ask myself when doing *anything* is: "Does this make me a better human?" Of course, to understand that, I need to understand what a good human is, and those answers come from philosophy (my two favorites are Stoicism and Personalism).
+
+I ask a similar question when using AI. If I had to stop using AI, would I be better having used it? Am I gaining any skills or practical knowledge? Is it helping me grow in virtue? Is it helping me focus on what's most important to me?
+
+I want to build a system around AI that makes the answers to these questions simple and obvious. I admit this is the least developed requirement, but perhaps the most important. I have no idea what this looks like in practice, and it needs a lot of exploration.
+
 ## Bundled Tools
 
 ### Why [Pi](https://pi.dev/)?
@@ -78,4 +86,4 @@ See the [Pi extension inventory](../pi/README.md#extensions) for the current ext
 
 I'm still evaluating Zellij for the general surface, but compared to other environments or terminal multiplexers, Zellij gets a lot right. I especially like the discoverable UX it provides in combination with advanced capabilities. It has a [very gentle slope from user to creator](https://www.inkandswitch.com/essay/malleable-software/#a-gentle-slope-from-user-to-creator). Combined with its programmatic controls, it acts as a great collaborative surface for humans and agents.
 
-I do want to note that Zellij does fall short on an important malleable principle: modifying in the context of use. A separate toolchain is required to compile Zellij plugins, and it's not possible to apply them to existing sessions. This breaks the flow and lengthens the feedback loop of contextual, iterative modification, and it could lead to the replacement of Zellij with a surface that's more malleable.
+I do want to note that Zellij does fall short on an important malleable principle: modifying in the context of use. A separate toolchain is required to compile Zellij plugins. This breaks the flow and lengthens the feedback loop of contextual, iterative modification, and it could lead to the replacement of Zellij with a surface that's more malleable.

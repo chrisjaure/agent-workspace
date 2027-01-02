@@ -1,7 +1,6 @@
 <!--
 Status: research record (2026-12-12/13), moved to docs/research/ in 2026-12-21.
-The original definition scope (use cases and constraints) is complete; adopting a surface
-into this workspace is tracked in TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md). Gaps are marked "to fill" and are not findings.
+The original definition scope (use cases and constraints) is complete; adoption into this workspace (the bundled SilverBullet surface, ADR-0023) is tracked in resolved TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md). Gaps are marked "to fill" and are not findings.
 Purpose:
 - Ground the knowledge-surface question (a malleable surface for persisting and
   exploring knowledge) in prior art, the way docs/malleability-slope.md
@@ -30,15 +29,15 @@ Persona scope:
   carries the most weight; the current maintainer persona may not
   need one. Do not assume either verdict in advance.
 Adoption:
-- If a knowledge surface is adopted into this workspace (TODO
-  [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md)), fold the surviving source bundles into the adopting
+- A knowledge surface has been adopted into this workspace (TODO
+  [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md), resolved; ADR-0023): fold the surviving source bundles into the adopting
   document and archive this file as a dated snapshot pointing to it.
   Never leave both claiming to be current.
 -->
 
 # Malleable knowledge surface: prior art and tentative mapping
 
-Snapshot as of 2026-12-12/13. Dated research record, not maintained as current truth; living summaries are the [glossary](../glossary.md) Surface term and [personas](../personas.md), and adoption is tracked in TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md). The header comment's update triggers apply only while this investigation is still active research.
+Snapshot as of 2026-12-12/13. Dated research record, not maintained as current truth; living summaries are the [glossary](../glossary.md) Surface term and [personas](../personas.md), and adoption (the bundled SilverBullet surface, ADR-0023) is tracked in resolved TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md). The header comment's update triggers apply only while this investigation is still active research.
 
 The question is whether this workspace needs an additional surface for persisting and exploring knowledge, where the current terminal surface is said to have inherent limitations and a high bar. This document answers that question from prior art before designing anything.
 

@@ -24,6 +24,26 @@ function facts(
 	};
 }
 
+function cliDecision(input: unknown): { tier: string; source: string } {
+	const dir = mkdtempSync(path.join(tmpdir(), "review-merge-"));
+	const inputPath = path.join(dir, "input.json");
+	writeFileSync(inputPath, JSON.stringify(input));
+	const script = path.join(import.meta.dirname, "../scripts/review-merge.ts");
+	const parsed: unknown = JSON.parse(
+		execFileSync(process.execPath, [script, inputPath], { encoding: "utf8" }),
+	);
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		throw new Error("merge CLI output must be an object");
+	}
+	const fields = new Map(Object.entries(parsed));
+	const tier = fields.get("tier");
+	const source = fields.get("source");
+	return {
+		tier: typeof tier === "string" ? tier : "",
+		source: typeof source === "string" ? source : "",
+	};
+}
+
 describe("mergeReviewDecision", () => {
 	test("no model ships the deterministic floor", () => {
 		const decision = mergeReviewDecision(facts());
@@ -117,6 +137,32 @@ describe("mergeReviewDecision", () => {
 });
 
 describe("review-merge CLI input validation", () => {
+	const validSignals = {
+		hardTierFloor: "tier1_standard",
+		laneHints: { comment: false, architect: false },
+	};
+
+	test("a present but invalid forceTier fails loud instead of being dropped", () => {
+		assert.throws(() =>
+			cliDecision({ signals: validSignals, forceTier: "tier1" }),
+		);
+	});
+
+	test("missing laneHints fails loud instead of silently dropping lanes", () => {
+		assert.throws(() =>
+			cliDecision({ signals: { hardTierFloor: "tier0_trivial" } }),
+		);
+	});
+
+	test("a valid forceTier wins", () => {
+		const decision = cliDecision({
+			signals: validSignals,
+			forceTier: "tier0_trivial",
+		});
+		assert.equal(decision.tier, "tier0_trivial");
+		assert.equal(decision.source, "force");
+	});
+
 	test("a missing or invalid floor fails loud instead of coercing to tier0", () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "review-merge-"));
 		const inputPath = path.join(dir, "input.json");

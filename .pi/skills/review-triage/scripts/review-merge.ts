@@ -119,13 +119,11 @@ export function mergeReviewDecision(
 			}),
 		};
 	}
-	const tier =
-		TIER_RANK[model.tier] > TIER_RANK[signals.hardTierFloor]
-			? model.tier
-			: signals.hardTierFloor;
+	const modelRaises = TIER_RANK[model.tier] > TIER_RANK[signals.hardTierFloor];
+	const tier = modelRaises ? model.tier : signals.hardTierFloor;
 	return {
 		tier,
-		source: tier === model.tier ? "model" : "floor",
+		source: modelRaises ? "model" : "floor",
 		needsHumanConfirmation: false,
 		lanes: lanesFor(tier, signals, {
 			architect: model.needsArchitect === true,
@@ -170,17 +168,30 @@ function parseMergeInput(value: unknown): MergeInput {
 	if (!isTier(raw.hardTierFloor)) {
 		throw new Error("input signals.hardTierFloor must be a valid tier");
 	}
-	const hints = isRecord(raw.laneHints) ? raw.laneHints : {};
+	if (!isRecord(raw.laneHints)) {
+		throw new Error("input signals.laneHints must be an object");
+	}
+	const hints = raw.laneHints;
+	const countField = (key: string): number => {
+		const value = raw[key];
+		if (value === undefined) {
+			return 0;
+		}
+		if (typeof value !== "number" || !Number.isFinite(value)) {
+			throw new Error(
+				`input signals.${key} must be a finite number when present`,
+			);
+		}
+		return value;
+	};
 	const signals: SignalFacts = {
 		hardTierFloor: raw.hardTierFloor,
 		laneHints: {
 			comment: hints.comment === true,
 			architect: hints.architect === true,
 		},
-		commentLinesAdded:
-			typeof raw.commentLinesAdded === "number" ? raw.commentLinesAdded : 0,
-		commentLinesRemoved:
-			typeof raw.commentLinesRemoved === "number" ? raw.commentLinesRemoved : 0,
+		commentLinesAdded: countField("commentLinesAdded"),
+		commentLinesRemoved: countField("commentLinesRemoved"),
 	};
 	let model: ModelVerdict | undefined;
 	if (value.model !== undefined && !isRecord(value.model)) {
@@ -198,10 +209,15 @@ function parseMergeInput(value: unknown): MergeInput {
 			needsCommentLane: value.model.needsCommentLane === true,
 		};
 	}
+	if (value.forceTier !== undefined && !isTier(value.forceTier)) {
+		throw new Error(
+			"input forceTier must be a valid tier (tier0_trivial, tier1_standard, tier2_high_risk)",
+		);
+	}
 	return {
 		signals,
 		model,
-		forceTier: isTier(value.forceTier) ? value.forceTier : undefined,
+		forceTier: value.forceTier,
 	};
 }
 

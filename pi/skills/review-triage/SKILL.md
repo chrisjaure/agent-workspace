@@ -6,56 +6,40 @@ disable-model-invocation: true
 
 # Review triage
 
-Posture: spend cheap deterministic effort first so expensive review runs only at the depth the change warrants. The failure modes suppressed are uniform review depth (a typo fix gets a migration's review), a model verdict lowering the deterministic floor, and dispatching reviewers onto red gates or exposed secrets. This skill is user-invoked only until the calibration gate in ADR-0025 passes; every run until then is a manual smoke run, not measured accuracy.
+Posture: spend cheap deterministic effort first so expensive review runs only at the depth the change warrants. The failure modes suppressed are uniform review depth (a typo fix gets a migration's review), a model verdict lowering the deterministic floor, and dispatching reviewers onto red gates or a failed block gate. This skill is user-invoked only until the calibration gate in ADR-0025 passes; every run until then is a manual smoke run, not measured accuracy.
 
-Commands below are repo-relative. Bundled scripts: `scripts/review-signals.ts` (sensor), `scripts/review-merge.ts` (fail-closed merge), `scripts/review-pack.ts` (packed diff for the model), `scripts/review-records.ts` (shared git-plumbing substrate under sensor and packer). Tests colocated in `tests/` cover each script and run under the repo's canonical check. Scratch files under `/tmp/review-triage/` are run-local state, never committed.
+Commands below are repo-relative. Bundled scripts: `scripts/review-prep.ts` (deterministic prep: pin, gates, block-gate hook), `scripts/review-signals.ts` (sensor), `scripts/review-merge.ts` (fail-closed merge), `scripts/review-pack.ts` (packed diff for the model), `scripts/review-records.ts` (shared git-plumbing substrate under sensor and packer). Tests colocated in `tests/` cover each script and run under the repo's canonical check. Scratch files under `/tmp/review-triage/` are run-local state, never committed.
 
 ## Inputs
 
-A target in one of these forms, plus an optional human force-tier in the invocation text (for example `force tier1`):
-
-- PR number: resolve base and head SHAs with `gh pr view <n> --json baseRefOid,headRefOid,title,body`.
-- Branch or range: two refs, or one branch against the repo default branch.
-- Single commit: `--commit <rev>`.
-- Worktree: dirty tree against `HEAD`, for pre-PR local triage.
+A target in one prep form (step 1), plus an optional human force-tier in the invocation text (for example `force tier1`): PR number (`--pr`), two refs or one branch (`--range` / `--branch`), single commit (`--commit`), or worktree (`--worktree`, dirty tree against `HEAD` for pre-PR local triage).
 
 ## Procedure
 
-### 1. Pin the fixed point and commit list
-
-For a PR or branch, compute the merge-base explicitly; never diff a two-dot range against a branch that may be behind its base.
+### 1. Prep: pin and gates (one script, before any model call)
 
 ```sh
-mb=$(git merge-base <base> <head>)
-git log --oneline $mb..<head>
-git diff --find-renames $mb <head> > /tmp/review-triage/diff.patch
+node pi/skills/review-triage/scripts/review-prep.ts --pr <n> > /tmp/review-triage/prep.json
+# or: --range <base>..<head> | --branch <ref> | --commit <rev> | --worktree
+# local targets: add --check-status pass|fail only when the canonical
+# check outcome is already known; the script never runs it for you.
+# block gates (repeatable, maintainer-configured):
+#   --gate-cmd '<tool> "$REVIEW_TRIAGE_DIFF_PATH"'
 ```
 
-An empty diff stops here: report tier0, nothing to review. Record the fixed-point label (`<base>..<head>`, merge-base SHA) and commit list; lane briefs carry both.
+The script resolves the merge-base explicitly (never a two-dot diff against a branch that may be behind its base), lists commits, writes the lane diff file (default `/tmp/review-triage/diff.patch`), and inventories gates (PR checks via `gh`; a gate that exists but did not run is absent here, never green). Its JSON carries `target` (copy verbatim into step 2), `label`, `mergeBase`, `commits`, `gates`, and `blocked`.
 
-### 2. Gates inventory, before any model call
+Block-gate policy is outsourced, not built in: pass repeatable `--gate-cmd '<command>'` for whatever a maintainer wants to block on (a secret scanner is the canonical example; choose the tool and invocation per repo practice). Prep runs each command via `sh` in the repo root after writing the diff file, with `REVIEW_TRIAGE_DIFF_PATH`, `REVIEW_TRIAGE_LABEL`, and `REVIEW_TRIAGE_REPO` in the environment; a non-zero exit records a failed gate with the first output line as detail. The skill ships no scanner of its own.
 
-Review spend follows gate state, and packed-diff content must not reach a model before the secret check:
+**BLOCK:** when `blocked` is true (red gate or failed block gate), stop here: report `blockReasons`, dispatch nothing, and make no model call, so packed-diff content cannot reach a model ahead of a blocking gate. Missing or pending gates do not block; they ride along as unverified coverage. An `empty` diff also stops here: report tier0, nothing to review.
 
-- PR: `gh pr checks <n>`; record each check as pass, fail, pending, or missing. A gate that exists but did not run counts as missing, not green.
-- Local target: state whether the canonical check ran and its outcome; do not run a full check solely for triage, record `not run`.
-- Secret scan over added lines only: `git diff $mb <head> | grep '^+' | grep -iE '(api[_-]?key|secret|token|password)\s*[:=]\s*\S+|-----BEGIN .*PRIVATE KEY-----'`. A hit is blocking: report file and pattern with the value redacted, dispatch nothing.
+### 2. Decision model: classifier call, never agent reasoning
 
-**BLOCK:** a red gate or a secret hit stops the procedure here. Report the blocking gate or redacted finding. Missing or pending gates do not block; they are recorded and carried into the verdict as unverified coverage.
-
-### 3. Sensor floor
-
-The sensor emits facts, pattern triggers, lane hints, and `hardTierFloor`; it never emits a final tier. It runs inside the step-4 snippet (same bundled script, form per Inputs: `--range <mb>..<head>`, `--commit <rev>`, or `--worktree`), and its JSON returns with the verdict to feed the merge in step 5 and the focus lists in step 6. Do not run it separately for the model path.
-
-### 4. Decision model: classifier call, never agent reasoning
-
-The decision model is a classifier (Jev), called through the harness codemode tool because its input tokens cost far less than agent tokens. Do not read the packed diff yourself and do not substitute your own tier judgment: the snippet below calls the bundled sensor and packer scripts directly via `tools.bash` inside the codemode sandbox, so no temp files are needed and the packed diff never enters your context; only the verdict, the sensor JSON, and pack omission paths come back. Fill `REPO` and `TARGET` from step 1 (SHAs, not diff content) and run the rest as written:
+The decision model is a classifier (Jev), called through the harness codemode tool because its input tokens cost far less than agent tokens. Do not read the packed diff yourself and do not substitute your own tier judgment: the snippet below calls the bundled sensor and packer scripts directly via `tools.bash` inside the codemode sandbox, so no temp files are needed and the packed diff never enters your context; only the verdict, the sensor JSON, and pack omission paths come back. Set `REPO` to the repo root you ran prep in and copy `TARGET` verbatim from prep's `target` field (its range base is already the merge-base). The sensor runs in this same snippet and its JSON returns with the verdict, feeding step 3 and the focus lists in step 4:
 
 ```js
 const REPO = "<repo root from step 1>";
-// One of: { kind: "range", base: "<mb>", head: "<head>" }
-//         { kind: "commit", rev: "<rev>" }  |  { kind: "worktree" }
-const TARGET = { kind: "range", base: "<mb>", head: "<head>" };
+const TARGET = { kind: "range", base: "<mb>", head: "<head>" }; // copy from prep target
 const SIGNALS = "pi/skills/review-triage/scripts/review-signals.ts";
 const PACK = "pi/skills/review-triage/scripts/review-pack.ts";
 const signalsCmd =
@@ -154,9 +138,9 @@ return {
 };
 ```
 
-Signals JSON alone over-escalates on trigger words; the packed diff is the classifier's primary input, and the pack budget (28k tokens by default) stays inside the classifier's context window. On classifier failure (model unavailable, `stopReason` not `stop`), the snippet still returns `signals` and `pack`: proceed to step 5 with no model block (floor only) and record the decision model as unavailable with the reason. Never replace a failed classifier call with your own reasoning over the diff. A sensor or pack failure inside the snippet aborts the run instead: without a floor there is nothing safe to merge, so report the error and dispatch nothing. The merge input in step 5 carries the returned `signals` and `verdict` as `model`; do not edit the verdict's fields.
+Signals JSON alone over-escalates on trigger words; the packed diff is the classifier's primary input, and the pack budget (28k tokens by default) stays inside the classifier's context window. On classifier failure (model unavailable, `stopReason` not `stop`), the snippet still returns `signals` and `pack`: proceed to step 3 with no model block (floor only) and record the decision model as unavailable with the reason. Never replace a failed classifier call with your own reasoning over the diff. A sensor or pack failure inside the snippet aborts the run instead: without a floor there is nothing safe to merge, so report the error and dispatch nothing. The merge input in step 3 carries the returned `signals` and `verdict` as `model`; do not edit the verdict's fields.
 
-### 5. Merge, fail-closed
+### 3. Merge, fail-closed
 
 ```sh
 node pi/skills/review-triage/scripts/review-merge.ts /tmp/review-triage/merge-input.json
@@ -164,9 +148,9 @@ node pi/skills/review-triage/scripts/review-merge.ts /tmp/review-triage/merge-in
 
 Input is `{signals, model?, forceTier?}`; `forceTier` comes only from the invocation text. Final tier is `max(floor, model)`; confidence below the merge threshold (or non-finite) dispatches floor lanes only and sets `needsHumanConfirmation`. If the merge CLI rejects its input, stop and report the error; do not guess a tier.
 
-### 6. Dispatch lanes with focus lists
+### 4. Dispatch lanes with focus lists
 
-Write one scratch diff file with a header (fixed-point label, commit list), then the full diff from step 1. Attach that file to every lane. Build each lane's focus list from the sensor JSON: one concrete question per sensitive file or trigger (for example `sensitivityTags` paths, breaking markers, removed exports), and exclude anything a green gate already proved.
+Prep already wrote the diff file (step 1, `diffPath`). Prepend a header (prep's `label`, `mergeBase`, and `commits`) to a scratch copy and attach that file to every lane. Build each lane's focus list from the sensor JSON: one concrete question per sensitive file or trigger (for example `sensitivityTags` paths, breaking markers, removed exports), and exclude anything a green gate already proved.
 
 | Lane | Dispatch when | Brief beyond the diff |
 | --- | --- | --- |
@@ -178,7 +162,7 @@ Dispatch all selected lanes in parallel in one turn. Tier0 with no hinted lanes 
 
 When `needsHumanConfirmation` is set, dispatch only floor-earned lanes (reviewer at the floor tier, hinted lanes) and ask the human whether to raise to the model's tier before dispatching model-added lanes. Do not present the raised tier as decided.
 
-### 7. Report
+### 5. Report
 
 ```
 Depth: tier0_trivial | tier1_standard | tier2_high_risk (source: floor | model | force | floor-low-confidence)
@@ -196,5 +180,5 @@ Not verified: <anything unconfirmed, e.g. coverage partial, gate missing>
 - The sensor never sees author reasoning by default; commit subjects enter only through its opt-in breaking-marker boolean. Do not add subject or PR-body text to the model input beyond the packed diff and sensor JSON.
 - Lane hints and model lane booleans may add lanes, never suppress a required or hinted lane. Only a human force-tier recomputes lanes downward.
 - The deciding agent never sees the packed diff (built and consumed inside the codemode call) and never supplies its own tier; the classifier is the decision model, chosen because its tokens cost far less than agent tokens.
-- One triage run per diff state: if the head moves, rerun steps 1 to 5; never reuse a verdict across heads.
+- One triage run per diff state: if the head moves, rerun steps 1 to 3; never reuse a verdict across heads.
 - Calibration status lives in ADR-0025. Until its gate passes, present runs as manual smoke runs and make no accuracy claims.

@@ -1,6 +1,6 @@
 ---
 name: review-triage
-description: "Routes a PR, branch, commit, or worktree to proportional review depth: runs the deterministic signal floor and packed-diff decision model bundled in this skill, merges them fail-closed, and dispatches reviewer, architect, and comment lanes with per-lane focus lists. Use when asked to triage a change, size review effort, or decide how deep a review should go before reviewing, even if the user never says triage."
+description: "Routes a PR, branch, commit, or worktree to proportional review depth: runs the deterministic signal floor and a classifier decision model (called from the codemode snippet in this skill, never by agent reasoning over the diff), merges them fail-closed, and dispatches reviewer, architect, and comment lanes with per-lane focus lists. Use when asked to triage a change, size review effort, or decide how deep a review should go before reviewing, even if the user never says triage."
 disable-model-invocation: true
 ---
 
@@ -47,13 +47,13 @@ Review spend follows gate state, and packed-diff content must not reach a model 
 
 ```sh
 # PR / branch range (merge-base first ref, so diff and log agree):
-node pi/skills/review-triage/scripts/review-signals.ts --range $mb..<head>
+node pi/skills/review-triage/scripts/review-signals.ts --range $mb..<head> > /tmp/review-triage/signals.json
 # single commit: --commit <rev>   |   local dirty tree: --worktree
 ```
 
-The sensor emits facts, pattern triggers, lane hints, and `hardTierFloor`. It never emits a final tier. Keep the full JSON; the merge and the focus lists read it.
+The sensor emits facts, pattern triggers, lane hints, and `hardTierFloor`. It never emits a final tier. The saved JSON feeds the model call in step 4 and the merge in step 5; the focus lists read it too.
 
-### 4. Decision model over the packed diff
+### 4. Decision model: classifier call, never agent reasoning
 
 Pack the diff within a token budget, omissions named:
 
@@ -61,7 +61,82 @@ Pack the diff within a token budget, omissions named:
 git diff --find-renames $mb <head> | node pi/skills/review-triage/scripts/review-pack.ts > /tmp/review-triage/packed.patch
 ```
 
-The model reads the packed diff plus the sensor JSON (floor stated as a floor fact) and returns a verdict JSON: `tier` (one of the sensor tier names), `confidence` (0 to 1), `needsArchitect`, `needsCommentLane`, and a one-line `why` naming the concrete files or patterns behind the tier. Use the harness stateless classifier when available; otherwise reason over the packed diff yourself and state confidence honestly. Signals JSON alone over-escalates on trigger words; the packed diff is the model's primary input. If pack omissions include code files, the verdict says coverage is partial.
+The decision model is a classifier (Jev), called through the harness codemode tool because its input tokens cost far less than agent tokens. Do not read `packed.patch` yourself and do not substitute your own tier judgment: the snippet below reads the pack and the sensor JSON inside the codemode sandbox and returns only the verdict JSON, so the packed diff never enters your context. Run it as written, changing only paths if the scratch directory differs:
+
+```js
+const jev = await models.getModelOfType(
+	"classifier",
+	"opencode-go",
+	"jev-1.16",
+);
+const signals = JSON.parse(
+	(await tools.bash({ command: "cat /tmp/review-triage/signals.json" })).output,
+);
+const packedDiff = (
+	await tools.bash({ command: "cat /tmp/review-triage/packed.patch" })
+).output;
+const result = await models.classify(jev, {
+	state: {
+		tierFloor: signals.hardTierFloor,
+		filesChanged: signals.filesChanged,
+		effectiveAdditions: signals.effectiveAdditions,
+		effectiveDeletions: signals.effectiveDeletions,
+		skipFacts: signals.skipFacts,
+		sensitiveTags: signals.sensitiveTags,
+		sensitivityTags: signals.sensitivityTags,
+		packedDiff,
+	},
+	questions: {
+		tier: {
+			type: "choice",
+			instructions:
+				"Judge the minimum review tier this diff needs. Never choose below state.tierFloor. Judge what the diff does, not its size alone.",
+			criteria: {
+				tier0_trivial:
+					"Mechanical or documentation-only change with no behavior change: docs, comments, pure renames, formatting, generated files. Safe to skip human review.",
+				tier1_standard:
+					"Ordinary behavior change with contained blast radius, covered by existing tests or easily verified. One standard review pass suffices.",
+				tier2_high_risk:
+					"Change that could break production, security posture, data, or public contracts: auth/permissions, migrations, secrets, exported API removal, sensitive paths, or wide cross-cutting change. Needs deep or specialist review.",
+			},
+		},
+		needs_architect: {
+			type: "bool",
+			instructions:
+				"Does this diff need an architecture review lane (contracts, structure, governing docs, cross-cutting design)?",
+			criteria: {
+				true: "Touches public contracts, architecture, governing docs, or cross-cutting structure",
+				false: "Contained change with no architectural consequence",
+			},
+		},
+		needs_comment: {
+			type: "bool",
+			instructions:
+				"Is comment/documentation quality a primary review concern for this diff?",
+			criteria: {
+				true: "Large comment or docs changes whose accuracy matters",
+				false: "Comments are incidental to this diff",
+			},
+		},
+	},
+});
+if (result.stopReason !== "stop") {
+	return { error: result.errorMessage ?? result.stopReason };
+}
+const a = result.answers;
+return {
+	provider: result.provider,
+	model: result.model,
+	verdict: {
+		tier: a.tier.choice,
+		confidence: a.tier.confidence,
+		needsArchitect: (a.needs_architect?.probability ?? 0) >= 0.5,
+		needsCommentLane: (a.needs_comment?.probability ?? 0) >= 0.5,
+	},
+};
+```
+
+Signals JSON alone over-escalates on trigger words; the packed diff is the classifier's primary input, and the pack budget (28k tokens by default) stays inside the classifier's context window. On any failure (model unavailable, `stopReason` not `stop`, snippet error), proceed to step 5 with no model block (floor only) and record the decision model as unavailable with the reason. Never replace a failed classifier call with your own reasoning over the diff. The merge input in step 5 carries the returned `verdict` as `model`; do not edit its fields.
 
 ### 5. Merge, fail-closed
 
@@ -91,6 +166,7 @@ When `needsHumanConfirmation` is set, dispatch only floor-earned lanes (reviewer
 Depth: tier0_trivial | tier1_standard | tier2_high_risk (source: floor | model | force | floor-low-confidence)
 Why: <one or two sentences tied to specific files/triggers>
 Gates: <gate: pass | fail | pending | missing | not run>  (or BLOCK reason)
+Decision model: <provider/id from the classifier call, or unavailable: <reason>>
 Lanes: <lane: focus question>  (or "none: skip fact <name>")
 Already covered by gates: <list or none>
 Pack omissions: <files omitted, or none>
@@ -101,5 +177,6 @@ Not verified: <anything unconfirmed, e.g. coverage partial, gate missing>
 
 - The sensor never sees author reasoning by default; commit subjects enter only through its opt-in breaking-marker boolean. Do not add subject or PR-body text to the model input beyond the packed diff and sensor JSON.
 - Lane hints and model lane booleans may add lanes, never suppress a required or hinted lane. Only a human force-tier recomputes lanes downward.
+- The deciding agent never reads `packed.patch` and never supplies its own tier; the classifier is the decision model, chosen because its tokens cost far less than agent tokens.
 - One triage run per diff state: if the head moves, rerun steps 1 to 5; never reuse a verdict across heads.
 - Calibration status lives in ADR-0025. Until its gate passes, present runs as manual smoke runs and make no accuracy claims.

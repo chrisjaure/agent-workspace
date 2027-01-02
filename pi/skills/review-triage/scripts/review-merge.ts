@@ -3,7 +3,8 @@
 // decision-model verdict second, human override above both.
 //
 // The sensor (review-signals.ts) emits facts and a hard floor;
-// a decision model (Jev via codemode classify in the root session) may
+// a decision model (Jev via the codemode classify call in SKILL.md
+// step 4, where the packed diff stays inside the call) may
 // raise the tier but never lower it. This file is the maintained,
 // testable form of that merge so the rule does not live only in a
 // prompt. Lane dispatch stays with the root session; the lanes decided

@@ -50,6 +50,12 @@ export interface ReviewPrep {
 	blockReasons: Array<string>;
 }
 
+const BLOCKING_BUCKETS = new Set(["fail", "failure", "cancel", "cancelled"]);
+
+export function isBlockingBucket(bucket: string): boolean {
+	return BLOCKING_BUCKETS.has(bucket.toLowerCase());
+}
+
 export function parseChecks(jsonText: string): Array<PrepGate> {
 	const parsed: unknown = JSON.parse(jsonText);
 	if (!Array.isArray(parsed)) {
@@ -58,13 +64,53 @@ export function parseChecks(jsonText: string): Array<PrepGate> {
 	return parsed.map((entry) => {
 		const fields = fieldMap(entry);
 		const name = stringField(fields, "name") || "(unnamed)";
-		const bucket =
+		const bucket = (
 			stringField(fields, "bucket") ||
 			stringField(fields, "conclusion") ||
 			stringField(fields, "state") ||
-			"unknown";
+			"unknown"
+		).toLowerCase();
 		return { name, bucket };
 	});
+}
+
+// gh exits non-zero both when checks fail (JSON still on stdout) and on
+// errors (message on stderr, no JSON). Only the first case is parseable;
+// "no checks" is a missing gate, every other error is a failed gate, so
+// a broken inventory blocks instead of silently unblocking the run.
+export function gatesFromGhResult(
+	stdout: string | null,
+	stderr: string,
+): Array<PrepGate> {
+	if (stdout !== null && stdout.trim() !== "") {
+		return parseChecks(stdout);
+	}
+	const detail =
+		stderr
+			.split("\n")
+			.map((line) => line.trim())
+			.find((line) => line !== "") ?? "gh pr checks failed";
+	if (/no checks/i.test(detail)) {
+		return [{ name: "pr checks", bucket: "missing" }];
+	}
+	return [{ name: "pr checks", bucket: "fail", detail }];
+}
+
+function ghChecks(pr: string, repo: string): Array<PrepGate> {
+	try {
+		return gatesFromGhResult(
+			run("gh", ["pr", "checks", pr, "--json", "name,bucket,state"], repo),
+			"",
+		);
+	} catch (error) {
+		const fields = fieldMap(error);
+		const stdout = fields.get("stdout");
+		const stderr = fields.get("stderr");
+		return gatesFromGhResult(
+			typeof stdout === "string" ? stdout : null,
+			typeof stderr === "string" ? stderr : "",
+		);
+	}
 }
 
 function run(cmd: string, args: Array<string>, cwd: string): string {
@@ -290,23 +336,7 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 
 	let gates: Array<PrepGate>;
 	if (options.pr !== undefined) {
-		try {
-			gates = parseChecks(
-				run(
-					"gh",
-					[
-						"pr",
-						"checks",
-						options.pr,
-						"--json",
-						"name,bucket,state,conclusion",
-					],
-					repo,
-				),
-			);
-		} catch {
-			gates = [];
-		}
+		gates = ghChecks(options.pr, repo);
 	} else {
 		gates = [
 			{
@@ -344,11 +374,14 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 
 	const blockReasons: Array<string> = [];
 	for (const gate of gates) {
-		if (gate.bucket === "fail") {
+		if (isBlockingBucket(gate.bucket)) {
+			const why =
+				gate.detail ??
+				(gate.bucket === "fail" ? undefined : `bucket: ${gate.bucket}`);
 			blockReasons.push(
-				gate.detail === undefined
+				why === undefined
 					? `gate failed: ${gate.name}`
-					: `gate failed: ${gate.name} (${gate.detail})`,
+					: `gate failed: ${gate.name} (${why})`,
 			);
 		}
 	}

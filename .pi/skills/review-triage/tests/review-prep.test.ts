@@ -5,7 +5,47 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { buildPrep, parseChecks } from "../scripts/review-prep.ts";
+import {
+	buildPrep,
+	gatesFromGhResult,
+	isBlockingBucket,
+	parseChecks,
+} from "../scripts/review-prep.ts";
+
+describe("gatesFromGhResult", () => {
+	test("failing-check JSON recovered from stdout blocks", () => {
+		const gates = gatesFromGhResult('[{"name":"ci","bucket":"fail"}]', "");
+		assert.equal(gates[0]?.bucket, "fail");
+		assert.equal(isBlockingBucket(gates[0]?.bucket ?? ""), true);
+	});
+
+	test("no checks reported is a missing gate, not a silent empty list", () => {
+		assert.deepEqual(
+			gatesFromGhResult("", "no checks reported on this pull request"),
+			[{ name: "pr checks", bucket: "missing" }],
+		);
+	});
+
+	test("any other gh error is a failed gate with the first line as detail", () => {
+		const gates = gatesFromGhResult(
+			null,
+			"\nUnknown JSON field: conclusion\nmore",
+		);
+		assert.deepEqual(gates, [
+			{
+				name: "pr checks",
+				bucket: "fail",
+				detail: "Unknown JSON field: conclusion",
+			},
+		]);
+	});
+
+	test("cancelled and uppercase failure buckets block", () => {
+		assert.equal(isBlockingBucket("cancel"), true);
+		assert.equal(isBlockingBucket("FAILURE"), true);
+		assert.equal(isBlockingBucket("pending"), false);
+	});
+});
 
 describe("parseChecks", () => {
 	test("maps gh bucket, falling back to conclusion and state", () => {
@@ -20,8 +60,8 @@ describe("parseChecks", () => {
 		assert.deepEqual(gates, [
 			{ name: "check", bucket: "pass" },
 			{ name: "lint", bucket: "fail" },
-			{ name: "slow", bucket: "SUCCESS" },
-			{ name: "queued", bucket: "PENDING" },
+			{ name: "slow", bucket: "success" },
+			{ name: "queued", bucket: "pending" },
 		]);
 	});
 });

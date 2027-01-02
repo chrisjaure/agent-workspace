@@ -19,7 +19,7 @@ A target in one prep form (step 1), plus an optional human force-tier in the inv
 ### 1. Prep: pin and gates (one script, before any model call)
 
 ```sh
-node .pi/skills/review-triage/scripts/review-prep.ts --pr <n> > /tmp/review-triage/prep.json
+mkdir -p /tmp/review-triage && node .pi/skills/review-triage/scripts/review-prep.ts --pr <n> > /tmp/review-triage/prep.json
 # or: --range <base>..<head> | --branch <ref> | --commit <rev> | --worktree
 # local targets: add --check-status pass|fail only when the canonical
 # check outcome is already known; the script never runs it for you.

@@ -16,6 +16,8 @@ const RANGE_SEPARATOR = "..";
 const SHORT_SHA_LENGTH = 7;
 const MAX_CHILD_OUTPUT_BYTES = 67_108_864; // 64 MiB
 const GATE_TIMEOUT_MS = 120_000;
+const SIGNALS_SCRIPT = "pi/skills/review-triage/scripts/review-signals.ts";
+const PACK_SCRIPT = "pi/skills/review-triage/scripts/review-pack.ts";
 const GATE_DETAIL_MAX_CHARS = 200;
 
 export type PrepTarget =
@@ -32,12 +34,17 @@ export interface PrepGate {
 }
 
 export interface ReviewPrep {
+	// Absolute repo root prep ran in; the step-2 codemode script cds here.
+	repo: string;
 	target: PrepTarget;
 	label: string;
 	mergeBase: string | null;
 	commits: Array<string>;
 	diffPath: string;
 	empty: boolean;
+	// Ready-to-run shell for step 2 glue, so the codemode snippet
+	// never re-derives per-target command construction.
+	commands: { signals: string; pack: string };
 	gates: Array<PrepGate>;
 	blocked: boolean;
 	blockReasons: Array<string>;
@@ -312,6 +319,22 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 		];
 	}
 
+	const commands =
+		target.kind === "range"
+			? {
+					signals: `node ${SIGNALS_SCRIPT} --range ${target.base}..${target.head}`,
+					pack: `git diff --find-renames ${target.base} ${target.head} | node ${PACK_SCRIPT}`,
+				}
+			: target.kind === "commit"
+				? {
+						signals: `node ${SIGNALS_SCRIPT} --commit ${target.rev}`,
+						pack: `git show ${target.rev} --format= --unified=0 | node ${PACK_SCRIPT}`,
+					}
+				: {
+						signals: `node ${SIGNALS_SCRIPT} --worktree`,
+						pack: `git diff --find-renames HEAD | node ${PACK_SCRIPT}`,
+					};
+
 	mkdirSync(path.dirname(options.diffOut), { recursive: true });
 	writeFileSync(options.diffOut, diffText);
 
@@ -331,12 +354,14 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 	}
 
 	return {
+		repo: path.resolve(repo),
 		target,
 		label,
 		mergeBase,
 		commits,
 		diffPath: options.diffOut,
 		empty: diffText.trim() === "",
+		commands,
 		gates,
 		blocked: blockReasons.length > 0,
 		blockReasons,

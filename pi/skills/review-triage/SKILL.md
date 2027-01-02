@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Posture: spend cheap deterministic effort first so expensive review runs only at the depth the change warrants. The failure modes suppressed are uniform review depth (a typo fix gets a migration's review), a model verdict lowering the deterministic floor, and dispatching reviewers onto red gates or a failed block gate. This skill is user-invoked only until the calibration gate in ADR-0025 passes; every run until then is a manual smoke run, not measured accuracy.
 
-Commands below are repo-relative. Bundled scripts: `scripts/review-prep.ts` (deterministic prep: pin, gates, block-gate hook), `scripts/review-signals.ts` (sensor), `scripts/review-merge.ts` (fail-closed merge), `scripts/review-pack.ts` (packed diff for the model), `scripts/review-records.ts` (shared git-plumbing substrate under sensor and packer). Tests colocated in `tests/` cover each script and run under the repo's canonical check. Scratch files under `/tmp/review-triage/` are run-local state, never committed.
+Commands below are repo-relative. Bundled scripts: `scripts/review-prep.ts` (deterministic prep: pin, gates, block-gate hook), `scripts/review-signals.ts` (sensor), `scripts/review-merge.ts` (fail-closed merge), `scripts/review-pack.ts` (packed diff for the model), `scripts/review-questions.json` (classifier questions data), `scripts/review-records.ts` (shared git-plumbing substrate under sensor and packer). Tests colocated in `tests/` cover each script and run under the repo's canonical check. Scratch files under `/tmp/review-triage/` are run-local state, never committed.
 
 ## Inputs
 
@@ -27,7 +27,7 @@ node pi/skills/review-triage/scripts/review-prep.ts --pr <n> > /tmp/review-triag
 #   --gate-cmd '<tool> "$REVIEW_TRIAGE_DIFF_PATH"'
 ```
 
-The script resolves the merge-base explicitly (never a two-dot diff against a branch that may be behind its base), lists commits, writes the lane diff file (default `/tmp/review-triage/diff.patch`), and inventories gates (PR checks via `gh`; a gate that exists but did not run is absent here, never green). Its JSON carries `target` (copy verbatim into step 2), `label`, `mergeBase`, `commits`, `gates`, and `blocked`.
+The script resolves the merge-base explicitly (never a two-dot diff against a branch that may be behind its base), lists commits, writes the lane diff file (default `/tmp/review-triage/diff.patch`), and inventories gates (PR checks via `gh`; a gate that exists but did not run is absent here, never green). Its JSON carries `repo`, `target`, ready-to-run `commands` (sensor and pack shell for step 2 glue), `label`, `mergeBase`, `commits`, `gates`, and `blocked`.
 
 Block-gate policy is outsourced, not built in: pass repeatable `--gate-cmd '<command>'` for whatever a maintainer wants to block on (a secret scanner is the canonical example; choose the tool and invocation per repo practice). Prep runs each command via `sh` in the repo root after writing the diff file, with `REVIEW_TRIAGE_DIFF_PATH`, `REVIEW_TRIAGE_LABEL`, and `REVIEW_TRIAGE_REPO` in the environment; a non-zero exit records a failed gate with the first output line as detail. The skill ships no scanner of its own.
 
@@ -35,36 +35,27 @@ Block-gate policy is outsourced, not built in: pass repeatable `--gate-cmd '<com
 
 ### 2. Decision model: classifier call, never agent reasoning
 
-The decision model is a classifier (Jev), called through the harness codemode tool because its input tokens cost far less than agent tokens. Do not read the packed diff yourself and do not substitute your own tier judgment: the snippet below calls the bundled sensor and packer scripts directly via `tools.bash` inside the codemode sandbox, so no temp files are needed and the packed diff never enters your context; only the verdict, the sensor JSON, and pack omission paths come back. Set `REPO` to the repo root you ran prep in and copy `TARGET` verbatim from prep's `target` field (its range base is already the merge-base). The sensor runs in this same snippet and its JSON returns with the verdict, feeding step 3 and the focus lists in step 4:
+Each step is a script; codemode only glues them. The decision model is a classifier (Jev), called through the harness codemode tool because its input tokens cost far less than agent tokens. Do not read the packed diff yourself and do not substitute your own tier judgment: the glue below runs prep's sensor and pack commands (step 1 already built them per target form) via `tools.bash` inside the sandbox, loads the classifier questions from `scripts/review-questions.json`, and returns only the verdict, sensor JSON, and pack omission paths, so the packed diff never enters your context:
 
 ```js
-const REPO = "<repo root from step 1>";
-const TARGET = { kind: "range", base: "<mb>", head: "<head>" }; // copy from prep target
-const SIGNALS = "pi/skills/review-triage/scripts/review-signals.ts";
-const PACK = "pi/skills/review-triage/scripts/review-pack.ts";
-const signalsCmd =
-	TARGET.kind === "range"
-		? `node ${SIGNALS} --range ${TARGET.base}..${TARGET.head}`
-		: TARGET.kind === "commit"
-			? `node ${SIGNALS} --commit ${TARGET.rev}`
-			: `node ${SIGNALS} --worktree`;
-const packCmd =
-	TARGET.kind === "range"
-		? `git diff --find-renames ${TARGET.base} ${TARGET.head} | node ${PACK}`
-		: TARGET.kind === "commit"
-			? `git show ${TARGET.rev} --format= --unified=0 | node ${PACK}`
-			: `git diff --find-renames HEAD | node ${PACK}`;
-const signals = JSON.parse(
-	(await tools.bash({ command: `cd ${REPO} && ${signalsCmd}` })).output,
+const prep = JSON.parse(
+	(await tools.bash({ command: "cat /tmp/review-triage/prep.json" })).output,
 );
-const packedDiff = (await tools.bash({ command: `cd ${REPO} && ${packCmd}` }))
-	.output;
+const run = async (cmd) =>
+	(await tools.bash({ command: `cd ${prep.repo} && ${cmd}` })).output;
+const signals = JSON.parse(await run(prep.commands.signals));
+const packedDiff = await run(prep.commands.pack);
 const pack = {
 	omittedFiles: [...packedDiff.matchAll(/\.\.\.\[file omitted: ([^;]+);/g)].map(
 		(m) => m[1],
 	),
 	omittedCount: Number(packedDiff.match(/omitted_files=(\d+)/)?.[1] ?? 0),
 };
+const questions = JSON.parse(
+	await tools.read({
+		path: `${prep.repo}/pi/skills/review-triage/scripts/review-questions.json`,
+	}),
+);
 let result;
 try {
 	const jev = await models.getModelOfType(
@@ -83,42 +74,10 @@ try {
 			sensitivityTags: signals.sensitivityTags,
 			packedDiff,
 		},
-		questions: {
-			tier: {
-				type: "choice",
-				instructions:
-					"Judge the minimum review tier this diff needs. Never choose below state.tierFloor. Judge what the diff does, not its size alone.",
-				criteria: {
-					tier0_trivial:
-						"Mechanical or documentation-only change with no behavior change: docs, comments, pure renames, formatting, generated files. Safe to skip human review.",
-					tier1_standard:
-						"Ordinary behavior change with contained blast radius, covered by existing tests or easily verified. One standard review pass suffices.",
-					tier2_high_risk:
-						"Change that could break production, security posture, data, or public contracts: auth/permissions, migrations, secrets, exported API removal, sensitive paths, or wide cross-cutting change. Needs deep or specialist review.",
-				},
-			},
-			needs_architect: {
-				type: "bool",
-				instructions:
-					"Does this diff need an architecture review lane (contracts, structure, governing docs, cross-cutting design)?",
-				criteria: {
-					true: "Touches public contracts, architecture, governing docs, or cross-cutting structure",
-					false: "Contained change with no architectural consequence",
-				},
-			},
-			needs_comment: {
-				type: "bool",
-				instructions:
-					"Is comment/documentation quality a primary review concern for this diff?",
-				criteria: {
-					true: "Large comment or docs changes whose accuracy matters",
-					false: "Comments are incidental to this diff",
-				},
-			},
-		},
+		questions,
 	});
-} catch (e) {
-	return { error: String(e), signals, pack };
+} catch (error) {
+	return { error: String(error), signals, pack };
 }
 if (result.stopReason !== "stop") {
 	return { error: result.errorMessage ?? result.stopReason, signals, pack };
@@ -138,7 +97,7 @@ return {
 };
 ```
 
-Signals JSON alone over-escalates on trigger words; the packed diff is the classifier's primary input, and the pack budget (28k tokens by default) stays inside the classifier's context window. On classifier failure (model unavailable, `stopReason` not `stop`), the snippet still returns `signals` and `pack`: proceed to step 3 with no model block (floor only) and record the decision model as unavailable with the reason. Never replace a failed classifier call with your own reasoning over the diff. A sensor or pack failure inside the snippet aborts the run instead: without a floor there is nothing safe to merge, so report the error and dispatch nothing. The merge input in step 3 carries the returned `signals` and `verdict` as `model`; do not edit the verdict's fields.
+Signals JSON alone over-escalates on trigger words; the packed diff is the classifier's primary input, and the pack budget (28k tokens by default) stays inside the classifier's context window. On classifier failure (model unavailable, `stopReason` not `stop`), the glue still returns `signals` and `pack`: proceed to step 3 with no model block (floor only) and record the decision model as unavailable with the reason. Never replace a failed classifier call with your own reasoning over the diff. A sensor or pack failure aborts the run instead: without a floor there is nothing safe to merge, so report the error and dispatch nothing. The merge input in step 3 carries the returned `signals` and `verdict` as `model`; do not edit the verdict's fields.
 
 ### 3. Merge, fail-closed
 

@@ -72,6 +72,14 @@ describe("buildPrep integration (temp git repo)", () => {
 		assert.ok(existsSync(prep.diffPath));
 		assert.match(readFileSync(prep.diffPath, "utf8"), /export const z = 9/);
 		assert.deepEqual(prep.target.kind, "range");
+		assert.match(
+			prep.commands.signals,
+			/review-signals\.ts --range \S+\.\.\S+/,
+		);
+		assert.match(
+			prep.commands.pack,
+			/git diff --find-renames \S+ \S+ \| node .*review-pack\.ts/,
+		);
 	});
 
 	test("gate commands receive the diff path; non-zero exit blocks with its output", () => {

@@ -3,7 +3,7 @@
   "theme": "system",
   "defaultProvider": "opencode-go",
   "defaultModel": "muse-ember-1.1",
-  "defaultThinkingLevel": "medium",
+  "defaultThinkingLevel": "high",
   "packages": [
     "npm:@gotgenes/pi-permission-system@58.1.1",
     "npm:pi-context-view@0.11.1",

@@ -16,6 +16,13 @@ const RANGE_SEPARATOR = "..";
 const SHORT_SHA_LENGTH = 7;
 const MAX_CHILD_OUTPUT_BYTES = 67_108_864; // 64 MiB
 const GATE_TIMEOUT_MS = 120_000;
+// Shell-quote one word for the command strings prep emits: refs and
+// paths are operator-controlled and may contain spaces or shell
+// metacharacters, and the step-2 glue executes these strings verbatim.
+export function shellQuote(value: string): string {
+	return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 const SIGNALS_SCRIPT = ".pi/skills/review-triage/scripts/review-signals.ts";
 const PACK_SCRIPT = ".pi/skills/review-triage/scripts/review-pack.ts";
 const GATE_DETAIL_MAX_CHARS = 200;
@@ -302,8 +309,11 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 			base = defaultBranch(git);
 		}
 		mergeBase = git(["merge-base", base, head]).trim();
-		target = { kind: "range", base: mergeBase, head };
 		label = `${base}..${head}`;
+		// Pin the head to a commit SHA: a branch ref left floating
+		// would let sensor/pack drift past the diff prep pinned.
+		head = git(["rev-parse", `${head}^{commit}`]).trim();
+		target = { kind: "range", base: mergeBase, head };
 		commits = git(["log", "--oneline", `${mergeBase}..${head}`])
 			.split("\n")
 			.filter((line) => line !== "");
@@ -370,17 +380,17 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 	// Pack reads the diff file prep just pinned, for every target
 	// form, so lane diff, sensor input, and model input cannot drift
 	// into three different definitions of the change.
-	const packCommand = `node ${PACK_SCRIPT} ${options.diffOut}`;
-	const repoArg = `--repo ${path.resolve(repo)}`;
+	const packCommand = `node ${PACK_SCRIPT} ${shellQuote(options.diffOut)}`;
+	const repoArg = `--repo ${shellQuote(path.resolve(repo))}`;
 	const commands =
 		target.kind === "range"
 			? {
-					signals: `node ${SIGNALS_SCRIPT} --range ${target.base}..${target.head} ${repoArg}`,
+					signals: `node ${SIGNALS_SCRIPT} --range ${shellQuote(`${target.base}..${target.head}`)} ${repoArg}`,
 					pack: packCommand,
 				}
 			: target.kind === "commit"
 				? {
-						signals: `node ${SIGNALS_SCRIPT} --commit ${target.rev} ${repoArg}`,
+						signals: `node ${SIGNALS_SCRIPT} --commit ${shellQuote(target.rev)} ${repoArg}`,
 						pack: packCommand,
 					}
 				: {

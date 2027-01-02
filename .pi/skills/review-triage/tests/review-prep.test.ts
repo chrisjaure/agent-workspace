@@ -10,7 +10,19 @@ import {
 	gatesFromGhResult,
 	isBlockingBucket,
 	parseChecks,
+	shellQuote,
 } from "../scripts/review-prep.ts";
+
+describe("shellQuote", () => {
+	test("wraps one shell word and escapes embedded quotes", () => {
+		assert.equal(shellQuote("plain"), "'plain'");
+		assert.equal(shellQuote("a'b"), `'a'\\''b'`);
+		assert.equal(
+			shellQuote("/tmp/dir with space/d.patch"),
+			"'/tmp/dir with space/d.patch'",
+		);
+	});
+});
 
 describe("gatesFromGhResult", () => {
 	test("failing-check JSON recovered from stdout blocks", () => {

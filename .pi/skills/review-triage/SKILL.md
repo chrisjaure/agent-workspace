@@ -41,8 +41,26 @@ Each step is a script; codemode only glues them. The decision model is a classif
 const prep = JSON.parse(
 	(await tools.bash({ command: "cat /tmp/review-triage/prep.json" })).output,
 );
-const run = async (cmd) =>
-	(await tools.bash({ command: `cd ${prep.repo} && ${cmd}` })).output;
+if (prep.blocked || prep.empty) {
+	return {
+		error: prep.blocked ? "blocked" : "empty",
+		blocked: prep.blocked,
+		empty: prep.empty,
+		blockReasons: prep.blockReasons ?? [],
+	};
+}
+const shellQuote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
+const run = async (cmd) => {
+	const result = await tools.bash({
+		command: `cd ${shellQuote(prep.repo)} && ${cmd}`,
+	});
+	if (result.exit_code !== 0) {
+		throw new Error(
+			`command failed (${result.exit_code}): ${cmd}\n${result.output}`,
+		);
+	}
+	return result.output;
+};
 const signals = JSON.parse(await run(prep.commands.signals));
 const packedDiff = await run(prep.commands.pack);
 const pack = {
@@ -63,6 +81,9 @@ try {
 		"opencode-go",
 		"jev-1.16",
 	);
+	if (jev === undefined) {
+		return { error: "classifier model jev-1.16 unavailable", signals, pack };
+	}
 	result = await models.classify(jev, {
 		state: {
 			tierFloor: signals.hardTierFloor,

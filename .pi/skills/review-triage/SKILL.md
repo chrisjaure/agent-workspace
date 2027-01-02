@@ -6,9 +6,9 @@ disable-model-invocation: true
 
 # Review triage
 
-Posture: spend cheap deterministic effort first so expensive review runs only at the depth the change warrants. The failure modes suppressed are uniform review depth (a typo fix gets a migration's review), a model verdict lowering the deterministic floor, and dispatching reviewers onto red gates or a failed block gate. This skill is user-invoked only until the calibration gate in ADR-0025 passes; every run until then is a manual smoke run, not measured accuracy.
+Posture: spend cheap deterministic effort first so expensive review runs only at the depth the change warrants. The failure modes suppressed are uniform review depth (a typo fix gets a migration's review), a model verdict lowering the deterministic floor, and dispatching reviewers onto red gates or a failed block gate. This skill is user-invoked only; effectiveness is monitored by built-in run logging (step 5), not by any preset accuracy gate.
 
-Commands below are repo-relative. Bundled scripts: `scripts/review-prep.ts` (deterministic prep: pin, gates, block-gate hook), `scripts/review-signals.ts` (sensor), `scripts/review-merge.ts` (fail-closed merge), `scripts/review-pack.ts` (packed diff for the model), `scripts/review-questions.json` (classifier questions data), `scripts/review-records.ts` (shared git-plumbing substrate under sensor and packer). Tests colocated in `tests/` cover each script and run under the repo's canonical check. Scratch files under `/tmp/review-triage/` are run-local state, never committed.
+Commands below are repo-relative. Bundled scripts: `scripts/review-prep.ts` (deterministic prep: pin, gates, block-gate hook), `scripts/review-signals.ts` (sensor), `scripts/review-merge.ts` (fail-closed merge), `scripts/review-pack.ts` (packed diff for the model), `scripts/review-questions.json` (classifier questions data), `scripts/review-log.ts` (built-in run log and rolling override counts), `scripts/review-records.ts` (shared git-plumbing substrate under sensor and packer). Tests colocated in `tests/` cover each script and run under the repo's canonical check. Scratch files under `/tmp/review-triage/` are run-local state, never committed.
 
 ## Inputs
 
@@ -132,7 +132,10 @@ Lanes: <lane: focus question>  (or "none: skip fact <name>")
 Already covered by gates: <list or none>
 Pack omissions: <files omitted, or none>
 Not verified: <anything unconfirmed, e.g. coverage partial, gate missing>
+Monitoring: <one plain line from review-log.ts summary>
 ```
+
+Before reporting, append the run record (floor/model tiers, confidence, force-tier if any, final tier and source from merge, lanes dispatched, and whether the human accepted a low-confidence raise) via `scripts/review-log.ts record`, then run its `summary` and copy the line into `Monitoring`. The log lives in the skill's `state/` directory (gitignored run state, like the `/tmp/review-triage/` scratch files). Upward force-tiers count as observed under-calls, downward as over-calls; no preset bars exist to meet.
 
 ## Boundaries
 
@@ -140,4 +143,4 @@ Not verified: <anything unconfirmed, e.g. coverage partial, gate missing>
 - Lane hints and model lane booleans may add lanes, never suppress a required or hinted lane. Only a human force-tier recomputes lanes downward.
 - The deciding agent never sees the packed diff (built and consumed inside the codemode call) and never supplies its own tier; the classifier is the decision model, chosen because its tokens cost far less than agent tokens.
 - One triage run per diff state: if the head moves, rerun steps 1 to 3; never reuse a verdict across heads.
-- Calibration status lives in ADR-0025. Until its gate passes, present runs as manual smoke runs and make no accuracy claims.
+- Effectiveness monitoring is built in (step 5 run log and rolling override counts). There are no preset accuracy bars and no flip gate; invocation mode changes only on logged evidence and a maintainer decision (ADR-0025).

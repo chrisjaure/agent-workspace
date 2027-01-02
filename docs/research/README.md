@@ -8,7 +8,6 @@ Resolved research is not kept in the tree. Once its decisions have graduated to 
 
 Still linked from open TODOs; archives when they resolve.
 
-- [Malleable knowledge surface](knowledge-surface.md): prior art, confirmed use cases and constraints, and a bounded verdict that a GUI over plain Markdown files is needed beyond the terminal (SilverBullet as observed candidate in the maintainer's external notes). Adoption into this workspace is done (bundled SilverBullet surface, ADR-0023). Linked from resolved TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md); retained here as the dated snapshot behind that adoption.
 - [gh-aw research outcomes](gh-aw-research.md): whether `gh aw` can drive Pi as a workflows engine for dependency bumps, and the credential-route blocker for this workspace's models. Linked from open TODO [explore-gh-aw-workflows](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/explore-gh-aw-workflows.md).
 - [gh aw research: process and pitfalls](gh-aw-research-process.md): how that research was conducted, where it nearly went wrong, and the requirements it derives for a future researcher subagent. Linked from open TODO [explore-gh-aw-workflows](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/explore-gh-aw-workflows.md).
 - [Peer agents over A2A](peer-agents-a2a.md): the greenfield `/invite` peer-chat experiment and its manual-test findings, the initiator-determines-synchrony use-case split, the harvesting-removal evaluation and framework precedents, Pi Roam's agent-to-agent plugin as prior art (network/inbox permissions, reply-grant loop bound, bounded `answer` pull), and the convergence boundaries and open decisions for promotion. No open TODO links it yet.
@@ -17,7 +16,9 @@ Still linked from open TODOs; archives when they resolve.
 
 ## Archived
 
-Deleted from the tree; content lives at the linked commit.
+Deleted from the tree (content lives at the linked commit) or moved into the coordination space (content lives at the linked space page).
+
+- Malleable knowledge surface research: prior art, confirmed use cases and constraints, and a bounded verdict that a GUI over plain Markdown files is needed beyond the terminal (SilverBullet as observed candidate in the maintainer's external notes). Moved into the `memory` space as page `Projects/agent-workspace/Research/2026-12-12-malleable-knowledge-surface` (2027-01-01, maintainer direction) instead of being deleted to git history. Adoption is the bundled SilverBullet surface (ADR-0023); linked from resolved TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md).
 
 - [Agent primitive POC](https://github.com/chrisjaure/agent-workspace/blob/2a848d61fb8027507727f285c8da548eacc04cc5/docs/research/agent-primitive-poc.md): POC and slice history for the shipped subagent mechanism. Contract lives in the [glossary](../glossary.md), [architecture](../architecture.md#agent-delegation), and the [creating-agents guide](../guides/creating-agents.md); the transport decision is [ADR-0002](../adr/0002-subagent-transport-job-engine.md) and the primitive-shape decisions are [ADR-0003](../adr/0003-agent-primitive-shape.md).
 - [Replace advisor plugin with a subagent: exploration](https://github.com/chrisjaure/agent-workspace/blob/2a848d61fb8027507727f285c8da548eacc04cc5/docs/research/replace-advisor-exploration.md): usage inventory of the removed plugin and the port/drop decisions. Decision is [ADR-0006](../adr/0006-replace-advisor-plugin.md).

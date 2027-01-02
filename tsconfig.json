@@ -19,6 +19,8 @@
 	},
 	"include": [
 		"pi/extensions/**/*.ts",
+		"pi/skills/**/*.ts",
+		".pi/skills/**/*.ts",
 		"scripts/**/*.ts",
 		".pi/extensions/**/*.ts",
 		"oxlint.config.ts",

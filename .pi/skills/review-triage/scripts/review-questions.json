@@ -1,0 +1,27 @@
+{
+	"tier": {
+		"type": "choice",
+		"instructions": "Judge the minimum review tier this diff needs. Never choose below state.tierFloor. Judge what the diff does, not its size alone.",
+		"criteria": {
+			"tier0_trivial": "Mechanical or documentation-only change with no behavior change: docs, comments, pure renames, formatting, generated files. Safe to skip human review.",
+			"tier1_standard": "Ordinary behavior change with contained blast radius, covered by existing tests or easily verified. One standard review pass suffices.",
+			"tier2_high_risk": "Change that could break production, security posture, data, or public contracts: auth/permissions, migrations, secrets, exported API removal, sensitive paths, or wide cross-cutting change. Needs deep or specialist review."
+		}
+	},
+	"needs_architect": {
+		"type": "bool",
+		"instructions": "Does this diff need an architecture review lane (contracts, structure, governing docs, cross-cutting design)?",
+		"criteria": {
+			"true": "Touches public contracts, architecture, governing docs, or cross-cutting structure",
+			"false": "Contained change with no architectural consequence"
+		}
+	},
+	"needs_comment": {
+		"type": "bool",
+		"instructions": "Is comment/documentation quality a primary review concern for this diff?",
+		"criteria": {
+			"true": "Large comment or docs changes whose accuracy matters",
+			"false": "Comments are incidental to this diff"
+		}
+	}
+}

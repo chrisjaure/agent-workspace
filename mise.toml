@@ -114,6 +114,8 @@ sources = [
 	"mise.toml",
 	"oxlint.config.ts",
 	"package-lock.json",
+	"pi/skills/**",
+	".pi/skills/**",
 	"package.json",
 	"tests/**",
 	"tests/tsconfig.json",

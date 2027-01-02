@@ -56,9 +56,13 @@ Two human layers; everything else is implementation invoked by path from them or
 
 Standalone surfaces live under [`surfaces/`](./surfaces/README.md), one per subdirectory, each with its own README:
 
-- [Concept map](./surfaces/concept-map/README.md) — interactive HTML map of workspace concepts and their configuration. Regenerate it with `bench map` (see [Commands](#commands)); the generated HTML is gitignored output.
+### [Concept map](./surfaces/concept-map/README.md) — interactive HTML map of workspace concepts and their configuration. Regenerate it with `bench map` (see [Commands](#commands)); the generated HTML is gitignored output.
 
 ![Concept map with the architect agent selected, its dependency links drawn, and its definition in the inspector](./surfaces/concept-map/architect-selected.png)
+
+### [SilverBullet](./surfaces/silverbullet/README.md) — highly malleable surface for human+agent collaboration. In this configuration, it's a [separate repo](https://github.com/chrisjaure/agent-memory/) for storing and presenting knowledge.
+
+![TODO visualization](./surfaces/silverbullet/todos.png)
 
 ## Commands
 

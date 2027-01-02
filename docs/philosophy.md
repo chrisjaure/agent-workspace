@@ -56,7 +56,7 @@ A malleable surface is a place to experiment with both sides of that loop: steer
 
 ### Make me a better human
 
-One question I ask myself when doing *anything* is: "Does this make me a better human?" Of course, to understand that, I need to understand what a good human is, and those answers come from philosophy (my two favorites are Stoicism and Personalism).
+One question I ask myself when doing _anything_ is: "Does this make me a better human?" Of course, to understand that, I need to understand what a good human is, and those answers come from philosophy (my two favorites are Stoicism and Personalism).
 
 I ask a similar question when using AI. If I had to stop using AI, would I be better having used it? Am I gaining any skills or practical knowledge? Is it helping me grow in virtue? Is it helping me focus on what's most important to me?
 

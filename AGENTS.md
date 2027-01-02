@@ -17,7 +17,7 @@ Process detail lives in owning doc; below names trigger:
 
 # Memory & Coordination
 
-- Agent coordination surface: SilverBullet (MCP `memory` in `pi/mcp.json`, see [`surfaces/silverbullet/README.md`](./surfaces/silverbullet/README.md)). Read rendered `Projects/agent-workspace/Todos` and candidate task pages, set `in-progress` on claimed pages, and give workers disjoint file scopes; record working decision notes as tagged pages (durable decisions themselves graduate into repo records, per ADR-0023), per the in-space Protocol page. When it is down, note that and proceed without it. Read Protocol (via the `memory` MCP: space `agent-workspace`, page `Protocol`).
+- Agent coordination surface: SilverBullet (MCP `memory` in `pi/mcp.json`, see [`surfaces/silverbullet/README.md`](./surfaces/silverbullet/README.md)). Human shorthand is a bare slug; skip the rendered Todos pre-read when a slug is given (read it only to browse unknown work). Set `in-progress` on claimed pages; record working decision notes as tagged pages (durable decisions themselves graduate into repo records, per ADR-0023), per the in-space Protocol page. Defer reading Protocol (via the `memory` MCP: space `agent-workspace`, page `Protocol`) until the first recording/writing act (claim, note, completion). When it is down, note that and proceed without it.
 
 # Code comments
 

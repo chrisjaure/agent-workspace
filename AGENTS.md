@@ -13,8 +13,11 @@ Process detail lives in owning doc; below names trigger:
 - Checks: discover via `mise tasks ls` / `mise tasks info <task>` (`mise.toml`); only `mise run check` locally (covers shellcheck on shell changes; no separate shellcheck/full), CI `check:full` ([`CONTRIBUTING.md`](./CONTRIBUTING.md#tests)).
 - TS tooling: `tsrs` typechecks (root + tests tsconfigs, via `check:extension`), not `tsc`; `oxlint` (`oxlint.config.ts`, Cloudflare preset + plugin banning non-literal dynamic imports; ADR-0009) lints, not ESLint; format only via `mise run format` (`oxfmt`).
 - No backwards-compat/legacy handling unless asked.
-- Agent coordination surface (opt-in): repo-local SilverBullet (MCP `memory` in `pi/mcp.json`, see [`surfaces/silverbullet/README.md`](./surfaces/silverbullet/README.md)). When the server is up, before overlapping delegated work check its Board (this repo's tasks and project Board live under `Projects/agent-workspace/` in the space); record working decision notes as tagged pages (durable decisions themselves graduate into repo records, per ADR-0023), per the in-space Protocol page. When it is down, note that and proceed without it. Human-facing state belongs on pages the Board queries, not only in chat.
 - TS dialect (extensions, scripts, tests, surfaces): erasable only (`erasableSyntaxOnly`, root `tsconfig.json`); unions/const objects, never enums/namespaces/parameter properties/legacy decorators. Uniform: Node type-strips most `.ts`; concept-map build inlines pure modules via `stripTypeScriptTypes` (throws on non-erasable).
+
+# Memory & Coordination
+
+- Agent coordination surface: SilverBullet (MCP `memory` in `pi/mcp.json`, see [`surfaces/silverbullet/README.md`](./surfaces/silverbullet/README.md)). Read rendered `Projects/agent-workspace/Todos` and candidate task pages, set `in-progress` on claimed pages, and give workers disjoint file scopes; record working decision notes as tagged pages (durable decisions themselves graduate into repo records, per ADR-0023), per the in-space Protocol page. When it is down, note that and proceed without it. Read Protocol (via the `memory` MCP: space `agent-workspace`, page `Protocol`).
 
 # Code comments
 

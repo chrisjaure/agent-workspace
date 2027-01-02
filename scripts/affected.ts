@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Derived test selection: which tests/*.test.ts files reach a changed path.
+// Derived test selection: which test files (tests/*.test.ts plus
+// skill-colocated pi/skills/*/tests/*.test.ts) reach a changed path.
 //
 // Usage: node scripts/affected.ts <changed-path...>
 //
@@ -20,6 +21,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 
 const EXIT_USAGE = 2;
 const testsDir = path.join(repoRoot, "tests");
+const skillsDir = path.join(repoRoot, "pi", "skills");
 
 const FULL_INPUTS = new Set<string>([
 	".oxfmtrc.json",
@@ -68,6 +70,23 @@ export function listTestFiles(dir: string = testsDir): Array<string> {
 		.filter((name) => name.endsWith(".test.ts"))
 		.sort()
 		.map((name) => path.join(dir, name));
+}
+
+// Self-contained skills colocate tests under <skill>/tests/; discover
+// them by the same *.test.ts convention so colocated code is selected
+// and run like tests/ code. Skills without a tests/ directory (or with
+// a non-directory entry under skills/) contribute nothing.
+export function listSkillTestFiles(dir: string = skillsDir): Array<string> {
+	if (!existsSync(dir)) {
+		return [];
+	}
+	return readdirSync(dir, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.flatMap((entry) => {
+			const skillTests = path.join(dir, entry.name, "tests");
+			return existsSync(skillTests) ? listTestFiles(skillTests) : [];
+		})
+		.sort();
 }
 
 /**
@@ -238,7 +257,7 @@ if (path.resolve(process.argv[1] ?? "") === import.meta.filename) {
 		process.stderr.write("usage: node scripts/affected.ts <changed-path...>\n");
 		process.exit(EXIT_USAGE);
 	}
-	const built = await buildGraph(listTestFiles());
+	const built = await buildGraph([...listTestFiles(), ...listSkillTestFiles()]);
 	if (built.unresolved.length > 0) {
 		process.stderr.write(
 			`affected: full run, incomplete graph:\n  ${built.unresolved.join("\n  ")}\n`,

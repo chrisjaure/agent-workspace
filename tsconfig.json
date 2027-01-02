@@ -19,6 +19,7 @@
 	},
 	"include": [
 		"pi/extensions/**/*.ts",
+		"pi/skills/review-triage/**/*.ts",
 		"scripts/**/*.ts",
 		".pi/extensions/**/*.ts",
 		"oxlint.config.ts",

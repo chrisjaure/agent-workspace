@@ -10,6 +10,7 @@ import { after, describe, test } from "node:test";
 import {
 	buildGraph,
 	importSpecifiers,
+	listSkillTestFiles,
 	listTestFiles,
 	resolveSpecifier,
 	select,
@@ -83,6 +84,20 @@ describe("resolveSpecifier", () => {
 			resolveSpecifier("/r/pi/a.ts", "./sub/b.ts"),
 			"/r/pi/sub/b.ts",
 		);
+	});
+});
+
+describe("listSkillTestFiles", () => {
+	test("discovers colocated skill tests and skips skills without them", () => {
+		const root = fixture({
+			"skills/alpha/tests/a.test.ts": "export const a = 1;",
+			"skills/alpha/scripts/a.ts": "export const a = 1;",
+			"skills/beta/SKILL.md": "# beta",
+		});
+		assert.deepEqual(listSkillTestFiles(path.join(root, "skills")), [
+			path.join(root, "skills/alpha/tests/a.test.ts"),
+		]);
+		assert.deepEqual(listSkillTestFiles(path.join(root, "missing")), []);
 	});
 });
 

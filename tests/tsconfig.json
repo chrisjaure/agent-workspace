@@ -6,6 +6,7 @@
 	},
 	"include": [
 		"*.test.ts",
+		"../pi/skills/review-triage/tests/*.test.ts",
 		"*.d.ts",
 		"../pi/extensions/**/*.ts"
 	],

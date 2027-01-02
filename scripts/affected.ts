@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Derived test selection: which test files (tests/*.test.ts plus
-// skill-colocated pi/skills/*/tests/*.test.ts) reach a changed path.
+// skill-colocated */skills/*/tests/*.test.ts in either skill home,
+// pi/skills or .pi/skills) reach a changed path.
 //
 // Usage: node scripts/affected.ts <changed-path...>
 //
@@ -21,7 +22,10 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 
 const EXIT_USAGE = 2;
 const testsDir = path.join(repoRoot, "tests");
-const skillsDir = path.join(repoRoot, "pi", "skills");
+const skillDirs = [
+	path.join(repoRoot, "pi", "skills"),
+	path.join(repoRoot, ".pi", "skills"),
+];
 
 const FULL_INPUTS = new Set<string>([
 	".oxfmtrc.json",
@@ -76,16 +80,17 @@ export function listTestFiles(dir: string = testsDir): Array<string> {
 // them by the same *.test.ts convention so colocated code is selected
 // and run like tests/ code. Skills without a tests/ directory (or with
 // a non-directory entry under skills/) contribute nothing.
-export function listSkillTestFiles(dir: string = skillsDir): Array<string> {
-	if (!existsSync(dir)) {
-		return [];
-	}
-	return readdirSync(dir, { withFileTypes: true })
-		.filter((entry) => entry.isDirectory())
-		.flatMap((entry) => {
-			const skillTests = path.join(dir, entry.name, "tests");
-			return existsSync(skillTests) ? listTestFiles(skillTests) : [];
-		})
+export function listSkillTestFiles(dir?: string): Array<string> {
+	return (dir ? [dir] : skillDirs)
+		.filter((d) => existsSync(d))
+		.flatMap((d) =>
+			readdirSync(d, { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.flatMap((entry) => {
+					const skillTests = path.join(d, entry.name, "tests");
+					return existsSync(skillTests) ? listTestFiles(skillTests) : [];
+				}),
+		)
 		.sort();
 }
 
@@ -226,7 +231,10 @@ export function select(
 			continue;
 		}
 		// A non-imported file under tests/ (fixture, data) may be read at runtime.
-		if (rel.startsWith("pi/skills/") && !rel.endsWith(".ts")) {
+		if (
+			(rel.startsWith("pi/skills/") || rel.startsWith(".pi/skills/")) &&
+			!rel.endsWith(".ts")
+		) {
 			return { full: true, reason: `non-imported skill input ${rel}` };
 		}
 		if (rel.startsWith("tests/") && !rel.endsWith(".sh")) {

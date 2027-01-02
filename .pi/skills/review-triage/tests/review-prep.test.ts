@@ -1,4 +1,4 @@
-// Run: sh tests/extension-check.sh, or node --test pi/skills/review-triage/tests/review-prep.test.ts
+// Run: sh tests/extension-check.sh, or node --test .pi/skills/review-triage/tests/review-prep.test.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";

@@ -150,7 +150,7 @@ fi
 
 # Lint and the comment report do not depend on the tests; overlap them.
 printf 'extension-check: linting all TypeScript and reporting comment ratios (warnings only)\n'
-run_nice ./node_modules/.bin/oxlint pi/extensions "$repo_root/tests" scripts .pi/extensions pi/skills oxlint.config.ts >"$workdir/oxlint.log" 2>&1 &
+run_nice ./node_modules/.bin/oxlint pi/extensions "$repo_root/tests" scripts .pi/extensions pi/skills .pi/skills oxlint.config.ts >"$workdir/oxlint.log" 2>&1 &
 oxlint_pid=$!
 run_nice node scripts/comment-check.ts >"$workdir/comment-check.log" 2>&1 &
 comment_pid=$!
@@ -176,7 +176,7 @@ add_job() {
 }
 
 if [ "$full" -eq 1 ]; then
-	for t in tests/*.test.ts pi/skills/*/tests/*.test.ts; do
+	for t in tests/*.test.ts pi/skills/*/tests/*.test.ts .pi/skills/*/tests/*.test.ts; do
 		[ -e "$t" ] || continue
 		test_files="$test_files $t"
 	done

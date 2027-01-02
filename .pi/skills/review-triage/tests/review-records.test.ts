@@ -1,4 +1,4 @@
-// Run: node --test pi/skills/review-triage/tests/review-records.test.ts
+// Run: node --test .pi/skills/review-triage/tests/review-records.test.ts
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {

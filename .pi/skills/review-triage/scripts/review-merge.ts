@@ -19,7 +19,7 @@
 // lanes still dispatch: a comment-only or governing-docs change is
 // below reviewer depth, not below all review.
 //
-// Usage: node pi/skills/review-triage/scripts/review-merge.ts INPUT.json
+// Usage: node .pi/skills/review-triage/scripts/review-merge.ts INPUT.json
 // INPUT.json: { "signals": <review-signals output>,
 //               "model"?: { "tier": ..., "confidence": 0..1,
 //                            "needsArchitect"?: bool,

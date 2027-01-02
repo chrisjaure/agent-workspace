@@ -19,7 +19,7 @@ A target in one prep form (step 1), plus an optional human force-tier in the inv
 ### 1. Prep: pin and gates (one script, before any model call)
 
 ```sh
-node pi/skills/review-triage/scripts/review-prep.ts --pr <n> > /tmp/review-triage/prep.json
+node .pi/skills/review-triage/scripts/review-prep.ts --pr <n> > /tmp/review-triage/prep.json
 # or: --range <base>..<head> | --branch <ref> | --commit <rev> | --worktree
 # local targets: add --check-status pass|fail only when the canonical
 # check outcome is already known; the script never runs it for you.
@@ -53,7 +53,7 @@ const pack = {
 };
 const questions = JSON.parse(
 	await tools.read({
-		path: `${prep.repo}/pi/skills/review-triage/scripts/review-questions.json`,
+		path: `${prep.repo}/.pi/skills/review-triage/scripts/review-questions.json`,
 	}),
 );
 let result;
@@ -102,7 +102,7 @@ Signals JSON alone over-escalates on trigger words; the packed diff is the class
 ### 3. Merge, fail-closed
 
 ```sh
-node pi/skills/review-triage/scripts/review-merge.ts /tmp/review-triage/merge-input.json
+node .pi/skills/review-triage/scripts/review-merge.ts /tmp/review-triage/merge-input.json
 ```
 
 Input is `{signals, model?, forceTier?}`; `forceTier` comes only from the invocation text. Final tier is `max(floor, model)`; confidence below the merge threshold (or non-finite) dispatches floor lanes only and sets `needsHumanConfirmation`. If the merge CLI rejects its input, stop and report the error; do not guess a tier.

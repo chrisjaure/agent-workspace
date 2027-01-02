@@ -16,8 +16,8 @@ const RANGE_SEPARATOR = "..";
 const SHORT_SHA_LENGTH = 7;
 const MAX_CHILD_OUTPUT_BYTES = 67_108_864; // 64 MiB
 const GATE_TIMEOUT_MS = 120_000;
-const SIGNALS_SCRIPT = "pi/skills/review-triage/scripts/review-signals.ts";
-const PACK_SCRIPT = "pi/skills/review-triage/scripts/review-pack.ts";
+const SIGNALS_SCRIPT = ".pi/skills/review-triage/scripts/review-signals.ts";
+const PACK_SCRIPT = ".pi/skills/review-triage/scripts/review-pack.ts";
 const GATE_DETAIL_MAX_CHARS = 200;
 
 export type PrepTarget =
@@ -385,7 +385,7 @@ function stringField(map: Map<string, unknown>, key: string): string {
 }
 
 function main(argv: Array<string>): void {
-	// Skill layout: pi/skills/review-triage/scripts/, repo root 4 up.
+	// Skill layout: .pi/skills/review-triage/scripts/, repo root 4 up.
 	const defaultRepo = path.resolve(import.meta.dirname, "../../../..");
 	const options = parseArgs(argv, defaultRepo);
 	const prep = buildPrep(options);

@@ -428,7 +428,7 @@ export function signalsFromRecords(
 	};
 }
 
-// Skill layout: pi/skills/review-triage/scripts/, so the repo root is
+// Skill layout: .pi/skills/review-triage/scripts/, so the repo root is
 // four levels up; a different nesting must adjust this one line.
 const repoRoot = path.resolve(import.meta.dirname, "../../../..");
 

@@ -430,10 +430,13 @@ export function signalsFromRecords(
 
 // Skill layout: .pi/skills/review-triage/scripts/, so the repo root is
 // four levels up; a different nesting must adjust this one line.
+// --repo overrides it (prep passes its target repo explicitly); the
+// default keeps the skill working standalone in this repo.
 const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+let activeRepoRoot = repoRoot;
 
 function git(args: Array<string>): string {
-	return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+	return execFileSync("git", args, { cwd: activeRepoRoot, encoding: "utf8" });
 }
 
 function plumbedRecords(
@@ -459,7 +462,7 @@ function untrackedEntries(): {
 	for (const file of listed) {
 		let content: string;
 		try {
-			content = readFileSync(path.join(repoRoot, file), "utf8");
+			content = readFileSync(path.join(activeRepoRoot, file), "utf8");
 		} catch {
 			skipped.push(file);
 			continue;
@@ -490,6 +493,12 @@ function main(argv: Array<string>): void {
 			source = "worktree";
 		} else if (arg === "--subject-breaking-marker") {
 			allowSubjectBreakingMarker = true;
+		} else if (arg === "--repo") {
+			const repoArg = argv[++i];
+			if (repoArg === undefined) {
+				throw new Error("--repo needs a path");
+			}
+			activeRepoRoot = path.resolve(repoArg);
 		} else {
 			throw new Error(`unknown argument: ${arg}`);
 		}
@@ -505,11 +514,31 @@ function main(argv: Array<string>): void {
 					git(["log", "-1", "--format=%s", value]).trim(),
 				])
 			: undefined;
+		// git show on a merge commit emits a combined diff (empty
+		// without conflict resolutions), which would floor a merge at
+		// tier0; diff the first parent instead.
+		const parents = git(["rev-list", "--parents", "-n", "1", value])
+			.trim()
+			.split(/\s+/)
+			.filter(Boolean);
+		const firstParent = parents[1] ?? "";
+		const isMerge = parents.length > 2;
 		signals = signalsFromRecords(
-			plumbedRecords(
-				["show", "--format=", value],
-				["show", "--numstat", "-z", "--find-renames", "--format=", value],
-			),
+			isMerge && firstParent !== ""
+				? plumbedRecords(
+						["diff", "--find-renames", `${firstParent}..${value}`],
+						[
+							"diff",
+							"--numstat",
+							"-z",
+							"--find-renames",
+							`${firstParent}..${value}`,
+						],
+					)
+				: plumbedRecords(
+						["show", "--format=", value],
+						["show", "--numstat", "-z", "--find-renames", "--format=", value],
+					),
 			{ subjectBreakingMarker },
 		);
 	} else if (source === "range") {

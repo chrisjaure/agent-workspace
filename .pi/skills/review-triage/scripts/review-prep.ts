@@ -331,7 +331,25 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 		label = "worktree vs HEAD";
 		mergeBase = git(["rev-parse", "HEAD"]).trim();
 		commits = [];
-		diffText = git(["diff", "--find-renames", "HEAD"]);
+		// Untracked files are part of the change (the sensor counts
+		// them), so the pinned diff must carry them too; git diff
+		// --no-index against /dev/null exits 1 with the diff on stdout.
+		const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"])
+			.split("\0")
+			.filter((file) => file !== "");
+		const untrackedDiffs = untracked.map((file) => {
+			try {
+				return git(["diff", "--no-index", "--", "/dev/null", file]);
+			} catch (error) {
+				const stdout = fieldMap(error).get("stdout");
+				if (typeof stdout !== "string") {
+					throw error;
+				}
+				return stdout;
+			}
+		});
+		diffText =
+			git(["diff", "--find-renames", "HEAD"]) + untrackedDiffs.join("");
 	}
 
 	let gates: Array<PrepGate>;
@@ -349,20 +367,25 @@ export function buildPrep(options: PrepOptions): ReviewPrep {
 		];
 	}
 
+	// Pack reads the diff file prep just pinned, for every target
+	// form, so lane diff, sensor input, and model input cannot drift
+	// into three different definitions of the change.
+	const packCommand = `node ${PACK_SCRIPT} ${options.diffOut}`;
+	const repoArg = `--repo ${path.resolve(repo)}`;
 	const commands =
 		target.kind === "range"
 			? {
-					signals: `node ${SIGNALS_SCRIPT} --range ${target.base}..${target.head}`,
-					pack: `git diff --find-renames ${target.base} ${target.head} | node ${PACK_SCRIPT}`,
+					signals: `node ${SIGNALS_SCRIPT} --range ${target.base}..${target.head} ${repoArg}`,
+					pack: packCommand,
 				}
 			: target.kind === "commit"
 				? {
-						signals: `node ${SIGNALS_SCRIPT} --commit ${target.rev}`,
-						pack: `git show ${target.rev} --format= --unified=0 | node ${PACK_SCRIPT}`,
+						signals: `node ${SIGNALS_SCRIPT} --commit ${target.rev} ${repoArg}`,
+						pack: packCommand,
 					}
 				: {
-						signals: `node ${SIGNALS_SCRIPT} --worktree`,
-						pack: `git diff --find-renames HEAD | node ${PACK_SCRIPT}`,
+						signals: `node ${SIGNALS_SCRIPT} --worktree ${repoArg}`,
+						pack: packCommand,
 					};
 
 	mkdirSync(path.dirname(options.diffOut), { recursive: true });

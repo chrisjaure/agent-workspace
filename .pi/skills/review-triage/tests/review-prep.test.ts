@@ -116,10 +116,7 @@ describe("buildPrep integration (temp git repo)", () => {
 			prep.commands.signals,
 			/review-signals\.ts --range \S+\.\.\S+/,
 		);
-		assert.match(
-			prep.commands.pack,
-			/git diff --find-renames \S+ \S+ \| node .*review-pack\.ts/,
-		);
+		assert.match(prep.commands.pack, /node .*review-pack\.ts .*diff\.patch/);
 	});
 
 	test("gate commands receive the diff path; non-zero exit blocks with its output", () => {
@@ -195,5 +192,25 @@ describe("buildPrep integration (temp git repo)", () => {
 		});
 		assert.equal(prep.blocked, false);
 		assert.deepEqual(prep.gates, [{ name: "canonical-check", bucket: "pass" }]);
+	});
+
+	test("worktree form includes untracked files in the pinned diff", () => {
+		const dir = scratchRepo();
+		execFileSync(
+			"sh",
+			["-c", String.raw`printf 'export const fresh = 1;\n' > src/fresh.ts`],
+			{ cwd: dir },
+		);
+		const prep = buildPrep({
+			worktree: true,
+			diffOut: path.join(dir, "diff.patch"),
+			checkStatus: "not-run",
+			gateCmds: [],
+			repo: dir,
+		});
+		assert.equal(prep.empty, false);
+		assert.match(readFileSync(prep.diffPath, "utf8"), /src\/fresh\.ts/);
+		assert.match(readFileSync(prep.diffPath, "utf8"), /fresh = 1/);
+		assert.match(prep.commands.pack, /review-pack\.ts .*diff\.patch/);
 	});
 });

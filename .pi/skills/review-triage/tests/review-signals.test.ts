@@ -1,5 +1,9 @@
 // Run: sh tests/extension-check.sh, or node --test .pi/skills/review-triage/tests/review-signals.test.ts
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, test } from "node:test";
 import {
 	signalsFromDiff,
@@ -206,5 +210,34 @@ describe("signalsFromDiff", () => {
 		assert.equal(signals.filesChanged, 0);
 		assert.equal(signals.hardTierFloor, "tier0_trivial");
 		assert.deepEqual(signals.laneHints, { comment: false, architect: false });
+	});
+});
+
+describe("sensor CLI on a merge commit (temp git repo)", () => {
+	test("merge commits diff the first parent instead of empty combined diff", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "review-signals-merge-"));
+		const sh = (script: string): string =>
+			execFileSync("sh", ["-c", script], { cwd: dir, encoding: "utf8" });
+		sh(
+			String.raw`git init -q -b main && git config user.email t@example.invalid && git config user.name T && printf 'export const a = 1;\n' > app.ts && git add . && git commit -qm base && git checkout -qb feature && printf 'export const b = 2;\n' >> app.ts && git commit -qam feature && git checkout -q main && printf 'export const c = 3;\n' >> other.ts && git add other.ts && git commit -qm mainwork && git merge -q --no-ff feature -m merge-feature`,
+		);
+		const mergeSha = sh("git rev-parse HEAD").trim();
+		const script = path.join(
+			import.meta.dirname,
+			"../scripts/review-signals.ts",
+		);
+		const out = execFileSync(
+			process.execPath,
+			[script, "--commit", mergeSha, "--repo", dir],
+			{
+				cwd: dir,
+				encoding: "utf8",
+			},
+		);
+		const parsed: unknown = JSON.parse(out);
+		assert.equal(typeof parsed, "object");
+		const fields = new Map(Object.entries(parsed as object));
+		assert.equal(fields.get("filesChanged"), 1);
+		assert.deepEqual(fields.get("paths"), ["app.ts"]);
 	});
 });

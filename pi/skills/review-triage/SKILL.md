@@ -46,9 +46,9 @@ const run = async (cmd) =>
 const signals = JSON.parse(await run(prep.commands.signals));
 const packedDiff = await run(prep.commands.pack);
 const pack = {
-	omittedFiles: [...packedDiff.matchAll(/\.\.\.\[file omitted: ([^;]+);/g)].map(
-		(m) => m[1],
-	),
+	omittedFiles: [
+		...packedDiff.matchAll(/^\.\.\.\[file omitted: ([^;]+);/gm),
+	].map((m) => m[1]),
 	omittedCount: Number(packedDiff.match(/omitted_files=(\d+)/)?.[1] ?? 0),
 };
 const questions = JSON.parse(
@@ -117,7 +117,7 @@ Prep already wrote the diff file (step 1, `diffPath`). Prepend a header (prep's 
 | `architect` | lane selected by merge | Direction vs canonical docs; name the one fact the change's safety depends on and whether it is proven; reversibility (one-way-door?) verdict |
 | `comment` | lane selected by merge | Comment lines changed, per sensor counts |
 
-Dispatch all selected lanes in parallel in one turn. Tier0 with no hinted lanes dispatches nothing: report skip and why. Tier0 with hinted lanes dispatches only those lanes; the reviewer is skipped by name, not by omission.
+Dispatch `reviewer` and `architect` in parallel in one turn when both are selected. Dispatch `comment` last, after fixes from the earlier lanes are applied: those lanes routinely require code changes, and auditing comments on code about to change wastes the lane (when `comment` is the only selected lane, dispatch it directly). Tier0 with no hinted lanes dispatches nothing: report skip and why. Tier0 with hinted lanes dispatches only those lanes; the reviewer is skipped by name, not by omission.
 
 When `needsHumanConfirmation` is set, dispatch only floor-earned lanes (reviewer at the floor tier, hinted lanes) and ask the human whether to raise to the model's tier before dispatching model-added lanes. Do not present the raised tier as decided.
 

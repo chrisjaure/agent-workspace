@@ -522,7 +522,10 @@ function main(argv: Array<string>): void {
 			.split(/\s+/)
 			.filter(Boolean);
 		const firstParent = parents[1] ?? "";
-		const isMerge = parents.length > 2;
+		// rev-list --parents tokens: the rev itself plus each parent;
+		// a merge has at least two parents.
+		const mergeParentTokens = 3;
+		const isMerge = parents.length >= mergeParentTokens;
 		signals = signalsFromRecords(
 			isMerge && firstParent !== ""
 				? plumbedRecords(

@@ -235,8 +235,10 @@ describe("sensor CLI on a merge commit (temp git repo)", () => {
 			},
 		);
 		const parsed: unknown = JSON.parse(out);
-		assert.equal(typeof parsed, "object");
-		const fields = new Map(Object.entries(parsed as object));
+		if (typeof parsed !== "object" || parsed === null) {
+			throw new Error("sensor CLI output must be an object");
+		}
+		const fields = new Map(Object.entries(parsed));
 		assert.equal(fields.get("filesChanged"), 1);
 		assert.deepEqual(fields.get("paths"), ["app.ts"]);
 	});

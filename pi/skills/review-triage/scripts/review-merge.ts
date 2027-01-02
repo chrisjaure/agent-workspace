@@ -14,6 +14,9 @@
 //   a model bool may only add it, never remove a hinted lane.
 // - architect: optional; hinted by governing-docs/public-api/breaking/
 //   dependency signals, or added by a confident model bool.
+// tier0_trivial dispatches no reviewer, but hinted comment/architect
+// lanes still dispatch: a comment-only or governing-docs change is
+// below reviewer depth, not below all review.
 //
 // Usage: node pi/skills/review-triage/scripts/review-merge.ts INPUT.json
 // INPUT.json: { "signals": <review-signals output>,
@@ -61,12 +64,11 @@ function lanesFor(
 	const active = TIER_RANK[tier] >= TIER_RANK.tier1_standard;
 	return {
 		reviewer: active,
-		architect: active && (signals.laneHints.architect || optional.architect),
+		architect: signals.laneHints.architect || optional.architect,
 		comment:
-			active &&
-			(signals.laneHints.comment ||
-				signals.commentLinesAdded + signals.commentLinesRemoved > 0 ||
-				optional.comment),
+			signals.laneHints.comment ||
+			signals.commentLinesAdded + signals.commentLinesRemoved > 0 ||
+			optional.comment,
 	};
 }
 
@@ -97,7 +99,13 @@ export function mergeReviewDecision(
 			}),
 		};
 	}
-	if (model.confidence < LOW_CONFIDENCE_THRESHOLD) {
+	// A non-finite or out-of-range confidence is not evidence; treat it
+	// as low confidence rather than letting NaN slip past the compare.
+	const confidenceUsable =
+		Number.isFinite(model.confidence) &&
+		model.confidence >= 0 &&
+		model.confidence <= 1;
+	if (!confidenceUsable || model.confidence < LOW_CONFIDENCE_THRESHOLD) {
 		// Low confidence dispatches only what the floor already earned;
 		// raising on a split probability is a human decision.
 		return {
@@ -156,11 +164,14 @@ function parseMergeInput(value: unknown): MergeInput {
 		throw new Error("input needs a signals object");
 	}
 	const raw = value.signals;
+	// Fail loud on a missing/invalid floor: coercing to tier0 would
+	// silently dispatch little or nothing on malformed sensor output.
+	if (!isTier(raw.hardTierFloor)) {
+		throw new Error("input signals.hardTierFloor must be a valid tier");
+	}
 	const hints = isRecord(raw.laneHints) ? raw.laneHints : {};
 	const signals: SignalFacts = {
-		hardTierFloor: isTier(raw.hardTierFloor)
-			? raw.hardTierFloor
-			: "tier0_trivial",
+		hardTierFloor: raw.hardTierFloor,
 		laneHints: {
 			comment: hints.comment === true,
 			architect: hints.architect === true,
@@ -171,7 +182,13 @@ function parseMergeInput(value: unknown): MergeInput {
 			typeof raw.commentLinesRemoved === "number" ? raw.commentLinesRemoved : 0,
 	};
 	let model: ModelVerdict | undefined;
-	if (isRecord(value.model) && isTier(value.model.tier)) {
+	if (value.model !== undefined && !isRecord(value.model)) {
+		throw new Error("input model must be an object when present");
+	}
+	if (isRecord(value.model)) {
+		if (!isTier(value.model.tier)) {
+			throw new Error("input model.tier must be a valid tier");
+		}
 		model = {
 			tier: value.model.tier,
 			confidence:

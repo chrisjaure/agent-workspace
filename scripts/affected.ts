@@ -226,6 +226,9 @@ export function select(
 			continue;
 		}
 		// A non-imported file under tests/ (fixture, data) may be read at runtime.
+		if (rel.startsWith("pi/skills/") && !rel.endsWith(".ts")) {
+			return { full: true, reason: `non-imported skill input ${rel}` };
+		}
 		if (rel.startsWith("tests/") && !rel.endsWith(".sh")) {
 			return { full: true, reason: `non-imported test input ${rel}` };
 		}

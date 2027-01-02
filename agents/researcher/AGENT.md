@@ -7,7 +7,7 @@ subagent:
   tools:
     [read, grep, find, ls, codemode, mcp__memory__read, mcp__memory__search]
   mcp: [parallel-mcp-custom, memory]
-  # Temporary stopgap: see TODO 996319e6 in the space's Todos (effort control).
+  # Temporary stopgap: see TODO agent-effort-control (https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/agent-effort-control.md) in the space's Todos (effort control).
   max_turns: 40
 ---
 

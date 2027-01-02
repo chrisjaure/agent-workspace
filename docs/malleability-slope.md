@@ -18,7 +18,7 @@ Persona scope:
 - Scores are frozen to the current target persona (CLI-fluent maintainer;
   see personas.md). Do not rescore for the stretch persona speculatively.
 - Revisit only when a bridge exists to score against (a knowledge surface
-  adopted into this workspace, TODO `e8c53b30`, or a collaborator-bridge
+  adopted into this workspace, TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md), or a collaborator-bridge
   workflow actually used), as a deliberate human decision. Deferred stretch
   work is recorded as TODO items.
 Figures:
@@ -168,7 +168,7 @@ Skill required
 
 ### Reading the cliff
 
-**Entry cliff: terminal fluency.** Before any plotted point, the workspace assumes comfort with a terminal: opening a shell, navigating paths, and editing text files. Nearly every low-end action, from setting `AGENT` to editing `pi/AGENTS.md`, presupposes it. For the current target persona this is an acceptable, disclosed entry requirement. For the stretch persona it is a cliff at the beginning of the slope. Two bridges are conceivable: the collaborator agent can cross the terminal on the worker's behalf through conversation (the handyman-plus-programmer access path, unexplored in detail), and a malleable knowledge surface (defined in the [knowledge-surface research](research/knowledge-surface.md); adoption is TODO `e8c53b30`) could eventually remove the gate by giving direct manipulation a non-terminal surface, whose own slope would then begin.
+**Entry cliff: terminal fluency.** Before any plotted point, the workspace assumes comfort with a terminal: opening a shell, navigating paths, and editing text files. Nearly every low-end action, from setting `AGENT` to editing `pi/AGENTS.md`, presupposes it. For the current target persona this is an acceptable, disclosed entry requirement. For the stretch persona it is a cliff at the beginning of the slope. Two bridges are conceivable: the collaborator agent can cross the terminal on the worker's behalf through conversation (the handyman-plus-programmer access path, unexplored in detail), and a malleable knowledge surface (defined in the [knowledge-surface research](research/knowledge-surface.md); adoption is TODO [adopt-knowledge-surface](https://github.com/chrisjaure/agent-memory/blob/main/Projects/agent-workspace/Todos/adopt-knowledge-surface.md)) could eventually remove the gate by giving direct manipulation a non-terminal surface, whose own slope would then begin.
 
 The Zellij-specific progression is **ZK** (editing built-in configuration) → **PP** (editing the project-picker script) → **ZP** (creating a plugin). The jump from **PP** to **ZP** is the cliff: it requires a separate build toolchain, and plugin changes cannot be applied to existing sessions. The workspace's [philosophy](philosophy.md) identifies this break from modifying the system in context. The plotted points leave that gap visible rather than smoothing it into a gradual progression.
 

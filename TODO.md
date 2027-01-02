@@ -4,4 +4,4 @@ Canonical task state lives in the repo-local SilverBullet coordination space: on
 
 - Read the list: in Pi, the `memory` MCP server's `Projects/agent-workspace/Todos` page (open and done sections plus chart), or in a browser at http://localhost:3001/ after signing in (credentials in the gitignored `surfaces/silverbullet/.admin-credentials`). A fresh instance has no task pages until its space is populated from the external `agent-memory` repo (see the surface README).
 - Server down: start it with `mise run silverbullet -- start`; see [`surfaces/silverbullet/README.md`](./surfaces/silverbullet/README.md).
-- New tasks get a fresh UUID (never reused). Completing a task sets `status: done` and a `resolved` date on its page and keeps the page as the record.
+- A task's identifier is its page path (`Projects/agent-workspace/Todos/<kebab-case-slug>`); task pages carry no `id` field, and completed pages are kept, so a path identifies one task for good. Completing a task sets `status: done` and a `resolved` date on its page and keeps the page as the record.
